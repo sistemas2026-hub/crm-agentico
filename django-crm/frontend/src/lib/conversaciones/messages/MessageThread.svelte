@@ -12,13 +12,14 @@
    * exporta `alFinal()` y el padre lo llama con `bind:this` — es la misma
    * llamada que antes era local, no una señal nueva.
    */
-  import { TriangleAlert, RotateCcw, Paperclip, Lock, Check, CheckCheck, Clock, Bot, UserRound, User, MapPin } from '@lucide/svelte';
+  import { TriangleAlert, RotateCcw, Paperclip, Lock, Check, CheckCheck, Clock, CircleHelp, Bot, UserRound, User, MapPin } from '@lucide/svelte';
   import MarcarEjemplo from '$lib/components/manual/MarcarEjemplo.svelte';
   import CorregirAgente from '$lib/components/manual/CorregirAgente.svelte';
   import { autorDe, burbujaClase, extension, hora, ENTREGA_TEXTO } from '../formato.js';
   import { partirMensaje, resumir } from './analisis-imagen.js';
   import { ubicacionCompartida } from './ubicacion.js';
   import { agruparMensajes } from './agrupar.js';
+  import { palomitaDe } from './palomita-de-entrega.js';
 
   let {
     /** El hilo ya agrupado por día: {tipo:'dia'|'msg'} */
@@ -405,22 +406,41 @@
                  MISMAS dos palomitas y sólo las separa el azul, y un 8% de la
                  gente no distingue esos tonos. Por eso la palabra sigue
                  estando, en `title` y en `aria-label`. -->
-            {#if item.m.rol === 'assistant' && item.m.estado_entrega && !item.m.sinEntregar && !['descartado', 'fallido'].includes(item.m.estado_entrega)}
-              {@const entrega = ENTREGA_TEXTO[item.m.estado_entrega] ?? item.m.estado_entrega}
-              <span
-                class="palomita palomita-{item.m.estado_entrega}"
-                title={entrega}
-                aria-label={entrega}
-                role="img"
-              >
-                {#if item.m.estado_entrega === 'pendiente'}
-                  <Clock size={13} />
-                {:else if item.m.estado_entrega === 'enviado'}
-                  <Check size={14} />
-                {:else}
-                  <CheckCheck size={14} />
-                {/if}
-              </span>
+            <!-- QUÉ PALOMITA  --  20/11/2026. La regla salió de acá y vive en
+                 `palomita-de-entrega.js`, que se prueba sin renderizar nada.
+                 Lo que había era:
+
+                     {#if 'pendiente'} Clock {:else if 'enviado'} Check
+                     {:else}           CheckCheck
+
+                 y `desconocido` --que el motor SÍ escribe-- caía en ese
+                 `{:else}`: un mensaje que pudo no haberle llegado al cliente
+                 se mostraba con el doble tilde de «Entregado».
+
+                 Abajo sigue habiendo un `{:else}`, pero ahora cae del lado
+                 que no afirma nada: un ícono que no se reconoce se dibuja
+                 como una PREGUNTA. El defecto existió porque lo que pasaba
+                 por omisión era la afirmación más fuerte. -->
+            {#if item.m.rol === 'assistant' && !item.m.sinEntregar}
+              {@const palomita = palomitaDe(item.m.estado_entrega)}
+              {#if palomita}
+                <span
+                  class="palomita palomita-{item.m.estado_entrega}"
+                  title={palomita.texto}
+                  aria-label={palomita.texto}
+                  role="img"
+                >
+                  {#if palomita.icono === 'reloj'}
+                    <Clock size={13} />
+                  {:else if palomita.icono === 'un-tilde'}
+                    <Check size={14} />
+                  {:else if palomita.icono === 'dos-tildes'}
+                    <CheckCheck size={14} />
+                  {:else}
+                    <CircleHelp size={14} />
+                  {/if}
+                </span>
+              {/if}
             {/if}
           </div>
 
