@@ -39,8 +39,12 @@ def cierres(monkeypatch):
     vistos = []
     monkeypatch.setattr(cierre_en_isp, "cerrar_ticket_al_validar",
                         lambda orden, profile, extra="": vistos.append(extra) or {"estado": "cerrado"})
+    #  28/11/2026: la nota de cierre lleva SOLO el material; el proceso ya
+    #  llego al ticket al enviarla a validacion.
+    monkeypatch.setattr(cierre_en_isp, "material_de",
+                        lambda orden: "MATERIAL Y CANTIDAD\n• CON-APC: 2")
     monkeypatch.setattr(cierre_en_isp, "resumen_de",
-                        lambda orden, quien, encabezado="": "MATERIAL Y CANTIDAD: 2 CON-APC")
+                        lambda *a, **k: "NO-DEBE-IR: el proceso entero")
     return vistos
 
 
@@ -67,7 +71,9 @@ def test_a2_con_el_reporte_se_cierra_y_la_nota_lleva_el_material(user_client, or
     orden.refresh_from_db()
     assert orden.estado_operativo == OrdenTrabajo.CERRADA
     assert cierres and cierres[0].startswith("Instalación validada, activada y entregada")
-    assert "MATERIAL Y CANTIDAD: 2 CON-APC" in cierres[0]
+    assert cierres[0] == ("Instalación validada, activada y entregada al cliente.\n\n"
+                          "MATERIAL Y CANTIDAD\n• CON-APC: 2")
+    assert "NO-DEBE-IR" not in cierres[0], "el proceso no se repite en el cierre"
 
 
 def test_a3_el_reporte_de_una_vuelta_ANTERIOR_no_cuenta(user_client, orden, config, user_profile,
@@ -136,3 +142,30 @@ def test_c3_con_el_cierre_ya_registrado_cuenta_como_siempre(orden, config, user_
                                           datos={"sin_material_confirmado": True})
     reporte, material = _reporte_y_material(orden, cierre)
     assert reporte["ok"] is True and material["ok"] is True
+
+
+# --------------------------------------------------------------------------- #
+#  D. EL MATERIAL, UNO POR RENGLON (28/11/2026)
+#     El usuario, viendo la nota en WispHub: «el material uno debajo del otro
+#     con su cantidad y serial».
+# --------------------------------------------------------------------------- #
+def test_d1_el_material_va_uno_por_renglon_con_su_cantidad_y_su_serie(orden, monkeypatch):
+    from campo.services import materiales_de_orden as M
+
+    monkeypatch.setattr(M, "materiales_de_orden", lambda o: {"consumido": [
+        {"material": {"nombre": "ONU CATV"}, "cantidad": "1.000", "serie": "CDTC505AE4AB"},
+        {"material": {"nombre": "TENSOR"}, "cantidad": "2"},
+        {"material": {"codigo": "GRAPA"}, "cantidad": "5.000"},
+    ]})
+    assert cierre_en_isp.material_de(orden) == (
+        "MATERIAL Y CANTIDAD\n"
+        "• ONU CATV: 1 (serie CDTC505AE4AB)\n"
+        "• TENSOR: 2\n"
+        "• GRAPA: 5")
+
+
+def test_d2_sin_material_no_hay_bloque(orden, monkeypatch):
+    from campo.services import materiales_de_orden as M
+
+    monkeypatch.setattr(M, "materiales_de_orden", lambda o: {"consumido": []})
+    assert cierre_en_isp.material_de(orden) == ""

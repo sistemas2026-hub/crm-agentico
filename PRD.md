@@ -2276,3 +2276,43 @@ El pedido de la primera fila se repite cada 15 s por cada pestaña a la vista.
 - APK 1.0.35 firmada con la llave de siempre.
 
 **NO VERIFICADO:** el recorrido nuevo con la 1.0.35 en un teléfono: enviar sin cierre, aprobar, «Material y cierre», finalizar. Va en la próxima instalación vigilada.
+
+**Verificado después (28/11/2026, OT-510, en producción).** Los eventos salieron en el orden nuevo:
+- completada sin reporte de cierre, 09:00:15;
+- aprobada, 09:01:12;
+- reporte de cierre («Material y cierre»), 09:02:40;
+- orden cerrada, 09:02:48;
+- ticket del proveedor cerrado, 09:02:49.
+
+La nota de cierre llevó el material. El punto 3 cambió ese mismo día: ver §8.52.
+
+### 8.52 DECISIÓN — Las notas al ticket del proveedor van con una viñeta por dato, y la de cierre lleva solo el material (28/11/2026)
+
+**Qué mostró el ticket de la OT-510.** El usuario, viendo el ticket en WispHub: «que la respuesta pueda salir formateada, por ejemplo el material uno debajo del otro con su cantidad y serial o precinto, y los checklist igual». Y: «divide las respuestas: el proceso, y el material en otra».
+
+Había dos problemas:
+- **Todo en un renglón.** El material iba en el formato del ticket escrito a mano (decisión del 06/11/2026: el nombre en un renglón y la cantidad en el siguiente). En el panel salía «ONU CATV 1 TENSOR 2», sin saber qué número era de qué.
+- **El proceso se repetía.** Desde §8.51 la nota de cierre llevaba el reporte entero, que ya había llegado al ticket con «Enviar a validación».
+
+**Qué se midió antes de decidir** (dos respuestas vigiladas en el ticket de la OT-510, con el mismo estado y prioridad que ya tenía):
+- Con `<br>` entre renglones: **400 «Se detectó contenido HTML no permitido.»** No escribió nada. La primera idea era convertir los saltos en `<br>` desde el motor. Se habría rechazado cada nota de Dexter, y se descartó.
+- Con saltos de línea (`\r\n`): **201**. WispHub los guarda (vienen en el eco), pero **el panel muestra todo en un solo renglón**. La viñeta «• » sí se ve, y separa un dato del otro.
+
+El detalle quedó en la skill `wisphub-api`.
+
+**Qué se decidió.**
+1. **Una viñeta por dato** en la nota del proceso: «• Título: valor» (`cierre_en_isp.resumen_de`). Incluye las respuestas de la lista de chequeo («Hecho» / «No aplica») y el final «• Evidencias en Dexter: N.». El guion de antes («- ») sigue fuera.
+2. **El material, uno por viñeta, con su cantidad y su serie:** «• ONU CATV: 1 (serie …)» (`_material_consumido`), bajo el rótulo «MATERIAL Y CANTIDAD».
+3. **La nota de cierre de una instalación validada lleva solo el material** (`cierre_en_isp.material_de`, en `InstalacionEntregadaView`): «Instalación validada, activada y entregada al cliente.» más el bloque de material. El proceso ya llegó con «Enviar a validación». Si no hay material, va solo la frase.
+4. **«(sigue en Dexter)» solo si de verdad queda otro dato.** La instalación de Rapilink tiene justo 15 preguntas, el tope (`MAX_LINEAS`), y la nota terminaba avisando que seguía sin que siguiera nada.
+
+Los saltos de línea se siguen mandando: no estorban, y el texto se lee bien en Dexter y donde sí se respetan. El motor no cambió: el formato es de quien arma el texto.
+
+**VERIFICADO:**
+- backend:
+  - `test_cierre_despues_de_aprobar`: la nota de cierre es exactamente la frase más el material y no repite el proceso; el material va uno por renglón con su serie; sin material no hay bloque;
+  - `test_cierre_ticket_al_validar`: cada dato con su viñeta y sin guion; «sigue en Dexter» con 15 datos no aparece y con 16 sí;
+  - mutación: quitando la viñeta, las 3 pruebas fallan;
+  - las 10 suites de las notas al ticket: 138 en verde. Las 33 que fallan ya estaban en la lista de fallas conocidas (SQLite).
+
+**NO VERIFICADO:** cómo se ve una nota real con viñetas en el panel de WispHub. Va en la próxima instalación vigilada.

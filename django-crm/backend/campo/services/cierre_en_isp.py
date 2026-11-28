@@ -56,12 +56,13 @@ def _tapar(texto) -> str:
 
 
 def _material_consumido(orden) -> list[str]:
-    """Las lineas de «MATERIAL Y CANTIDAD», como las escribe el tecnico hoy.
+    """Las lineas de «MATERIAL Y CANTIDAD»: «• NOMBRE: cantidad (serie X)».
 
-    FORMATO DE ELLOS, NO UNO NUEVO (06/11/2026). El usuario mostro como queda
-    hoy un ticket de WispHub escrito a mano: el nombre del material en una
-    linea y la cantidad en la siguiente. Quien lo lee ya sabe leer eso; un
-    formato distinto obliga a aprender otro.
+    Hasta el 28/11/2026 seguia el ticket escrito a mano (06/11/2026): el
+    nombre en una linea y la cantidad en la siguiente. En el panel de WispHub
+    todo sale en un renglon y quedaba «ONU CATV 1 TENSOR 2», sin saber que
+    numero era de que; el usuario pidio uno debajo del otro con su cantidad y
+    su serie.
 
     Nunca levanta: un reporte sin la seccion de material es menos util que uno
     con ella, pero perder el reporte entero porque el inventario no contesto
@@ -91,11 +92,13 @@ def _material_consumido(orden) -> list[str]:
                 cantidad = str(int(n)) if n == int(n) else cantidad
             except ValueError:
                 pass
-        lineas.append(_tapar(nombre))
-        lineas.append(cantidad)
+        #  UN MATERIAL POR RENGLON, con su cantidad y su serie (28/11/2026). El
+        #  usuario, viendo la nota en WispHub: «el material uno debajo del otro
+        #  con su cantidad y serial». Reemplaza el nombre y la cantidad en dos
+        #  renglones (06/11/2026), que con la nota en un bloque no se leia.
         serie = str(linea.get("serie") or "").strip()
-        if serie:
-            lineas.append(f"Serie: {_tapar(serie)}")
+        lineas.append(f"• {_tapar(nombre)}: {cantidad}"
+                      + (f" (serie {_tapar(serie)})" if serie else ""))
     return lineas
 
 
@@ -146,14 +149,22 @@ def resumen_de(orden, nombre_de_quien_valida: str,
         valor = datos.get(campo.get("id"))
         if valor in (None, ""):
             continue
+        #  El aviso de que hay mas va SOLO si de verdad queda otro dato: antes
+        #  se agregaba al llegar al tope aunque ese fuera el ultimo campo.
+        if len(lineas) > MAX_LINEAS:
+            lineas.append("• (sigue en Dexter)")
+            break
         titulo = campo.get("titulo") or campo.get("id")
         unidad = f" {campo['unidad']}" if campo.get("unidad") else ""
-        #  SIN el guion de antes: «Titulo: valor», como en el ticket escrito a
-        #  mano. El guion hacia que se leyera como una lista de sistema.
-        lineas.append(f"{titulo}: {_tapar(valor)}{unidad}")
-        if len(lineas) > MAX_LINEAS:
-            lineas.append("(sigue en Dexter)")
-            break
+        #  «• Titulo: valor», UNA VIÑETA POR DATO (28/11/2026). El usuario,
+        #  viendo la nota en WispHub: «los checklist igual» que el material,
+        #  uno debajo del otro. Medido ese dia en el ticket de la OT-510:
+        #  WispHub rechaza el HTML (400 «Se detectó contenido HTML no
+        #  permitido») y guarda los saltos de linea pero el panel los junta en
+        #  un solo renglon; la viñeta es lo que deja ver donde empieza cada
+        #  dato. Sigue sin el guion de antes (06/11/2026): «- » se leia como
+        #  una lista de sistema.
+        lineas.append(f"• {titulo}: {_tapar(valor)}{unidad}")
 
     material = _material_consumido(orden)
     if material:
@@ -164,8 +175,19 @@ def resumen_de(orden, nombre_de_quien_valida: str,
     fotos = orden.evidencias.count() if hasattr(orden, "evidencias") else 0
     if fotos:
         lineas.append("")
-        lineas.append(f"Evidencias en Dexter: {fotos}.")
+        #  Con viñeta tambien: en el panel de WispHub, sin ella, este final se
+        #  pega al ultimo dato («Metros de fibra usados: 40 m Evidencias...»).
+        lineas.append(f"• Evidencias en Dexter: {fotos}.")
     return "\n".join(lineas)
+
+
+def material_de(orden) -> str:
+    """Solo el bloque «MATERIAL Y CANTIDAD», o "" si no hay (28/11/2026). Para
+    la nota de cierre de una instalacion validada: el proceso ya llego al
+    ticket al enviarla a validacion, y repetirlo duplica la nota."""
+    material = _material_consumido(orden)
+    return "\n".join(["MATERIAL Y CANTIDAD", *material]) if material else ""
+
 
 def numero_de_ticket(contexto) -> str:
     """El numero del ticket del ISP que guarda la ficha de la orden, o "".

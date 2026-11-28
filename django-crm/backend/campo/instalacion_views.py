@@ -158,20 +158,20 @@ class InstalacionEntregadaView(APIView):
                                  metadatos={"entregada_al_cliente": True})
         except TransicionInvalidaError as e:
             return Response({"detail": str(e)}, status=status.HTTP_409_CONFLICT)
-        #  La nota que cierra el ticket lleva el reporte y el material: con el
-        #  cierre despues de aprobar, son lo unico que todavia no llego al
-        #  ticket (27/11/2026).
-        from campo.services.cierre_en_isp import resumen_de
+        #  LA NOTA DE CIERRE LLEVA SOLO EL MATERIAL (28/11/2026). El usuario:
+        #  «divide las respuestas: el proceso, y el material en otra». El
+        #  proceso ya llego al ticket al enviarla a validacion; el material es
+        #  lo unico que se registra despues de aprobar.
+        from campo.services.cierre_en_isp import material_de
 
-        quien = (getattr(getattr(request.profile, "user", None), "name", "") or "").strip()
         try:
-            resumen = resumen_de(orden, quien or "Oficina de operaciones")
+            material = material_de(orden)
         except Exception:                                        # noqa: BLE001
-            resumen = ""
+            material = ""
         ticket_isp = cerrar_ticket_al_validar(
             orden, request.profile,
             extra="Instalación validada, activada y entregada al cliente."
-                  + (f"\n\n{resumen}" if resumen else ""))
+                  + (f"\n\n{material}" if material else ""))
         orden.refresh_from_db()
         return Response({"orden": OrdenTrabajoDetailSerializer(orden).data,
                          "ticket_isp": ticket_isp, "server_time": timezone.now().isoformat()})

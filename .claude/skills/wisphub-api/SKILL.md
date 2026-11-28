@@ -903,7 +903,7 @@ con un `GET` posterior, no solo por el eco de la respuesta).
 
 | Campo | Req. | Valores |
 |---|---|---|
-| `respuesta` | si | El texto. Se guarda como HTML (`<p>...</p>`) |
+| `respuesta` | si | El texto. Se guarda como HTML (`<p>...</p>`), pero **no acepta HTML** y **no muestra los saltos de linea** -- ver abajo |
 | `ticket-estado` | si | **1** Nuevo, **2** En Progreso, **3** Resuelto, **4** Cerrado |
 | `ticket-prioridad` | si | **1** Baja, **2** Normal, **3** Alta, **4** Muy Alta |
 | `ticket-falla` | no | Lista cerrada de ~30 fallas (incluye `Cambio de Contraseña en Router Wifi`) |
@@ -941,6 +941,22 @@ con un `GET` posterior, no solo por el eco de la respuesta).
 > {id}/` **no viene con la mas nueva al final**. Leer `respuestas[-1]` para
 > verificar lo que se acaba de escribir devuelve otra. Se verifica por el
 > cuerpo del 201 o contando.
+
+> **`respuesta` NO acepta HTML, y el panel junta los renglones** (medido el
+> 28/11/2026 en el ticket de la OT-510, dos respuestas vigiladas, con el
+> mismo estado y la misma prioridad que el ticket ya tenia):
+>
+> | Se mando | WispHub |
+> |---|---|
+> | `"Renglon 1<br>Renglon 2"` | **`400` «Se detectó contenido HTML no permitido.»** -- no escribe nada |
+> | `"Prueba 2...\r\n• Renglón 2\r\n• Renglón 3: con viñeta"` | `201`; el eco del 201 trae los `\r\n` intactos, pero **el panel muestra todo en UN renglon**: «Prueba 2... • Renglón 2 • Renglón 3: con viñeta». El ticket siguio Cerrado (se mando el estado que ya tenia) |
+>
+> Que lo guarde envuelto en `<p>` no significa que se le pueda mandar HTML:
+> la primera idea fue convertir cada salto en `<br>`, y se habria rechazado
+> CADA nota de Dexter. Lo que si se lee en el panel es una **viñeta «• »
+> delante de cada dato**: separa un dato del otro aunque salgan seguidos. Es
+> lo que escribe `campo/services/cierre_en_isp.py` (PRD §8.52). Los saltos se
+> siguen mandando: no estorban y el texto se lee bien donde si se respetan.
 
 > **No es "dejar un comentario": es responder Y MOVER EL TICKET.** `ticket-estado`
 > es obligatorio, asi que toda respuesta fija un estado. Comprobado sin querer:

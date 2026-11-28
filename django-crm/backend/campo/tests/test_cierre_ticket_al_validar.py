@@ -189,14 +189,41 @@ def test_formato_como_lo_escribe_un_tecnico_a_mano(orden):
     texto = cierre_en_isp.resumen_de(orden, "", encabezado="Reporte de campo")
 
     assert texto.startswith("Reporte de campo")
-    #  «Titulo: valor», SIN guion delante. Es la diferencia que motivo el
-    #  cambio, asi que se afirma en los dos sentidos.
-    assert "Potencia al salir: -19.5 dBm" in texto
+    #  «• Titulo: valor» (28/11/2026): una viñeta por dato, porque el panel de
+    #  WispHub junta los renglones y la viñeta es lo que separa un dato del
+    #  otro. Y SIN el guion de 06/11, que se afirma en los dos sentidos.
+    assert "\n• Potencia al salir: -19.5 dBm" in texto
     assert "- Potencia al salir" not in texto
-    assert "Que hizo: cambio de conector" in texto
+    assert "\n• Que hizo: cambio de conector" in texto
+    #  Ningun dato sin su viñeta: el encabezado es el unico renglon sin ella.
+    datos = [r for r in texto.splitlines()[1:] if r.strip()]
+    assert datos and all(r.startswith("• ") or r == "MATERIAL Y CANTIDAD"
+                         for r in datos), datos
     #  Y lo que nunca puede aparecer: el telefono que el tecnico escribio
     #  dentro del texto libre.
     assert "3001234567" not in texto
+
+
+@pytest.mark.parametrize("llenos, avisa", [(cierre_en_isp.MAX_LINEAS, False),
+                                           (cierre_en_isp.MAX_LINEAS + 1, True)])
+def test_sigue_en_dexter_solo_si_de_verdad_queda_otro_dato(monkeypatch, llenos, avisa):
+    """28/11/2026: la instalacion de Rapilink tiene justo 15 preguntas, el
+    tope, y la nota terminaba en «(sigue en Dexter)» sin que siguiera nada."""
+    from types import SimpleNamespace
+
+    from campo.services import materiales_de_orden as M
+
+    monkeypatch.setattr(M, "materiales_de_orden", lambda o: {"consumido": []})
+    campos = [{"id": f"c{i}", "titulo": f"Dato {i}"} for i in range(llenos)]
+    version = SimpleNamespace(esquema={"campos": campos},
+                              work_type=SimpleNamespace(nombre="Instalacion"))
+    orden = SimpleNamespace(numero=1, tipo_trabajo_version=version,
+                            datos={f"c{i}": "Hecho" for i in range(llenos)})
+
+    texto = cierre_en_isp.resumen_de(orden, "", encabezado="Reporte")
+
+    assert ("sigue en Dexter" in texto) is avisa, texto
+    assert texto.count("\n• Dato ") == cierre_en_isp.MAX_LINEAS
 
 
 def test_el_cierre_no_repite_el_reporte_que_ya_escribio_el_tecnico(
