@@ -175,6 +175,23 @@ def padron_por_serial(config, tenant: str) -> dict[str, dict] | None:
     return indice
 
 
+def servicios_en_estado(config, tenant: str, estados) -> list[str] | None:
+    """Los servicios del padron en alguno de esos estados (el texto del ISP,
+    'Suspendido'), ordenados. None si el padron todavia se esta armando. Lo
+    usa el recordatorio a suspendidos (aviso_de_suspension.py, 01/12/2026):
+    el padron tiene horas, asi que es la lista de CANDIDATOS -- el estado se
+    vuelve a mirar en vivo antes de escribirle a cada uno."""
+    filas = _padron(config, tenant)
+    if filas is None:
+        return None
+    buscados = {str(e).strip().lower() for e in (estados or []) if str(e).strip()}
+    if not buscados:
+        return []
+    servicios = {f["servicio"] for f in filas
+                 if str(f.get("estado") or "").strip().lower() in buscados}
+    return sorted(servicios, key=lambda s: (len(s), s))
+
+
 def _por_nombre(filas: list[dict], texto: str) -> list[dict]:
     """Todas las palabras tienen que estar; primero los que EMPIEZAN asi."""
     q = _normal(texto)

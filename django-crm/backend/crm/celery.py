@@ -163,6 +163,16 @@ app.conf.beat_schedule = {
         "task": "common.tasks.flush_expired_refresh_tokens",
         "schedule": crontab(hour=3, minute=30),
     },
+    # EL RECORDATORIO DE PAGO A LOS SUSPENDIDOS (01/12/2026). Cada 15 minutos,
+    # en los minutos 11, 26, 41 y 56 -- lejos de las rafagas de :00, :05, :07
+    # y :20 --, un lote por empresa. Mirar seguido NO manda seguido: el motor
+    # decide horario de cobranza, techo diario y no escribirle al mismo cliente
+    # mas de una vez por semana; con el aviso apagado contesta sin leer nada.
+    # Ver common/recordatorio_a_suspendidos.py.
+    "recordar-pago-a-suspendidos": {
+        "task": "common.tasks.recordar_pago_a_suspendidos",
+        "schedule": crontab(minute="11,26,41,56"),
+    },
     # Aplica la retencion del asistente: adjuntos vencidos (30 dias) y
     # conversaciones vencidas (365). Hasta ahora esos plazos estaban declarados
     # en la configuracion del tenant y no los ejecutaba nadie. Diaria, 4 AM.

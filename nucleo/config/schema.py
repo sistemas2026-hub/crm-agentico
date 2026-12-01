@@ -4787,6 +4787,49 @@ class AvisoDeCaida(Base):
     lote: int = Field(default=25, ge=1, le=100)
 
 
+class AvisoDeSuspension(Base):
+    """
+    El recordatorio de pago a quien tiene el servicio SUSPENDIDO (01/12/2026).
+    Ver nucleo/seguimiento/aviso_de_suspension.py. Reemplaza al CRM anterior,
+    que lo mandaba desde el sistema del ISP y se va a apagar.
+
+    Lo que sale y a quien lo decide el motor; esto son los limites de la
+    empresa. El encendido y la plantilla viven en
+    'mensajes_automaticos.suspension', como todo aviso.
+
+    HORARIO Y FRECUENCIA DE COBRANZA, NO LOS DE CUALQUIER AVISO. En Colombia la
+    Ley 2300 de 2023 limita el contacto de cobranza: lunes a viernes de 7 a 19,
+    sabados de 8 a 15, nunca domingos ni festivos, y como mucho una vez por
+    semana por el mismo canal. Los valores por defecto son esos; una empresa
+    de otro pais los ajusta, pero 'cada_dias' no baja de 7: escribirle mas
+    seguido a quien debe es lo que hace que bloquee el numero, y los bloqueos
+    le bajan el limite de envio a la empresa entera. Los festivos los pone el
+    calendario laboral de la empresa (lo mira el CRM antes de pedir).
+    """
+    # El estado del cliente en el ISP, tal cual lo devuelve ('Suspendido' en
+    # WispHub). SIN DEFAULT, como 'aviso_de_caida': el vocabulario es del ISP,
+    # y sin el no se arma ninguna lista.
+    estados: list[str] = Field(default_factory=list)
+    # Dias desde el vencimiento de la factura pendiente mas antigua. Mas alla,
+    # lo mas probable es que el cliente ya se fue: escribirle "pague" a quien
+    # se dio de baja solo trae bloqueos.
+    max_dias_en_mora: int = Field(default=90, ge=1, le=365)
+    # Dias minimos entre dos recordatorios al mismo servicio.
+    cada_dias: int = Field(default=7, ge=7, le=90)
+    # Cuantos recordatorios, como mucho, por la misma deuda (la misma factura
+    # pendiente mas antigua). Una deuda nueva vuelve a empezar la cuenta.
+    maximo_avisos: int = Field(default=3, ge=1, le=10)
+    # Cuantos por pedido del CRM, y un techo por dia: el limite de Meta es de
+    # personas nuevas por dia para TODA la empresa, y lo comparten los demas
+    # avisos.
+    lote: int = Field(default=25, ge=1, le=100)
+    maximo_por_dia: int = Field(default=200, ge=1, le=5000)
+    # Lunes a viernes y sabado; el domingo no se cobra. 'hasta' no incluido.
+    horario_semana: HorarioAvisos = Field(default_factory=lambda: HorarioAvisos(desde=7, hasta=19))
+    horario_sabado: HorarioAvisos | None = Field(
+        default_factory=lambda: HorarioAvisos(desde=8, hasta=15))
+
+
 class UmbralesAutonomia(Base):
     """
     Cuanta evidencia pide ESTA empresa para que una accion gane autonomia
@@ -5202,6 +5245,8 @@ class TenantConfig(Base):
     #: Entre que horas salen los avisos proactivos (nucleo/seguimiento/avisos.py).
     horario_avisos: HorarioAvisos = Field(default_factory=HorarioAvisos)
     aviso_de_caida: AvisoDeCaida = Field(default_factory=AvisoDeCaida)
+    #: El recordatorio de pago a los suspendidos (01/12/2026).
+    aviso_de_suspension: AvisoDeSuspension = Field(default_factory=AvisoDeSuspension)
     autonomia_ganada: AutonomiaGanada = Field(default_factory=AutonomiaGanada)
 
     @field_validator("mensajes_automaticos")

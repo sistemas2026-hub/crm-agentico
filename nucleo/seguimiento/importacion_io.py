@@ -260,7 +260,8 @@ def resolver_servicios(config, tenant):
     return resolver
 
 
-def contacto_del_servicio(config, tenant: str, servicio: str) -> dict | None:
+def contacto_del_servicio(config, tenant: str, servicio: str, *,
+                          con_estado: bool = False) -> dict | None:
     """
     Nombre y telefono CRUDO del titular de un servicio, para un aviso
     proactivo (30/10/2026, PRD §8.17). None si el servicio no existe; lanza si
@@ -289,8 +290,14 @@ def contacto_del_servicio(config, tenant: str, servicio: str) -> dict | None:
     #  llegaria a otra persona sin nadie en el medio (auditorias, 30/10/2026).
     if not isinstance(fila, dict) or str(fila.get("id_servicio") or "") != str(servicio):
         return None
-    return {"nombre": fila.get("nombre") or "",
-            "telefono": fila.get(config.autenticacion.campo_identidad) or ""}
+    contacto = {"nombre": fila.get("nombre") or "",
+                "telefono": fila.get(config.autenticacion.campo_identidad) or ""}
+    if con_estado:
+        #  El recordatorio a suspendidos (01/12/2026) mira el estado EN VIVO
+        #  antes de escribir: el padron tiene horas, y a quien reactivaron
+        #  esta mañana no se le dice "su servicio esta suspendido".
+        contacto["estado"] = str(fila.get("estado") or "")
+    return contacto
 
 
 def ticket_para_aviso(config, tenant: str, numero: str) -> dict | None:

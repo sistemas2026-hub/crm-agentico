@@ -8508,6 +8508,16 @@ mensajes_automaticos:
     activo: true
     plantilla: encuesta_satisfaccion
     datos: [cliente_nombre]
+  # El recordatorio de pago a los suspendidos (01/12/2026): reemplaza al que
+  # mandaba el CRM anterior desde WispHub. APAGADO hasta que Meta apruebe la
+  # plantilla 'servicio_suspendido' (la sugerida en Ajustes -> Plantillas) y
+  # se apague el envio del CRM anterior, para que nadie reciba dos.
+  # Lleva el saldo EXACTO -- decision del usuario --: la suma de facturas
+  # pendientes, no el 'saldo' de la ficha. Limites en 'aviso_de_suspension'.
+  suspension:
+    activo: false
+    plantilla: servicio_suspendido
+    datos: [cliente_nombre, servicio, total]
 
 # Lo propio de la encuesta: el texto EXACTO de cada boton de la plantilla y lo
 # que vale (si se cambian los botones en Meta, se cambian aca), el
@@ -8562,3 +8572,17 @@ capacidad:
 # un suspendido no tiene servicio que restablecer.
 aviso_de_caida:
   estados_que_se_avisan: [Activo]
+
+# El recordatorio de pago a los suspendidos (01/12/2026). Ver
+# nucleo/seguimiento/aviso_de_suspension.py. 'Suspendido' es el texto que
+# devuelve WispHub en 'estado' (nucleo/facturacion/promesas.py lo lee igual).
+# El horario y la frecuencia por defecto son los de la Ley 2300 de 2023:
+# lunes a viernes 7-19, sabado 8-15, nunca domingo ni festivo (los festivos
+# salen del calendario laboral del CRM), una vez por semana como mucho.
+aviso_de_suspension:
+  estados: [Suspendido]
+  max_dias_en_mora: 90
+  cada_dias: 7
+  maximo_avisos: 3
+  lote: 25
+  maximo_por_dia: 200

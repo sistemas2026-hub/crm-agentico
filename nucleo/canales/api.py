@@ -10486,6 +10486,83 @@ def aviso_caida_lote():
     return jsonify({**resultado, "descartados": descartados}), 200
 
 
+@app.post("/avisos/suspension/lote")
+def aviso_suspension_lote():
+    """
+    Un lote del recordatorio de pago a los suspendidos (01/12/2026). Lo pide
+    el CRM varias veces al dia; el motor decide a quien, cuanto y cuando --
+    ver nucleo/seguimiento/aviso_de_suspension.py.
+
+    Cuerpo: {tenant}. Nada mas: quien pide no elige a quien se le escribe ni
+    que monto le llega. Contesta conteos, nunca servicios ni telefonos:
+    {enviados, revisados, motivos, quedan[, motivo, reintentar_en]} o
+    {no_listo} si el aviso no puede salir (apagado, sin plantilla...).
+    """
+    from nucleo.herramientas import cuenta as estado_de_cuenta
+    from nucleo.persistencia import mensajes_automaticos as registro_avisos
+    from nucleo.seguimiento import aviso_de_suspension as suspension
+    from nucleo.seguimiento import buscar_cliente, mensajes_automaticos
+    from zoneinfo import ZoneInfo
+
+    cuerpo = request.get_json(force=True, silent=True) or {}
+    tenant = cuerpo.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta 'tenant'."}), 400
+    try:
+        config = _config_de(tenant)
+        #  Lo barato primero: apagado, sin plantilla o fuera de hora no lee
+        #  el padron ni una ficha.
+        no_listo = suspension.no_listo(config, tenant, mensajes_automaticos.listo)
+        if no_listo:
+            return jsonify({"no_listo": no_listo}), 200
+        ahora = datetime.now(timezone.utc)
+        c = config.aviso_de_suspension
+        espera = suspension.segundos_hasta_poder(c, config.identidad.zona_horaria, ahora)
+        if espera:
+            return jsonify({"enviados": 0, "quedan": True, "motivo": "todavia_no",
+                            "reintentar_en": espera}), 200
+        candidatos = buscar_cliente.servicios_en_estado(config, tenant, c.estados)
+        if candidatos is None:
+            return jsonify({"enviados": 0, "quedan": True, "motivo": "cargando",
+                            "reintentar_en": 120}), 200
+        zona = ZoneInfo(config.identidad.zona_horaria)
+        local = ahora.astimezone(zona)
+        inicio_del_dia = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        previos = registro_avisos.avisos_de_suspension(tenant, c.max_dias_en_mora + c.cada_dias + 1)
+        enviados_hoy = registro_avisos.cuantos_desde(tenant, suspension.EVENTO, inicio_del_dia)
+        herr_cuenta = suspension.herramienta_de_cuenta(config)
+
+        def avisar_uno(clave, telefono, contexto):
+            return avisos_proactivos.avisar(
+                config, tenant, suspension.EVENTO, clave,
+                caso_id=None, telefono_crudo=telefono, contexto=contexto, ahora=ahora,
+                conversacion_de=lambda caso: None,
+                ya_escribio=lambda numero: registro_avisos.ya_escribio(tenant, numero),
+                de_baja=lambda ident: persistencia.esta_de_baja(tenant, ident, "whatsapp"),
+                enviar=mensajes_automaticos.enviar)
+
+        resultado = suspension.lote(
+            config, ahora, candidatos=candidatos, previos=previos, enviados_hoy=enviados_hoy,
+            memo=suspension.memo_del_dia(tenant, local.date()),
+            ficha_de=lambda s: importacion_io.contacto_del_servicio(config, tenant, s,
+                                                                     con_estado=True),
+            cuenta_de=lambda s: estado_de_cuenta.estado_de_cuenta(
+                herr_cuenta, {"id_servicio": s}, tenant, config.variables_tenant,
+                catalogo=config.herramientas, hoy=local.date()),
+            avisar_uno=avisar_uno)
+    except FileNotFoundError:
+        return jsonify({"error": f"El tenant '{tenant}' no existe."}), 404
+    except Exception as e:
+        #  La base no contesto (los previos, la baja o la reserva): no sale nada.
+        return fallo(503, "aviso_no_enviado", "No se pudo decidir si mandar los recordatorios.",
+                     componente="avisos", e=e)
+    registrar("avisos", "lote de recordatorio a suspendidos", tenant=tenant,
+              enviados=resultado["enviados"], revisados=resultado["revisados"],
+              motivos=resultado["motivos"], quedan=resultado["quedan"])
+    return jsonify({**resultado,
+                    "modo_prueba": mensajes_automaticos.en_prueba(config, suspension.EVENTO)}), 200
+
+
 @app.post("/avisos/caida/restablecida")
 def aviso_caida_restablecida():
     """

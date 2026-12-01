@@ -66,3 +66,39 @@ def caidas_avisadas(tenant: str, servicios: list[str], dias: int) -> dict[str, s
             _, servicio, cayo = str(fila["clave"]).split(":", 2)
             salida[servicio] = cayo
         return salida
+
+
+def avisos_de_suspension(tenant: str, dias: int) -> dict[str, list[dict]]:
+    """
+    {servicio: [{deuda, creado_en}]} de los recordatorios a suspendidos de los
+    ultimos 'dias', EN CUALQUIER ESTADO: uno reservado sin confirmar o uno que
+    Meta rechazo tambien cuentan como intento, para no insistir mas de lo que
+    la empresa permite (aviso_de_suspension.py, 01/12/2026). Lo lee de la
+    clave 'suspension:<servicio>:<deuda>:<n>'.
+    """
+    with sesion(tenant) as (cur, org):
+        cur.execute(
+            """select clave, creado_en from asistente.mensajes_automaticos
+                where organization_id = %s and evento = 'suspension'
+                  and creado_en >= now() - make_interval(days => %s::int)
+                order by creado_en""", (org, int(dias)))
+        salida: dict[str, list[dict]] = {}
+        for fila in cur.fetchall():
+            partes = str(fila["clave"]).split(":")
+            if len(partes) != 4:
+                continue
+            salida.setdefault(partes[1], []).append(
+                {"deuda": partes[2], "creado_en": fila["creado_en"]})
+        return salida
+
+
+def cuantos_desde(tenant: str, evento: str, desde) -> int:
+    """Cuantos avisos de 'evento' se reservaron desde 'desde' (un datetime con
+    zona). Para el techo diario del recordatorio a suspendidos."""
+    with sesion(tenant) as (cur, org):
+        cur.execute(
+            """select count(*) as n from asistente.mensajes_automaticos
+                where organization_id = %s and evento = %s and creado_en >= %s""",
+            (org, evento, desde))
+        fila = cur.fetchone()
+        return int(fila["n"] if fila else 0)
