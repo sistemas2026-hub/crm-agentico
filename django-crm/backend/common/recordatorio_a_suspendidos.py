@@ -5,8 +5,9 @@
 El recordatorio lo decide el motor (nucleo/seguimiento/aviso_de_suspension.py):
 a quien, cuanto debe, cada cuanto y en que horario. El CRM solo es el reloj:
 cada tanto le pide un lote por empresa, y NO lo pide en los festivos del
-calendario laboral de la empresa -- el motor no los conoce, y en Colombia la
-Ley 2300 de 2023 no deja cobrar en festivo.
+calendario laboral de la empresa (un puente, un dia propio). Los festivos del
+pais los calcula el motor; en Colombia la Ley 2300 de 2023 no deja cobrar en
+festivo.
 
 Un lote por empresa y por vuelta: el motor ya corta en 'lote' envios y un
 techo diario, y una empresa que no contesta no deja sin lote a las demas.
@@ -23,14 +24,17 @@ from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
-#: Cuanto se espera al motor: un lote revisa hasta 75 clientes en el ISP y
-#: manda hasta 25 plantillas. Gunicorn corta a los 180 s.
+#: Cuanto se espera al motor. El lote se corta solo a los 120 s
+#: (aviso_de_suspension.SEGUNDOS_MAXIMOS_DEL_LOTE); esto deja margen.
 ESPERA_DEL_LOTE_S = 170
 
 
 def hoy_es_festivo(org, ahora=None) -> bool:
-    """Si hoy, en la zona de la empresa, es festivo en su calendario laboral
-    por defecto. Sin calendario o sin festivos cargados: no es festivo."""
+    """Si hoy, en la zona de la empresa, es festivo en ALGUNO de sus
+    calendarios: el de cuadrillas se crea con is_default=False y un festivo
+    cargado ahi tambien es festivo. Sin festivos cargados no es festivo, y
+    por eso no es la unica guarda: el motor calcula los del pais
+    ('aviso_de_suspension.festivos_pais')."""
     from business_hours.models import BusinessHoliday
 
     try:
@@ -38,8 +42,7 @@ def hoy_es_festivo(org, ahora=None) -> bool:
     except Exception:  # noqa: BLE001 -- una zona mal escrita no frena el resto
         zona = ZoneInfo("UTC")
     hoy = (ahora or datetime.now(tz=zona)).astimezone(zona).date()
-    return BusinessHoliday.objects.filter(
-        org=org, calendar__is_default=True, date=hoy).exists()
+    return BusinessHoliday.objects.filter(org=org, date=hoy).exists()
 
 
 def pedir_lote(base, cabeceras, tenant):

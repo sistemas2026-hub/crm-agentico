@@ -8577,8 +8577,8 @@ aviso_de_caida:
 # nucleo/seguimiento/aviso_de_suspension.py. 'Suspendido' es el texto que
 # devuelve WispHub en 'estado' (nucleo/facturacion/promesas.py lo lee igual).
 # El horario y la frecuencia por defecto son los de la Ley 2300 de 2023:
-# lunes a viernes 7-19, sabado 8-15, nunca domingo ni festivo (los festivos
-# salen del calendario laboral del CRM), una vez por semana como mucho.
+# lunes a viernes 7-19, sabado 8-15, nunca domingo ni festivo, una vez por
+# semana como mucho por servicio y por numero.
 aviso_de_suspension:
   estados: [Suspendido]
   max_dias_en_mora: 90
@@ -8586,3 +8586,6 @@ aviso_de_suspension:
   maximo_avisos: 3
   lote: 25
   maximo_por_dia: 200
+  # Los festivos de Colombia los calcula el motor (nucleo/seguimiento/festivos.py):
+  # no dependen de que alguien cargue cada año en el calendario del CRM.
+  festivos_pais: CO

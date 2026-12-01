@@ -10532,12 +10532,16 @@ def aviso_suspension_lote():
         enviados_hoy = registro_avisos.cuantos_desde(tenant, suspension.EVENTO, inicio_del_dia)
         herr_cuenta = suspension.herramienta_de_cuenta(config)
 
-        def avisar_uno(clave, telefono, contexto):
+        def ya_escribio(numero):
+            return registro_avisos.ya_escribio(tenant, numero)
+
+        def avisar_uno(clave, numero, contexto, momento):
+            #  'numero' ya es el elegido (de la ficha, en forma de WhatsApp):
+            #  la puerta comun lo reconoce tal cual. Ninguna conversacion.
             return avisos_proactivos.avisar(
                 config, tenant, suspension.EVENTO, clave,
-                caso_id=None, telefono_crudo=telefono, contexto=contexto, ahora=ahora,
-                conversacion_de=lambda caso: None,
-                ya_escribio=lambda numero: registro_avisos.ya_escribio(tenant, numero),
+                caso_id=None, telefono_crudo=numero, contexto=contexto, ahora=momento,
+                conversacion_de=lambda caso: None, ya_escribio=ya_escribio,
                 de_baja=lambda ident: persistencia.esta_de_baja(tenant, ident, "whatsapp"),
                 enviar=mensajes_automaticos.enviar)
 
@@ -10549,7 +10553,7 @@ def aviso_suspension_lote():
             cuenta_de=lambda s: estado_de_cuenta.estado_de_cuenta(
                 herr_cuenta, {"id_servicio": s}, tenant, config.variables_tenant,
                 catalogo=config.herramientas, hoy=local.date()),
-            avisar_uno=avisar_uno)
+            ya_escribio=ya_escribio, avisar_uno=avisar_uno)
     except FileNotFoundError:
         return jsonify({"error": f"El tenant '{tenant}' no existe."}), 404
     except Exception as e:

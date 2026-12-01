@@ -70,11 +70,11 @@ def caidas_avisadas(tenant: str, servicios: list[str], dias: int) -> dict[str, s
 
 def avisos_de_suspension(tenant: str, dias: int) -> dict[str, list[dict]]:
     """
-    {servicio: [{deuda, creado_en}]} de los recordatorios a suspendidos de los
-    ultimos 'dias', EN CUALQUIER ESTADO: uno reservado sin confirmar o uno que
-    Meta rechazo tambien cuentan como intento, para no insistir mas de lo que
-    la empresa permite (aviso_de_suspension.py, 01/12/2026). Lo lee de la
-    clave 'suspension:<servicio>:<deuda>:<n>'.
+    {servicio: [{deuda, numero, creado_en}]} de los recordatorios a suspendidos
+    de los ultimos 'dias', EN CUALQUIER ESTADO: uno reservado sin confirmar o
+    uno que Meta rechazo tambien cuentan como intento, para no insistir mas de
+    lo que la empresa permite (aviso_de_suspension.py, 01/12/2026). Lo lee de
+    la clave 'suspension:<servicio>:<deuda>:<n>:<resumen del numero>'.
     """
     with sesion(tenant) as (cur, org):
         cur.execute(
@@ -85,10 +85,10 @@ def avisos_de_suspension(tenant: str, dias: int) -> dict[str, list[dict]]:
         salida: dict[str, list[dict]] = {}
         for fila in cur.fetchall():
             partes = str(fila["clave"]).split(":")
-            if len(partes) != 4:
+            if len(partes) != 5:
                 continue
             salida.setdefault(partes[1], []).append(
-                {"deuda": partes[2], "creado_en": fila["creado_en"]})
+                {"deuda": partes[2], "numero": partes[4], "creado_en": fila["creado_en"]})
         return salida
 
 

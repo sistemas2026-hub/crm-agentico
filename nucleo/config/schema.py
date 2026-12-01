@@ -4828,6 +4828,20 @@ class AvisoDeSuspension(Base):
     horario_semana: HorarioAvisos = Field(default_factory=lambda: HorarioAvisos(desde=7, hasta=19))
     horario_sabado: HorarioAvisos | None = Field(
         default_factory=lambda: HorarioAvisos(desde=8, hasta=15))
+    # Los festivos del pais los calcula el motor (nucleo/seguimiento/festivos.py):
+    # el calendario del CRM son fechas que alguien carga a mano, y un año sin
+    # cargar cobraria el 1 de enero. Vacio = solo los del calendario del CRM.
+    festivos_pais: str = ""
+
+    @field_validator("festivos_pais")
+    @classmethod
+    def _pais_conocido(cls, v):
+        from nucleo.seguimiento.festivos import PAISES
+        v = str(v or "").strip().upper()
+        if v and v not in PAISES:
+            raise ValueError(f"aviso_de_suspension.festivos_pais: '{v}' no se sabe calcular "
+                             f"(se saben: {', '.join(sorted(PAISES))})")
+        return v
 
 
 class UmbralesAutonomia(Base):
