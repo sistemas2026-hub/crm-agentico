@@ -1154,6 +1154,98 @@ no_carga("una campo de servicios vacio", activa_servicio=True,
          parametros_de_activacion=dict(campo_servicios="  "))
 
 # ---------------------------------------------------------------------------
+seccion("26. LA CEDULA QUE YA ESTA: no se pide nada y se dice cual es (30/11/2026)")
+#  El usuario, despues de un alta que dio «no se pudo confirmar» dos veces:
+#  «ya encontre la cedula, ya estaba; en esos casos deberia decir eso». El
+#  proveedor no creaba un cliente con la cedula repetida, no lo decia, y la IP
+#  seguia libre. Se mide CONTANDO escrituras al proveedor, no un codigo.
+
+
+class HerrBuscarConCedula(HerrBuscar):
+    parametros_de_busqueda_por_ip = schema.ParametrosDeBusquedaPorIp(
+        ip="ip", campo_id="id_servicio", campo_nombre_en_router="servicio",
+        campo_documento="cedula", documento="cedula")
+
+
+class ProveedorConCedula(Proveedor):
+    """Filtra por cedula cuando se lo piden. `ignora_filtro`: devuelve la
+    lista entera, como un proveedor que no conoce el filtro."""
+
+    def __init__(self, *a, ignora_filtro=False, **k):
+        super().__init__(*a, **k)
+        self.ignora_filtro = ignora_filtro
+
+    def ejecutar(self, herramienta, argumentos, tenant, variables_tenant=None):
+        if herramienta.nombre == "buscar_cliente_por_ip" and "cedula" in argumentos:
+            self.llamadas.append(("buscar_por_cedula", dict(argumentos)))
+            if self.ignora_filtro:
+                return {"results": list(self.clientes)}
+            return {"results": [c for c in self.clientes
+                                if c.get("cedula") == argumentos["cedula"]]}
+        return super().ejecutar(herramienta, argumentos, tenant, variables_tenant)
+
+
+def config_con_cedula():
+    return Config(herramientas=[HerrCrear(), HerrBuscarConCedula(), HerrTarea(), HerrPlanes()])
+
+
+YA_ESTABA_CON_OTRA_IP = {"id_servicio": 4321, "ip": "172.16.9.80",
+                         "servicio": "LAURA PINEDA", "cedula": "1234500001"}
+
+registro, proveedor = Registro(), ProveedorConCedula(clientes=[YA_ESTABA_CON_OTRA_IP])
+with escenario(registro, proveedor):
+    r = crear(config=config_con_cedula())
+afirmar(r.estado == alta.CEDULA_EXISTENTE,
+        f"ya hay un cliente con esa cedula (y con otra IP): {r.estado} ({r.motivo})")
+afirmar(proveedor.escrituras == 0, f"CERO escrituras al proveedor: {proveedor.escrituras}")
+afirmar(r.id_cliente == "4321" and "4321" in r.motivo,
+        f"y dice CUAL es, para que una persona lo busque: {r.id_cliente!r} / {r.motivo!r}")
+afirmar(r.emitido is False, "no se emitio nada: no es «pudo haber salido»")
+afirmar(not registro.filas, "ni siquiera llego al registro de operaciones")
+afirmar(proveedor.de("buscar_por_cedula") == [{"cedula": "1234500001"}],
+        f"se pregunta por la cedula en digitos: {proveedor.de('buscar_por_cedula')}")
+
+registro, proveedor = Registro(), ProveedorConCedula(clientes=[YA_ESTABA_CON_OTRA_IP])
+with escenario(registro, proveedor):
+    r = alta.crear(config_con_cedula(), TENANT, actor="Dilan Moreno", origen=ORIGEN_2,
+                   datos=datos(), espera_s=0.2, intervalo_s=0,
+                   aceptar_cedula_repetida=True)
+afirmar(r.estado == alta.CREADO and proveedor.escrituras == 1,
+        f"una persona dijo «es otro servicio»: se crea, una vez ({r.estado}, "
+        f"{proveedor.escrituras} escritura)")
+afirmar(not proveedor.de("buscar_por_cedula"), "y ya no se pregunta por la cedula")
+
+registro, proveedor = Registro(), ProveedorConCedula(
+    clientes=[{"id_servicio": 77, "ip": "172.16.9.81", "servicio": "OTRA PERSONA",
+               "cedula": "999"}], ignora_filtro=True)
+with escenario(registro, proveedor):
+    r = crear(config=config_con_cedula())
+afirmar(r.estado == alta.CREADO and proveedor.escrituras == 1,
+        "un proveedor que IGNORA el filtro y devuelve la lista entera no hace pasar a "
+        f"nadie por dueno de la cedula: se compara fila por fila ({r.estado})")
+
+registro, proveedor = Registro(), ProveedorConCedula(clientes=[YA_ESTABA_CON_OTRA_IP])
+with escenario(registro, proveedor):
+    r = crear()
+afirmar(r.estado == alta.CREADO and not proveedor.de("buscar_por_cedula"),
+        "una empresa que NO declara el filtro por documento sigue como antes: no se "
+        f"pregunta y se crea ({r.estado})")
+
+
+class ProveedorQueSeCaeAlBuscarCedula(ProveedorConCedula):
+    def ejecutar(self, herramienta, argumentos, tenant, variables_tenant=None):
+        if herramienta.nombre == "buscar_cliente_por_ip" and "cedula" in argumentos:
+            raise RuntimeError("el proveedor no contesto")
+        return super().ejecutar(herramienta, argumentos, tenant, variables_tenant)
+
+
+registro, proveedor = Registro(), ProveedorQueSeCaeAlBuscarCedula()
+with escenario(registro, proveedor):
+    r = crear(config=config_con_cedula())
+afirmar(r.estado == alta.NO_SE_PUDO_COMPROBAR and proveedor.escrituras == 0,
+        f"si no se pudo preguntar por la cedula, NO se crea: {r.estado}")
+
+# ---------------------------------------------------------------------------
 print()
 if _fallos:
     print(f"FALLARON {len(_fallos)}:")

@@ -311,6 +311,12 @@ class ContratoDeServicio(BaseModel):
     #: duplicado: con esto en True, una IP «ocupada» puede estar ocupada por
     #: ESTE cliente, y no se le dice a nadie que elija otra.
     alta_emitida = models.BooleanField(default=False)
+    #: UNA PERSONA DIJO QUE LA CEDULA REPETIDA ES OTRO SERVICIO (30/11/2026).
+    #: El alta se frena si en el proveedor ya hay un cliente con esa cedula;
+    #: con esto en True, quien miro dijo «no es este: es otro servicio de la
+    #: misma persona», y los pedidos siguientes se crean igual. No vuelve a
+    #: False: lo dijo alguien con nombre (`alta_resuelta_por`).
+    alta_cedula_aceptada = models.BooleanField(default=False)
 
     #  EL ALTA COMO INSTALACION Y SU ACTIVACION (26/11/2026). Ver
     #  campo/instalacion.py.

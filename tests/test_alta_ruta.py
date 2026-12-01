@@ -106,6 +106,16 @@ try:
             "con quien lo pidio y para que empresa")
     afirmar(ll.get("datos") == DATOS, "y los datos llegan tal cual")
     afirmar("reintentar" not in ll, "a `crear` no se le pasa ningun «reintentar»")
+    afirmar(ll.get("aceptar_cedula_repetida") is False,
+            "sin decir nada, la cedula repetida NO se acepta (30/11/2026)")
+
+    codigo, _ = pedir({**PEDIDO, "aceptar_cedula_repetida": True})
+    afirmar(codigo == 200 and llamadas[0].get("aceptar_cedula_repetida") is True,
+            "una persona dijo que es otro servicio: llega a `crear`")
+    for valor in ("true", 1, None):
+        codigo, _ = pedir({**PEDIDO, "aceptar_cedula_repetida": valor})
+        afirmar(codigo == 400 and llamadas == [],
+                f"`aceptar_cedula_repetida` solo true o false, no {valor!r}: {codigo}")
 
     codigo, _ = pedir({**PEDIDO, "intento": 3})
     afirmar(codigo == 200 and llamadas[0]["origen"].endswith(":3"),
@@ -159,6 +169,7 @@ try:
             (alta.FALLO, 502, "el proveedor dijo que no"),
             (alta.DATOS_INVALIDOS, 400, "datos invalidos"),
             (alta.IP_OCUPADA, 409, "ip ocupada: no se creo, la peticion estaba bien"),
+            (alta.CEDULA_EXISTENTE, 409, "cedula que ya esta: no se creo"),
             (alta.IP_FUERA_DEL_RANGO, 409, "ip fuera del rango"),
             (alta.PLAN_DESCONOCIDO, 409, "plan desconocido"),
             (alta.BLOQUEADO, 409, "bloqueado"),

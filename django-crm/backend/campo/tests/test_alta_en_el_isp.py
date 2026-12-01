@@ -714,3 +714,76 @@ def test_i3_si_YA_HABIA_SALIDO_antes_un_400_no_lo_da_por_fallido(firmar, encendi
     fila = _fila(c["id"])
     assert fila.alta_estado == "pedida" and fila.alta_emitida is True, \
         "un pedido anterior pudo haber salido: eso no lo borra un 400 posterior"
+
+
+# ---------------------------------------------------------------------------
+#  I  LA CEDULA QUE YA ESTA EN EL PROVEEDOR (30/11/2026). El usuario: «ya
+#     encontre la cedula, ya estaba; en esos casos deberia decir eso». El
+#     motor no pide nada y dice cual es; lo decide una persona de gestion.
+# ---------------------------------------------------------------------------
+CEDULA_EXISTENTE = {"estado": "cedula_existente", "emitido": False, "id_cliente": "4321",
+                    "motivo": "ya hay un cliente con esa cedula en el proveedor: N.º 4321"}
+
+
+def test_i1_la_CEDULA_que_ya_esta_queda_por_revisar_con_su_numero_y_lo_dice_asi(
+        firmar, encendida, cola, motor, org_a):
+    m = motor(CEDULA_EXISTENTE)
+    c = firmar()
+    _correr(cola[0])
+
+    fila = _fila(c["id"])
+    assert fila.estado == "firmado" and fila.alta_estado == "por_revisar"
+    assert fila.alta_codigo == "cedula_existente"
+    assert "cédula" in fila.alta_detalle and "4321" in fila.alta_detalle, fila.alta_detalle
+    assert len(fila.alta_detalle) <= 300 and fila.alta_detalle.endswith(")"), \
+        "la explicacion Y el numero caben enteros en el detalle"
+    assert fila.alta_emitida is False, "no se pidio nada: no es «pudo haber salido»"
+    assert "aceptar_cedula_repetida" not in m.pedidos[0]["json"], \
+        "sin que nadie lo diga, la marca NO viaja (un motor viejo rechazaria la clave)"
+    assert fila.como_dict()["alta"]["por_revisar"] is True
+
+
+def test_i2_la_oficina_recibe_que_ya_hay_un_cliente_con_esa_cedula(
+        firmar, encendida, cola, motor, monkeypatch):
+    from campo.services import avisos
+
+    textos = []
+    monkeypatch.setattr(avisos, "_despachar", lambda **k: textos.append(k["texto"]))
+    motor(CEDULA_EXISTENTE)
+    firmar()
+    _correr(cola[0])
+    assert len(textos) == 1 and "cédula" in textos[0] and "no se sabe" not in textos[0], textos
+
+
+def test_i3_ES_OTRO_SERVICIO_se_crea_aparte_y_la_marca_viaja(
+        firmar, user_client, admin_client, admin_profile, encendida, cola, motor,
+        django_capture_on_commit_callbacks):
+    m = motor(CEDULA_EXISTENTE, {"estado": "creado", "id_cliente": "9030", "emitido": True})
+    c = firmar()
+    _correr(cola[0])
+
+    r = _resolver(admin_client, c["id"], quedo_creado=False)
+    assert r.status_code == 200, r.content
+    fila = _fila(c["id"])
+    assert fila.alta_estado == "fallida" and fila.alta_codigo == "cedula_aceptada"
+    assert fila.alta_cedula_aceptada is True and fila.alta_resuelta_por_id == admin_profile.id
+    assert fila.como_dict()["alta"]["se_puede_pedir"] is True
+
+    antes = len(cola)
+    assert _pedir(user_client, c["id"], django_capture_on_commit_callbacks).status_code == 202
+    _correr(cola[antes])
+    assert m.pedidos[-1]["json"]["aceptar_cedula_repetida"] is True
+    assert _fila(c["id"]).estado == "en_el_isp"
+
+
+def test_i4_ES_ESTE_CLIENTE_queda_en_el_proveedor_con_ese_numero(
+        firmar, admin_client, encendida, cola, motor):
+    motor(CEDULA_EXISTENTE)
+    c = firmar()
+    _correr(cola[0])
+
+    r = _resolver(admin_client, c["id"], quedo_creado=True, id_cliente="4321")
+    assert r.status_code == 200, r.content
+    fila = _fila(c["id"])
+    assert fila.estado == "en_el_isp" and fila.servicio_isp == "4321"
+    assert fila.alta_cedula_aceptada is False

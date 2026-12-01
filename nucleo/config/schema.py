@@ -1346,6 +1346,13 @@ class ParametrosDeBusquedaPorIp(Base):
     #: Donde se lee el USUARIO del cliente en el proveedor (26/11/2026): el que
     #: pide el enlace para que firme su contrato. Vacio = no se lee.
     campo_usuario: str = ""
+    #: EL FILTRO POR DOCUMENTO de esta misma lista (30/11/2026). Con el, antes
+    #: de crear se pregunta si ya hay un cliente con esa cedula: un alta que
+    #: el proveedor rechaza por cedula repetida termina como «no se pudo
+    #: confirmar» y nadie sabe por que. Vacio = no se pregunta. Solo un filtro
+    #: VERIFICADO con un valor imposible: uno que el proveedor ignore devuelve
+    #: la lista entera (las filas igual se comparan contra `campo_documento`).
+    documento: str = ""
 
     @model_validator(mode="after")
     def _con_nombre(self):

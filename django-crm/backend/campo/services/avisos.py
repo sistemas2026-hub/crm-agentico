@@ -782,7 +782,12 @@ def avisar_alta_trabada(contrato) -> None:
     cliente**: la OT y que paso. El porque esta en la pantalla."""
     numero = getattr(contrato.orden, "numero", None) if contrato.orden_id else None
     ot = f"OT #{numero}" if numero is not None else f"Contrato {contrato.numero}"
-    if contrato.alta_estado == "por_revisar":
+    if contrato.alta_estado == "por_revisar" and contrato.alta_codigo == "cedula_existente":
+        #  30/11/2026: no se pidio nada; ya hay un cliente con esa cedula.
+        texto = (f"⚠️ {ot}: en el proveedor ya hay un cliente con esa cédula, y no se "
+                 f"creó la instalación. Di en Instalaciones → Por activar si es el "
+                 f"mismo cliente u otro servicio.")
+    elif contrato.alta_estado == "por_revisar":
         texto = (f"⚠️ {ot}: no se sabe si la instalación quedó creada en el proveedor. "
                  f"Búscala en el proveedor y dilo en Instalaciones → Por activar.")
     else:

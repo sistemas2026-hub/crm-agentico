@@ -6091,6 +6091,7 @@ _CODIGOS_DEL_ALTA = {
     alta_de_cliente.COMPLETADO: 200,
     alta_de_cliente.NADA_QUE_COMPLETAR: 200,
     alta_de_cliente.NO_ENCONTRADA: 409,
+    alta_de_cliente.CEDULA_EXISTENTE: 409,
 }
 
 #: Cuantos pedidos admite un mismo contrato. Cada numero es una clave
@@ -6155,7 +6156,10 @@ def interno_crear_cliente_del_contrato(contrato_id: str):
     cuerpo = request.get_json(silent=True) or {}
     if not isinstance(cuerpo, dict):
         return jsonify({"error": "El cuerpo tiene que ser un objeto JSON."}), 400
-    permitidos = {"actor", "datos", "intento"}
+    #  `aceptar_cedula_repetida` (30/11/2026): una persona miro en el proveedor
+    #  y dijo que el cliente con esa cedula es OTRO servicio de la misma
+    #  persona. El backend solo la manda cuando es `true`.
+    permitidos = {"actor", "datos", "intento", "aceptar_cedula_repetida"}
     sobra = sorted(set(cuerpo) - permitidos)
     if sobra:
         return jsonify({"error": f"esta ruta solo acepta {sorted(permitidos)}. "
@@ -6164,6 +6168,9 @@ def interno_crear_cliente_del_contrato(contrato_id: str):
     if not actor:
         return jsonify({"error": "Falta 'actor': la puerta humana necesita "
                                  "saber quien confirmo el contrato."}), 400
+    aceptar = cuerpo.get("aceptar_cedula_repetida", False)
+    if not isinstance(aceptar, bool):
+        return jsonify({"error": "'aceptar_cedula_repetida' es true o false."}), 400
     intento = cuerpo.get("intento", 1)
     if (isinstance(intento, bool) or not isinstance(intento, int)
             or not 1 <= intento <= _PEDIDOS_POR_CONTRATO):
@@ -6180,7 +6187,8 @@ def interno_crear_cliente_del_contrato(contrato_id: str):
 
     resultado = alta_de_cliente.crear(
         config, tenant, actor=actor, datos=datos,
-        origen=f"alta_de_contrato:{contrato_id}:{intento}")
+        origen=f"alta_de_contrato:{contrato_id}:{intento}",
+        aceptar_cedula_repetida=aceptar)
     return (jsonify(resultado.como_dict()),
             _CODIGOS_DEL_ALTA.get(resultado.estado, 409))
 

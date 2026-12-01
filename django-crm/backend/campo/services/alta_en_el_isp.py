@@ -104,6 +104,11 @@ IP_TOMADA_TRAS_PEDIR = "ip_tomada_tras_pedir"
 DEMASIADOS_PEDIDOS = "demasiados_pedidos"
 RESUELTO_A_MANO = "resuelto_a_mano"
 NO_QUEDO_CREADO = "no_quedo_creado"
+#: 30/11/2026: el motor no pidio nada porque en el proveedor ya hay un cliente
+#: con esa cedula. Lo decide una persona: es este (su numero), o es otro
+#: servicio de la misma persona (CEDULA_ACEPTADA, y se puede volver a pedir).
+CEDULA_EXISTENTE = "cedula_existente"
+CEDULA_ACEPTADA = "cedula_aceptada"
 
 _NO_ANULES = (" NO anules el contrato ni firmes otro: revisa primero en el "
               "sistema del proveedor si el cliente quedó creado.")
@@ -138,6 +143,13 @@ EXPLICACION = {
                    "se pudo reconocer como este. Casi seguro es él." + _NO_ANULES,
     IP_TOMADA_TRAS_PEDIR: "La IP está tomada y ya se había pedido crear a este "
                           "cliente antes: puede ser él." + _NO_ANULES,
+    #  CORTO A PROPOSITO: el motivo del motor va detras, con el numero, y el
+    #  detalle se corta en 300.
+    CEDULA_EXISTENTE: "Ya hay un cliente con esta cédula en el proveedor y no se "
+                      "pidió crearlo. Di si es este mismo cliente u otro servicio "
+                      "de la misma persona.",
+    CEDULA_ACEPTADA: "Es otro servicio de la misma persona: «Volver a intentar» "
+                     "lo crea aparte, sin mirar la cédula.",
 }
 
 
@@ -233,7 +245,7 @@ def _fallida(contrato, codigo: str, motivo: str = "", avisos=None, **mas) -> Non
             alta_avisos=list(avisos or []), **mas)
     #  «No quedo creado» lo dice una persona que ya lo esta mirando: no se le
     #  avisa de lo que acaba de decir.
-    if codigo != NO_QUEDO_CREADO:
+    if codigo not in (NO_QUEDO_CREADO, CEDULA_ACEPTADA):
         _avisar_si_se_trabo(contrato, antes)
 
 
@@ -322,6 +334,11 @@ def _aplicar(contrato, estado: str, cuerpo: dict) -> None:
     elif estado == IP_OCUPADA and emitida:
         #  LA IP ESTA TOMADA Y YA HABIAMOS PEDIDO: puede ser el nuestro.
         _por_revisar(contrato, IP_TOMADA_TRAS_PEDIR, "", avisos, **mas)
+    elif estado == CEDULA_EXISTENTE:
+        #  YA HAY UN CLIENTE CON ESA CEDULA (30/11/2026). Esta pasada no pidio
+        #  nada, pero no es «no hay cliente»: puede ser este mismo. Lo decide
+        #  una persona, con el numero que encontro el motor a la vista.
+        _por_revisar(contrato, CEDULA_EXISTENTE, motivo, avisos, **mas)
     elif estado in SIN_EFECTO:
         _fallida(contrato, estado, motivo, avisos, **mas)
     elif cuerpo.get("emitido") is True:
@@ -389,9 +406,12 @@ def pedir(contrato):
         _fallida(contrato, SIN_ACTOR)
         return contrato
 
-    estado, cuerpo = _llamar(contrato, "crear-cliente", {
-        "actor": actor, "datos": datos,
-        "intento": int(contrato.alta_intento or 1)}, ESPERA_DEL_PEDIDO)
+    pedido = {"actor": actor, "datos": datos, "intento": int(contrato.alta_intento or 1)}
+    #  SOLO CUANDO ES TRUE: un motor anterior a esta clave rechaza el pedido
+    #  entero si la ve, y el caso comun no la necesita.
+    if contrato.alta_cedula_aceptada:
+        pedido["aceptar_cedula_repetida"] = True
+    estado, cuerpo = _llamar(contrato, "crear-cliente", pedido, ESPERA_DEL_PEDIDO)
     if estado is None and cuerpo.get("rechazo") and not contrato.alta_emitida:
         #  EL MOTOR LO RECHAZO EN LA ENTRADA y nunca antes habia salido: no hay
         #  cliente, y queda dicho por que (27/11/2026: 13 reintentos iguales y
@@ -524,6 +544,10 @@ def resolver(contrato, profile, *, quedo_creado: bool, id_cliente: str = ""):
     * `quedo_creado=False`: el alta queda `fallida` --ahora si se sabe que no
       hay cliente--, y se puede reintentar o anular.
 
+    CON LA CEDULA REPETIDA (30/11/2026), «no quedo» quiere decir «el cliente
+    que ya esta no es este contrato: es otro servicio de la misma persona».
+    Queda anotado, y el siguiente pedido se crea sin mirar la cedula.
+
     Queda escrito quien lo resolvio y cuando.
     """
     from campo.contrato import ContratoDeServicio
@@ -539,6 +563,9 @@ def resolver(contrato, profile, *, quedo_creado: bool, id_cliente: str = ""):
             raise ResolucionInvalida(
                 "Escribe el número del cliente tal como aparece en el proveedor.")
         _creado(contrato, numero, RESUELTO_A_MANO, contrato.alta_avisos, **quien)
+    elif contrato.alta_codigo == CEDULA_EXISTENTE:
+        _fallida(contrato, CEDULA_ACEPTADA, "", contrato.alta_avisos,
+                 alta_cedula_aceptada=True, **quien)
     else:
         _fallida(contrato, NO_QUEDO_CREADO, "", contrato.alta_avisos, **quien)
     return contrato

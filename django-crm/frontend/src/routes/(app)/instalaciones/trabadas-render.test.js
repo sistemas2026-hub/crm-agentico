@@ -36,6 +36,20 @@ describe('Instalaciones → Por activar: las que no quedaron creadas', () => {
     expect(html).not.toContain('No hay instalaciones esperando validación');
   });
 
+  //  30/11/2026: «ya encontré la cédula, ya estaba; en esos casos debería
+  //  decir eso».
+  it('CÉDULA QUE YA ESTÁ: lo dice así, con el número, y pregunta si es el mismo u otro servicio', () => {
+    const html = pintar({ estado: 'por_revisar', por_revisar: true, se_puede_pedir: false,
+                          codigo: 'cedula_existente',
+                          detalle: 'Ya hay un cliente con esta cédula en el proveedor y no se pidió crearlo. (ya hay un cliente con esa cedula en el proveedor: N.º 4321)' });
+    expect(html).toContain('Ya hay un cliente con esta cédula en el proveedor.');
+    expect(html).toContain('4321');
+    expect(html).not.toContain('No se sabe si la instalación quedó creada');
+    expect(html).toContain('Es este cliente: es este número');
+    expect(html).toContain('Es otro servicio: crearlo aparte');
+    expect(html).not.toContain('No quedó creado');
+  });
+
   it('FALLIDA: dice el motivo y ofrece «Volver a crear»', () => {
     const html = pintar({ estado: 'fallida', por_revisar: false, se_puede_pedir: true,
                           detalle: 'Una persona revisó en el proveedor: el cliente no quedó creado.' });

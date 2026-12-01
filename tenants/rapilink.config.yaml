@@ -6557,6 +6557,11 @@ herramientas:
       # El usuario del cliente (nombre-slug@empresa): ata el enlace de firma
       # al contrato cuando la instalacion ya es cliente (27/11/2026).
       campo_usuario: usuario
+      # 30/11/2026: antes de crear, ¿ya hay un cliente con esa cedula? Es el
+      # mismo filtro que `consultar_cliente_por_cedula` (verificado el
+      # 12/08/2026). Un alta con cedula repetida terminaba en «no se pudo
+      # confirmar» sin que nadie supiera por que.
+      documento: cedula
 
   - nombre: buscar_instalacion_por_ip
     tipo: http
