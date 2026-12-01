@@ -3,6 +3,7 @@ import { headersMotor } from '$lib/server/v2/motor-headers.js';
 import { tenantDeLaSesion } from '$lib/server/v2/tenant.js';
 import { rolDeSesion } from '$lib/server/v2/operadores.js';
 import { leerConPlazo } from '$lib/server/v2/plazo.js';
+import { urlDeLaCola } from '$lib/server/v2/cola.js';
 
 /* LA COLA NO ESPERA SIN FIN (11/11/2026). SvelteKit no cambia de pantalla
    hasta que este load termina, y esta lectura no tenía plazo: un motor
@@ -37,7 +38,8 @@ const PLAZO_COLA_MS = 10000;
    consulta del motor paga por conversacion y se repite cada 8 s: sin tope, el
    costo crece con todo el historial de la empresa y no con lo que hay abierto.
    Mas atras se llega buscando, no cargandolo todo en cada vuelta del reloj. */
-const CERRADAS_DIAS = 30;
+/* 01/12/2026: el número vive en `$lib/server/v2/cola.js` (CERRADAS_DIAS), que
+   arma la URL para este load y para `/api/conversaciones/marca` por igual. */
 
 export async function load({ fetch, depends, locals }) {
   depends('app:conversaciones');
@@ -73,7 +75,7 @@ export async function load({ fetch, depends, locals }) {
        motor una sola vez. La pantalla no reimplementa la agrupación. */
     const resp = await leerConPlazo(
       fetch,
-      `${baseUrl}/conversaciones?tenant=${encodeURIComponent(tenant)}&por_numero=1&cerradas_dias=${CERRADAS_DIAS}`,
+      urlDeLaCola(baseUrl, tenant),
       { headers: headersMotor() },
       PLAZO_COLA_MS,
       'cola de conversaciones');
@@ -105,6 +107,11 @@ export async function load({ fetch, depends, locals }) {
              /* Los tres numeros crudos de la salud del canal. El veredicto
                 lo arma `lib/conversaciones/canal.js`, en un solo lugar. */
              canal_whatsapp: datos.canal_whatsapp ?? null,
+             /* La huella de esta respuesta (01/12/2026). El sondeo de la
+                pantalla pide solo la huella cada pocos segundos y vuelve a
+                pedir la cola entera únicamente si cambió. `null` = motor sin
+                la marca todavía: la pantalla recarga como siempre. */
+             marca: datos.marca ?? null,
              cerradas_dias: datos.cerradas_dias ?? null };
   } catch (/** @type {any} */ err) {
     return { conversaciones: [], yo, sondeadoEn, error: err?.message || 'No se pudo contactar al asistente' };

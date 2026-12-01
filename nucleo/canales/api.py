@@ -8171,18 +8171,39 @@ def conversaciones():
     # arma la pantalla, en un solo lugar y con pruebas.
     canal_whatsapp = persistencia.salud_canal_whatsapp(tenant)
 
-    return jsonify({"tenant": tenant, "conversaciones": salida,
-                    "agrupada": por_numero,
-                    "cerradas_dias": cerradas_dias,
-                    "sla_toma_minutos": sla,
-                    "rotulos": rotulos,
-                    # Las areas de la empresa, para decir «Escalada a Soporte
-                    # Técnico» con la etiqueta y filtrar por area (T22).
-                    "areas": areas_cola,
-                    # El catalogo de etiquetas del equipo: clave, nombre y
-                    # color, uno solo para la empresa (11/11/2026).
-                    "etiquetas_del_equipo": catalogo_etiquetas,
-                    "canal_whatsapp": canal_whatsapp})
+    cuerpo = {"tenant": tenant, "conversaciones": salida,
+              "agrupada": por_numero,
+              "cerradas_dias": cerradas_dias,
+              "sla_toma_minutos": sla,
+              "rotulos": rotulos,
+              # Las areas de la empresa, para decir «Escalada a Soporte
+              # Técnico» con la etiqueta y filtrar por area (T22).
+              "areas": areas_cola,
+              # El catalogo de etiquetas del equipo: clave, nombre y
+              # color, uno solo para la empresa (11/11/2026).
+              "etiquetas_del_equipo": catalogo_etiquetas,
+              "canal_whatsapp": canal_whatsapp}
+    #  LA MARCA DE LA COLA (01/12/2026). La Bandeja volvia a pedir esta
+    #  respuesta ENTERA --450 KB, 265 chats-- cada 8 s por cada pestaña
+    #  abierta, aunque nada hubiera cambiado. Armarla cuesta 0,05 s; lo que
+    #  pesaba era mandarla y volver a dibujarla. La marca es la huella de todo
+    #  lo que viaja: si es la misma, la pantalla no tiene nada que recargar.
+    #  Con `solo_marca=1` se contesta solo la huella (se calcula igual: no hay
+    #  un atajo que pueda decir «no cambio» cuando si cambio).
+    cuerpo["marca"] = _marca_de_la_cola(cuerpo)
+    if (request.args.get("solo_marca") or "").strip().lower() in ("1", "true", "si"):
+        return jsonify({"tenant": tenant, "marca": cuerpo["marca"]})
+    return jsonify(cuerpo)
+
+
+def _marca_de_la_cola(cuerpo: dict) -> str:
+    """La huella de lo que la cola manda: cambia si cambia cualquier cosa que
+    la pantalla dibuja (una fila, su orden, un rotulo, la salud del canal)."""
+    import hashlib
+    import json as _json
+
+    texto = _json.dumps(cuerpo, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha1(texto.encode("utf-8")).hexdigest()
 
 
 #: Los limites de lo que se busca. Menos de 3 letras («de», «ok») coincide con
