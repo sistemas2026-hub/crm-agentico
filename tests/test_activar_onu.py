@@ -537,6 +537,7 @@ class ConfigConPlanes(Config):
                                                       bajada="200M", subida="100M")]
 
 
+onu._perfiles_guardados.clear()
 prov = ProveedorConPerfiles()
 with escenario(Registro(), prov):
     pantalla = onu.perfiles_para_los_planes(ConfigConPlanes(con_perfiles().herramientas), TENANT)
@@ -553,6 +554,40 @@ afirmar({p["nombre"] for p in pantalla["perfiles"]["bajada"]} >= {"PLAN_500MB", 
 afirmar(prov.escrituras == 0, "y la pantalla solo leyo")
 afirmar(onu.perfiles_para_los_planes(Config(), TENANT)["disponible"] is False,
         "una empresa sin la lista declarada: no disponible, sin llamar a nadie")
+
+seccion("7b2. LA PANTALLA NO LE PREGUNTA A SMARTOLT EN CADA VISITA (01/12/2026)")
+#  El usuario: «le doy a Programacion y demora; paso a otra pestaña, vuelvo,
+#  y demora otra vez». La lista casi nunca cambia: se guarda unos minutos.
+onu._perfiles_guardados.clear()
+prov = ProveedorConPerfiles()
+with escenario(Registro(), prov):
+    primera = onu.perfiles_para_los_planes(ConfigConPlanes(con_perfiles().herramientas), TENANT)
+    segunda = onu.perfiles_para_los_planes(ConfigConPlanes(con_perfiles().herramientas), TENANT)
+afirmar(len(prov.de("perfiles")) == 1 and primera["perfiles"] == segunda["perfiles"],
+        f"la segunda visita no le pregunta al proveedor: {len(prov.de('perfiles'))} lectura(s)")
+
+prov_otra = ProveedorConPerfiles()
+with escenario(Registro(), prov_otra):
+    onu.perfiles_para_los_planes(ConfigConPlanes(con_perfiles().herramientas), "otra-empresa")
+afirmar(len(prov_otra.de("perfiles")) == 1, "lo guardado de una empresa no le sirve a otra")
+
+onu._perfiles_guardados.clear()
+prov = ProveedorConPerfiles(rompe="perfiles")
+with escenario(Registro(), prov):
+    fallo = onu.perfiles_para_los_planes(ConfigConPlanes(con_perfiles().herramientas), TENANT)
+prov2 = ProveedorConPerfiles()
+with escenario(Registro(), prov2):
+    despues = onu.perfiles_para_los_planes(ConfigConPlanes(con_perfiles().herramientas), TENANT)
+afirmar(fallo["error"] and not despues["error"] and len(prov2.de("perfiles")) == 1,
+        "un FALLO no se guarda: la visita siguiente vuelve a preguntar y lo consigue")
+
+onu._perfiles_guardados[TENANT] = (onu._perfiles_guardados[TENANT][0] - onu.PERFILES_VIGENTES_S - 1,
+                                   onu._perfiles_guardados[TENANT][1])
+prov3 = ProveedorConPerfiles()
+with escenario(Registro(), prov3):
+    onu.perfiles_para_los_planes(ConfigConPlanes(con_perfiles().herramientas), TENANT)
+afirmar(len(prov3.de("perfiles")) == 1, "pasado el plazo se vuelve a leer")
+onu._perfiles_guardados.clear()
 
 seccion("7c. la configuracion de los perfiles")
 try:

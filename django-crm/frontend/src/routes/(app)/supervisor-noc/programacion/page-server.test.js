@@ -861,10 +861,24 @@ describe('Programación: el ancho de banda de cada plan (27/11/2026)', () => {
     });
     const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
     expect(pedidos).toContain('http://motor/configuracion/perfiles-de-velocidad?tenant=empresa-uno');
-    expect(d.perfiles.filas).toEqual([{ plan: 'PLAN FAMILIA', velocidad: '200M / 100M', bajada: 'PLAN_200MB_SV',
+    expect((await d.perfiles).filas).toEqual([{ plan: 'PLAN FAMILIA', velocidad: '200M / 100M', bajada: 'PLAN_200MB_SV',
                                         subida: 'PLAN_100MB', sugerido: true, seVende: true,
                                         sugeridos: { bajada: 'PLAN_200MB_SV', subida: 'PLAN_100MB' },
                                         kbps: { bajada: 200000, subida: 100000 } }]);
+    tenant.destinoDelAsistente.mockResolvedValue(null);
+  });
+
+  //  01/12/2026: «le doy a Programación y demora en cargar». La pantalla no
+  //  espera a SmartOLT: con la lectura de perfiles colgada, la carga termina
+  //  igual y los perfiles quedan EN CAMINO.
+  it('la pantalla NO espera a los perfiles: con SmartOLT colgado, carga igual', async () => {
+    tenant.destinoDelAsistente.mockResolvedValue({ baseUrl: 'http://motor', tenant: 'empresa-uno' });
+    const fetchFalso = vi.fn((/** @type {string} */ url) => (url.includes('perfiles-de-velocidad')
+      ? new Promise(() => {})
+      : Promise.resolve({ ok: true, json: async () => ({ pools: [] }) })));
+    const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
+    expect(d.puedeVer).toBe(true);
+    expect(d.perfiles).toBeInstanceOf(Promise);
     tenant.destinoDelAsistente.mockResolvedValue(null);
   });
 
@@ -872,7 +886,7 @@ describe('Programación: el ancho de banda de cada plan (27/11/2026)', () => {
     tenant.destinoDelAsistente.mockResolvedValue({ baseUrl: 'http://motor', tenant: 'empresa-uno' });
     const fetchFalso = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
     const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
-    expect(d.perfiles).toBe(null);
+    expect(await d.perfiles).toBe(null);
     tenant.destinoDelAsistente.mockResolvedValue(null);
   });
 });

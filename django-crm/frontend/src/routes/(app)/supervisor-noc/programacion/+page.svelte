@@ -344,13 +344,19 @@
                      la lista del proveedor la tabla NO se muestra (y entonces el guardado
                      no la toca): una tabla vacía en pantalla borraría la guardada. -->
                 <span class="snoc-label">Ancho de banda de cada plan en SmartOLT</span>
-                {#if data.perfiles?.disponible && !data.perfiles?.error}
+                <!-- LLEGA DESPUÉS (01/12/2026): la pantalla ya no espera a SmartOLT
+                     para pintarse. Mientras tanto la tabla no está en el formulario,
+                     así que guardar no la toca, igual que cuando no se pudo leer. -->
+                {#await data.perfiles}
+                  <span class="snoc-body-sm snoc-secundario">Leyendo los perfiles de SmartOLT…</span>
+                {:then perfiles}
+                {#if perfiles?.disponible && !perfiles?.error}
                   <input type="hidden" name="perfiles_en_el_formulario" value="1" />
                   <span class="snoc-body-sm">
                     Al activar la ONU se le pone el perfil de bajada y el de subida del plan del contrato.
                     Lo «sugerido» es el perfil más chico que alcanza la velocidad del plan en WispHub.
                   </span>
-                  <TablaDeAnchoDeBanda perfiles={data.perfiles} />
+                  <TablaDeAnchoDeBanda {perfiles} />
                   <span class="snoc-body-sm snoc-secundario">
                     Con la tabla guardada, un plan sin perfil no se activa: quedaría con el perfil por defecto.
                     Sin ninguna fila, la ONU se activa sin perfil, como hasta ahora.
@@ -363,7 +369,7 @@
                     <button class="snoc-btn" type="submit">Guardar</button>
                     {#if form?.de === 'contrato'}<span class="snoc-body-sm" class:snoc-error-txt={!!form?.error}>{form?.hecho ?? form?.error}</span>{/if}
                   </div>
-                {:else if data.perfiles?.disponible === false}
+                {:else if perfiles?.disponible === false}
                   <span class="snoc-body-sm snoc-secundario">
                     Tu empresa todavía no tiene conectada la lista de perfiles de velocidad de SmartOLT.
                   </span>
@@ -372,6 +378,7 @@
                     No se pudieron leer los perfiles de SmartOLT. La tabla no se muestra y lo guardado no cambia al guardar.
                   </span>
                 {/if}
+                {/await}
                 <label class="snoc-body-sm snoc-pila-xs">
                   NIT de la empresa
                   <input class="snoc-campo" name="nit" maxlength="80" value={data.contrato.nit ?? ''} />

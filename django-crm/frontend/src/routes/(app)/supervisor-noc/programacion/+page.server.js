@@ -99,15 +99,21 @@ export async function load({ url, cookies, locals, fetch }) {
   //  proveedor: leen lo guardado.
   //  Y EL ANCHO DE BANDA DE CADA PLAN (27/11/2026): del motor, que lee la
   //  lista de perfiles del proveedor de la red (una lectura, sin clientes).
-  const [dp, mat, conf, seg, marca, contrato, rangos, perfiles] = await Promise.all([
+  //
+  //  LA PANTALLA YA NO LO ESPERA (01/12/2026). El usuario: «le doy a
+  //  Programación y demora en cargar; paso a otra pestaña, vuelvo, y demora
+  //  otra vez». Era la única lectura que salía a un sistema externo
+  //  (SmartOLT), y todo lo demás la esperaba para pintarse. Sale ya, en
+  //  paralelo, y viaja como PROMESA: la tabla aparece cuando llegue.
+  const perfilesEnCamino = leerPerfiles(locals, fetch).catch(() => null);
+  const [dp, mat, conf, seg, marca, contrato, rangos] = await Promise.all([
     leerDiaPublicado({ cookies }, dia),
     leerMaterialDelDia({ cookies }, dia),
     leerConfiguracionDeMaterial({ cookies }),
     leerConfiguracionDeSeguimiento({ cookies }),
     leerMarcaDeAgua({ cookies }),
     leerContrato({ cookies }),
-    leerRangos(locals, fetch),
-    leerPerfiles(locals, fetch)
+    leerRangos(locals, fetch)
   ]);
   return {
     puedeVer: true,
@@ -128,11 +134,12 @@ export async function load({ url, cookies, locals, fetch }) {
     //  no contestó, y la pantalla lo dice.
     rangos,
     //  `null` = el motor no contestó, y la pantalla lo dice sin mostrar la
-    //  tabla (un guardado sin la tabla no la toca).
-    perfiles: perfiles && {
+    //  tabla (un guardado sin la tabla no la toca). Llega DESPUÉS: mientras
+    //  tanto la tabla no está, y guardar no la toca (mismo motivo).
+    perfiles: perfilesEnCamino.then((perfiles) => perfiles && {
       ...perfiles,
       filas: filasDePerfiles(perfiles, contrato.configuracion?.perfiles_de_velocidad)
-    },
+    }),
     vista: 'hoy', rango: 'hoy', cerradas: null, errorCerradas: false
   };
 }
