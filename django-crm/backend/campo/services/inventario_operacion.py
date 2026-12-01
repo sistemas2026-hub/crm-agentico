@@ -70,14 +70,25 @@ class ConteoInvalido(Exception):
 # Reservas
 # ---------------------------------------------------------------------------
 
+def reservados_de(ubicacion, material=None) -> dict:
+    """{material_id: reservado} en esa ubicacion: LA cuenta de lo comprometido.
+
+    Agrupada por material (30/11/2026) por la misma razon que
+    `inventario.saldos_de`: el material del dia la pedia de a una.
+    """
+    filas = ReservaDeMaterial.objects.filter(ubicacion=ubicacion, resuelta_en__isnull=True)
+    if material is not None:
+        filas = filas.filter(material=material)
+    return {material_id: Decimal(suma)
+            for material_id, suma in (filas.order_by().values("material_id")
+                                      .annotate(total=Sum("cantidad"))
+                                      .values_list("material_id", "total"))
+            if suma is not None}
+
+
 def reservado(ubicacion, material) -> Decimal:
     """Cuanto de este material esta comprometido y todavia no salio."""
-    total = (
-        ReservaDeMaterial.objects.filter(
-            ubicacion=ubicacion, material=material, resuelta_en__isnull=True
-        ).aggregate(total=Sum("cantidad"))["total"]
-    )
-    return Decimal(total) if total is not None else CERO
+    return reservados_de(ubicacion, material).get(material.id, CERO)
 
 
 def libre(ubicacion, material) -> Decimal:

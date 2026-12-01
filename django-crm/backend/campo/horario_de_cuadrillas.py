@@ -222,6 +222,10 @@ def guardar(org, datos: dict) -> dict:
         BusinessHoliday.objects.bulk_create([
             BusinessHoliday(calendar=cal, org=org, date=fecha, name=nombre)
             for fecha, nombre, _, _ in feriados])
+        #  bulk_create no manda senales: se olvida a mano lo leido del
+        #  calendario en esta peticion (business_hours/calendar.py).
+        from business_hours.calendar import olvidar_calendarios
+        olvidar_calendarios()
         config.calendario_de_cuadrillas = cal
         config.hora_de_corte = corte
         config.feriados_trabajados = {

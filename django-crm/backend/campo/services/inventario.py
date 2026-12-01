@@ -76,15 +76,33 @@ class DespachoInvalido(Exception):
 # Existencias
 # ---------------------------------------------------------------------------
 
-def _suma(campo: str, ubicacion, material) -> Decimal:
-    total = (
-        MovimientoDeMaterial.objects.filter(
-            **{campo: ubicacion}, material=material
-        )
-        .exclude(estado__in=_NO_CUENTAN)
-        .aggregate(total=Sum("cantidad"))["total"]
-    )
-    return Decimal(total) if total is not None else CERO
+def saldos_de(ubicacion, material=None) -> dict:
+    """{material_id: existencia} en esa ubicacion: LA cuenta de la existencia.
+
+    Lo que entro menos lo que salio, sin los movimientos en conflicto. Es la
+    unica aritmetica de existencia del sistema: `existencia` la pide para un
+    material y `existencias_de` para todos.
+
+    POR UBICACION Y NO POR MATERIAL (30/11/2026): `existencia` hacia dos
+    consultas por material, y el material del dia la pedia por cada linea de
+    cada kit de cada cuadrilla -- 168 consultas medidas al cargar Programacion.
+    Agrupada, son dos por ubicacion. Un material sin movimientos que cuenten
+    no aparece: vale CERO.
+    """
+    total: dict = {}
+    for campo, signo in (("ubicacion_destino", 1), ("ubicacion_origen", -1)):
+        filas = MovimientoDeMaterial.objects.filter(**{campo: ubicacion})
+        if material is not None:
+            filas = filas.filter(material=material)
+        for material_id, suma in (
+                filas.exclude(estado__in=_NO_CUENTAN)
+                .order_by()
+                .values("material_id")
+                .annotate(total=Sum("cantidad"))
+                .values_list("material_id", "total")):
+            if suma is not None:
+                total[material_id] = total.get(material_id, CERO) + signo * Decimal(suma)
+    return total
 
 
 def existencia(ubicacion, material) -> Decimal:
@@ -94,9 +112,7 @@ def existencia(ubicacion, material) -> Decimal:
     que poder ver. Taparlo con un `max(0, ...)` haria que el descuadre
     desapareciera de la pantalla sin haberse resuelto.
     """
-    return _suma("ubicacion_destino", ubicacion, material) - _suma(
-        "ubicacion_origen", ubicacion, material
-    )
+    return saldos_de(ubicacion, material).get(material.id, CERO)
 
 
 def existencias_de(ubicacion) -> list[dict]:
@@ -112,6 +128,7 @@ def existencias_de(ubicacion) -> list[dict]:
         MovimientoDeMaterial.objects.filter(ubicacion_origen=ubicacion)
         .values_list("material_id", flat=True)
     )
+    saldos = saldos_de(ubicacion)
     filas = []
     for material in MaterialCatalogo.objects.filter(id__in=ids):
         filas.append({
@@ -125,7 +142,7 @@ def existencias_de(ubicacion) -> list[dict]:
             # float pierde precision justo donde este modulo la cuida --una
             # bobina se consume en metros con tres decimales--. Medido: 40.000
             # llegaba como 40.0 al JSON.
-            "existencia": str(existencia(ubicacion, material).quantize(PRECISION)),
+            "existencia": str(saldos.get(material.id, CERO).quantize(PRECISION)),
         })
     return sorted(filas, key=lambda f: (f["categoria"], f["nombre"]))
 

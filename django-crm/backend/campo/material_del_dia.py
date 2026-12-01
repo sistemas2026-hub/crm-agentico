@@ -366,7 +366,23 @@ def calcular(org, fecha) -> dict:
     from campo.inventario_operacion import PlantillaDeKit
     from campo.labores import Labor, nombres_de_labor
     from campo.services import inventario as inv
-    from campo.services.inventario_operacion import libre
+    from campo.services.inventario_operacion import reservados_de
+
+    #  LO QUE HAY, LEIDO UNA VEZ POR UBICACION (30/11/2026). `existencia` y
+    #  `libre` de a un material hacian dos y cuatro consultas por linea de
+    #  kit: 196 al cargar Programacion. Agrupado son dos o tres por ubicacion,
+    #  con la misma cuenta (`inventario.saldos_de`, `reservados_de`).
+    saldos, reservas = {}, {}
+
+    def _en(ubicacion, material):
+        if ubicacion.id not in saldos:
+            saldos[ubicacion.id] = inv.saldos_de(ubicacion)
+        return saldos[ubicacion.id].get(material.id, CERO)
+
+    def libre(ubicacion, material):
+        if ubicacion.id not in reservas:
+            reservas[ubicacion.id] = reservados_de(ubicacion)
+        return _en(ubicacion, material) - reservas[ubicacion.id].get(material.id, CERO)
 
     jornadas = list(
         con_destinatarios(JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha))
@@ -478,7 +494,7 @@ def calcular(org, fecha) -> dict:
                 m, antes = linea.material, cuanto_de.get(linea.material_id)
                 cuanto_de[m.id] = (m, (antes[1] if antes else CERO) + linea.cantidad)
         for m, cantidad in sorted(cuanto_de.values(), key=lambda x: x[0].nombre):
-            en_mano = inv.existencia(custodia, m) if custodia is not None else CERO
+            en_mano = _en(custodia, m) if custodia is not None else CERO
             necesita = max(CERO, cantidad - max(CERO, en_mano))
             item = {"material": m.nombre, "unidad": m.unidad,
                     "serializado": m.es_serializado, "kit": cantidad,

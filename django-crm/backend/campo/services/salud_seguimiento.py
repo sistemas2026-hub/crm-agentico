@@ -127,7 +127,69 @@ def configuracion_de(org):
     return MINUTOS_PARA_REPORTAR, None
 
 
-def calcular(orden, *, ahora=None, config=None) -> dict:
+def precargar(ordenes, *, ahora=None) -> dict:
+    """Lo que `calcular` lee de la base, para MUCHAS ordenes en cinco consultas.
+
+    30/11/2026. Programacion calcula la salud de cada orden del dia, y cada
+    `calcular` hacia seis consultas propias: la empresa, el ultimo evento, la
+    asignacion principal, el contacto del telefono, el bloqueo y las novedades
+    del dia. Medido con 47 ordenes: 282 consultas, en las dos llamadas que
+    hace la pantalla (el dia publicado y el material del dia). Con la base en
+    otra maquina, cada una es un viaje de red.
+
+    Devuelve lo mismo que `calcular` encontraria orden por orden; las que no
+    esten en `ordenes` las sigue leyendo `calcular` por su cuenta.
+    """
+    from campo.models import AsignacionTrabajo
+    from campo.novedades import vigentes_con_afectados
+
+    ordenes = [o for o in ordenes if o.estado_operativo in EN_EJECUCION]
+    if not ordenes:
+        return {"ids": frozenset()}
+    ahora = ahora or timezone.now()
+    org_id = ordenes[0].org_id
+    ids = [o.id for o in ordenes]
+
+    #  El ultimo hecho de referencia de cada orden: en orden ascendente, el
+    #  ultimo que se escribe es el mas nuevo (como el '-created_at' de antes).
+    referencias = {}
+    for orden_id, cuando, tipo in (
+            EventoTrabajo.objects
+            .filter(org_id=org_id, orden_id__in=ids, tipo__in=REFERENCIAS)
+            .order_by("created_at", "id")
+            .values_list("orden_id", "created_at", "tipo")):
+        referencias[orden_id] = (cuando, tipo)
+
+    #  El principal de cada una, con el orden del modelo (el mas antiguo).
+    principales = {}
+    for orden_id, profile_id in (
+            AsignacionTrabajo.objects
+            .filter(orden_id__in=ids, es_principal=True)
+            .order_by("asignado_en", "id")
+            .values_list("orden_id", "profile_id")):
+        principales.setdefault(orden_id, profile_id)
+    contactos = dict(ContactoDeDispositivo.objects
+                     .filter(profile_id__in=set(principales.values()))
+                     .values_list("profile_id", "visto_en"))
+
+    bloqueos = {}
+    for b in (BloqueoDeTrabajo.objects
+              .filter(org_id=org_id, orden_id__in=ids, resuelto_en__isnull=True,
+                      requiere_noc=True)
+              .order_by("-abierto_en")):
+        bloqueos.setdefault(b.orden_id, b)
+
+    return {
+        "ids": frozenset(ids),
+        "referencias": referencias,
+        "principales": principales,
+        "contactos": contactos,
+        "bloqueos": bloqueos,
+        "novedades": vigentes_con_afectados(ordenes[0].org, ahora),
+    }
+
+
+def calcular(orden, *, ahora=None, config=None, precarga=None) -> dict:
     """La salud del seguimiento de UNA orden.
 
     EL ORDEN DE LAS PREGUNTAS ES LA MITAD DE LA REGLA. Una orden puede llevar 56
@@ -171,8 +233,11 @@ def calcular(orden, *, ahora=None, config=None) -> dict:
             "minutos_desde_el_contacto": None,
         }
 
-    referencia, tipo_referencia = _referencia_de(orden)
-    contacto = _contacto_de(orden)
+    #  Con la precarga de `precargar`, nada de esto va a la base.
+    previo = precarga if precarga and orden.id in precarga.get("ids", ()) else None
+
+    referencia, tipo_referencia = _referencia_de(orden, previo)
+    contacto = _contacto_de(orden, previo)
     minutos_desde_contacto = (
         int((ahora - contacto).total_seconds() // 60) if contacto else None
     )
@@ -189,13 +254,17 @@ def calcular(orden, *, ahora=None, config=None) -> dict:
     }
 
     # 2. ¿Detenido esperando al NOC? El reloj no corre: el NOC ya sabe.
-    bloqueo = (
-        BloqueoDeTrabajo.objects.filter(
-            org=orden.org, orden=orden, resuelto_en__isnull=True, requiere_noc=True
+    if previo is not None:
+        bloqueo = previo["bloqueos"].get(orden.id)
+    else:
+        bloqueo = (
+            BloqueoDeTrabajo.objects.filter(
+                org_id=orden.org_id, orden=orden, resuelto_en__isnull=True,
+                requiere_noc=True
+            )
+            .order_by("-abierto_en")
+            .first()
         )
-        .order_by("-abierto_en")
-        .first()
-    )
     if bloqueo is not None:
         minutos = int((ahora - bloqueo.abierto_en).total_seconds() // 60)
         return {
@@ -219,10 +288,11 @@ def calcular(orden, *, ahora=None, config=None) -> dict:
     # 2b. ¿La cuadrilla aviso una novedad que sigue vigente? (30/10/2026,
     #     novedad-de-cuadrilla.md): «se pincho la llanta». El reloj no corre:
     #     la oficina ya sabe, igual que con un bloqueo que espera al NOC.
-    from campo.novedades import pausa_de
+    from campo.novedades import pausa_de, pausa_entre
 
-    novedad = pausa_de(orden.org, [a.profile_id for a in orden.asignaciones.all()],
-                       ahora=ahora)
+    quienes = [a.profile_id for a in orden.asignaciones.all()]
+    novedad = (pausa_entre(previo["novedades"], quienes) if previo is not None
+               else pausa_de(orden.org, quienes, ahora=ahora))
     if novedad is not None:
         return {
             **comun,
@@ -296,19 +366,24 @@ def calcular(orden, *, ahora=None, config=None) -> dict:
     }
 
 
-def _referencia_de(orden):
+def _referencia_de(orden, previo=None):
     """Desde cuando se cuenta. Devuelve `(momento, tipo)`.
 
     Se usa `created_at` --cuando LLEGO-- y no la hora del dispositivo. Ver el
     encabezado: un reloj mal puesto no puede producir un atraso.
     """
-    evento = (
-        EventoTrabajo.objects.filter(org=orden.org, orden=orden, tipo__in=REFERENCIAS)
-        .order_by("-created_at")
-        .first()
-    )
-    if evento is not None:
-        return evento.created_at, evento.tipo
+    if previo is not None:
+        if orden.id in previo["referencias"]:
+            return previo["referencias"][orden.id]
+    else:
+        evento = (
+            EventoTrabajo.objects.filter(org_id=orden.org_id, orden=orden,
+                                         tipo__in=REFERENCIAS)
+            .order_by("-created_at")
+            .first()
+        )
+        if evento is not None:
+            return evento.created_at, evento.tipo
 
     # Sin ningun hecho en la bitacora queda la marca de la propia orden, que es
     # cuando el sistema la vio arrancar.
@@ -317,12 +392,15 @@ def _referencia_de(orden):
     return None, None
 
 
-def _contacto_de(orden):
+def _contacto_de(orden, previo=None):
     """Lo ultimo que se supo del telefono de quien la trabaja.
 
     Se mira al tecnico PRINCIPAL. Con una cuadrilla, que aparezca el ayudante no
     dice nada de quien tiene que reportar.
     """
+    if previo is not None:
+        profile_id = previo["principales"].get(orden.id)
+        return previo["contactos"].get(profile_id) if profile_id else None
     asignacion = orden.asignaciones.filter(es_principal=True).first()
     if asignacion is None:
         return None
@@ -344,8 +422,10 @@ def resumen_de_org(org, *, ahora=None) -> dict:
     )
     filas = {}
     conteo = {AL_DIA: 0, VENCIDO: 0, SIN_CONTACTO: 0, PAUSADO_NOC: 0}
+    ordenes = list(ordenes)
+    precarga = precargar(ordenes, ahora=ahora)
     for orden in ordenes:
-        salud = calcular(orden, ahora=ahora, config=config)
+        salud = calcular(orden, ahora=ahora, config=config, precarga=precarga)
         filas[str(orden.id)] = salud
         if salud["tipo"] in conteo:
             conteo[salud["tipo"]] += 1
