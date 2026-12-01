@@ -422,6 +422,60 @@ susp._MEMO.clear()
 r = http.post("/avisos/suspension/lote", json={"tenant": "rapilink"})
 comprobar((r.get_json() or {}).get("motivo") == "cargando", "padron armandose: 'cargando' y vuelve")
 
+# =============================================================================
+print("\nla pantalla: horario y frecuencia (editor y ruta)")
+import copy                                                   # noqa: E402
+
+import yaml                                                   # noqa: E402
+
+from nucleo.config import editor                              # noqa: E402
+
+DOC = yaml.safe_load((RAIZ / "tenants" / "rapilink.config.yaml").read_text(encoding="utf-8"))
+
+
+def editado(valores):
+    doc = copy.deepcopy(DOC)
+    editor._mutar_limites_suspension(doc, valores)
+    return doc
+
+
+doc = editado({"cada_dias": 14, "horario_sabado": None, "festivos_pais": ""})
+cfg = editor._validar("rapilink", doc)
+s = cfg.aviso_de_suspension
+comprobar((s.cada_dias, s.horario_sabado, s.festivos_pais) == (14, None, ""),
+          "cambia lo pedido: cada 14 dias, sin sabado, sin festivos del pais")
+comprobar(s.estados == ["Suspendido"] and s.maximo_avisos == 3 and s.lote == 25,
+          "y deja como estaba lo que no se pidio (los estados, el lote)")
+for malo, que in (({"cada_dias": 3}, "menos de 7 dias"),
+                  ({"horario_semana": {"desde": 19, "hasta": 7}}, "un horario al reves"),
+                  ({"festivos_pais": "AR"}, "un pais que no se sabe calcular")):
+    try:
+        editor._validar("rapilink", editado(malo))
+        comprobar(False, f"el esquema rechaza {que}")
+    except editor.ErrorEdicion:
+        comprobar(True, f"el esquema rechaza {que}")
+try:
+    editado({"estados": ["Activo"]})
+    comprobar(False, "los estados no se cambian desde la pantalla")
+except editor.ErrorEdicion:
+    comprobar(True, "los estados no se cambian desde la pantalla")
+
+guardados: list[dict] = []
+editor.guardar_limites_suspension = lambda tenant, valores: (guardados.append(valores) or cfg)
+api.olvidar_config = lambda tenant: None
+r = http.put("/mensajes-automaticos/suspension/limites",
+             json={"tenant": "rapilink", "cada_dias": 14, "lote": 99, "estados": ["x"]})
+comprobar(r.status_code == 200 and guardados == [{"cada_dias": 14}],
+          "la ruta solo pasa lo que la pantalla puede cambiar", str(guardados))
+comprobar((r.get_json() or {}).get("cada_dias") == 14 and (r.get_json() or {}).get("horario_sabado") is None,
+          "y devuelve lo que quedo guardado", str(r.get_json()))
+comprobar(http.put("/mensajes-automaticos/suspension/limites", json={"tenant": "rapilink"}).status_code == 400,
+          "sin nada que guardar: 400")
+comprobar(api._limites_suspension_json(config()) ==
+          {"horario_semana": {"desde": 7, "hasta": 19}, "horario_sabado": {"desde": 8, "hasta": 15},
+           "festivos_pais": "", "cada_dias": 7, "maximo_avisos": 3, "max_dias_en_mora": 90,
+           "maximo_por_dia": 200}, "lo que lee la pantalla al abrir")
+
 
 print()
 if fallos:

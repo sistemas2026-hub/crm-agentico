@@ -53,7 +53,7 @@
         <div class="lista">
           {#each eventos as e (e.clave)}
             <Momento evento={e} campos={m.campos} plantillas={m.plantillas} canEdit={data.can_edit} {form}
-              encuesta={m.encuesta} />
+              encuesta={m.encuesta} suspension={m.suspension} />
           {/each}
         </div>
       {/each}

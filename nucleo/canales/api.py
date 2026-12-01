@@ -9457,6 +9457,7 @@ def mensajes_automaticos_listar():
     return jsonify({
         "eventos": eventos,
         "encuesta": {"espera_minutos": config.encuesta_whatsapp.espera_minutos},
+        "suspension": _limites_suspension_json(config),
         "campos": {k: {"etiqueta": e, "ejemplo": ej} for k, (e, ej) in CAMPOS.items()},
         "respaldos": {**RESPALDOS_POR_DEFECTO, **(config.respaldos_mensajes or {})},
         "plantillas": plantillas, "error_meta": error_meta})
@@ -9513,6 +9514,49 @@ def mensajes_automaticos_guardar(evento):
     m = config.mensajes_automaticos[evento]
     return jsonify({"evento": evento, "activo": m.activo, "plantilla": m.plantilla,
                     "datos": list(m.datos), "solo_a": list(m.solo_a)})
+
+
+def _limites_suspension_json(config) -> dict:
+    """Horario y frecuencia del recordatorio a suspendidos, como los edita la
+    pantalla (01/12/2026). Ver nucleo/seguimiento/aviso_de_suspension.py."""
+    s = config.aviso_de_suspension
+
+    def horario(h):
+        return {"desde": h.desde, "hasta": h.hasta} if h else None
+
+    return {"horario_semana": horario(s.horario_semana),
+            "horario_sabado": horario(s.horario_sabado),
+            "festivos_pais": s.festivos_pais, "cada_dias": s.cada_dias,
+            "maximo_avisos": s.maximo_avisos, "max_dias_en_mora": s.max_dias_en_mora,
+            "maximo_por_dia": s.maximo_por_dia}
+
+
+@app.put("/mensajes-automaticos/suspension/limites")
+def mensajes_automaticos_limites_suspension():
+    """
+    Horario y frecuencia del recordatorio a suspendidos (01/12/2026). Cuerpo:
+    {tenant, horario_semana: {desde, hasta}, horario_sabado: {desde, hasta} |
+    null, festivos_pais, cada_dias, maximo_avisos, max_dias_en_mora,
+    maximo_por_dia}. Lo que falta no se toca; los rangos los valida el
+    esquema (cada_dias no baja de 7: Ley 2300) y el error vuelve legible.
+    """
+    from nucleo.config.editor import LIMITES_SUSPENSION
+
+    cuerpo = request.get_json(force=True, silent=True) or {}
+    tenant = cuerpo.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta el campo 'tenant'"}), 400
+    valores = {k: cuerpo[k] for k in LIMITES_SUSPENSION if k in cuerpo}
+    if not valores:
+        return jsonify({"error": "No llegó nada que guardar."}), 400
+    try:
+        config = editor.guardar_limites_suspension(tenant, valores)
+    except editor.ErrorEdicion as e:
+        return jsonify({"error": mensaje_publico(e, "No se pudo guardar.")}), 400
+    except Exception as e:
+        return _error_al_guardar(e)
+    olvidar_config(tenant)
+    return jsonify(_limites_suspension_json(config))
 
 
 @app.put("/encuestas/espera")

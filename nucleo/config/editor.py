@@ -1929,6 +1929,29 @@ def guardar_espera_encuesta(tenant: str, minutos: int) -> TenantConfig:
     return _editar(tenant, lambda doc: _mutar_espera_encuesta(doc, minutos))
 
 
+#: Lo que la pantalla de Mensajes automaticos deja cambiar del recordatorio a
+#: suspendidos (01/12/2026). NO estan 'estados' (el vocabulario del ISP: no
+#: es una preferencia) ni 'lote' (es cuidado del motor, no de la empresa).
+LIMITES_SUSPENSION = ("horario_semana", "horario_sabado", "festivos_pais", "cada_dias",
+                      "maximo_avisos", "max_dias_en_mora", "maximo_por_dia")
+
+
+def _mutar_limites_suspension(doc: dict, valores: dict) -> None:
+    """Solo las claves de LIMITES_SUSPENSION; el resto de la seccion queda
+    como estaba. Los rangos (cada_dias >= 7, horas, pais conocido) los valida
+    AvisoDeSuspension. 'horario_sabado' en None = no se manda el sabado."""
+    fuera = sorted(set(valores) - set(LIMITES_SUSPENSION))
+    if fuera:
+        raise ErrorEdicion("no se pueden cambiar desde aca: " + ", ".join(fuera))
+    seccion = dict(doc.get("aviso_de_suspension") or {})
+    seccion.update(valores)
+    doc["aviso_de_suspension"] = seccion
+
+
+def guardar_limites_suspension(tenant: str, valores: dict) -> TenantConfig:
+    return _editar(tenant, lambda doc: _mutar_limites_suspension(doc, valores))
+
+
 def _mutar_uso_de_plantilla(doc: dict, nombre: str, en_uso: bool) -> None:
     """Pone o saca 'nombre' de 'plantillas_desactivadas' (28/10/2026)."""
     lista = [n for n in (doc.get("plantillas_desactivadas") or []) if n != nombre]

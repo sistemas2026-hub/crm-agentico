@@ -1,6 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import {
   guardarEsperaEncuesta,
+  guardarLimitesSuspension,
   guardarMensajeAutomatico,
   leerMensajesAutomaticos
 } from '$lib/server/v2/canal-whatsapp.js';
@@ -60,6 +61,55 @@ export const actions = {
       return { guardado: 'encuesta_cierre' };
     } catch (/** @type {any} */ err) {
       return fail(400, { evento: 'encuesta_cierre', error: err?.message || 'No se pudo guardar.' });
+    }
+  },
+
+  /**
+   * Horario y frecuencia del recordatorio a suspendidos (01/12/2026). Lo
+   * que vuelve va atado a 'limites' y no a 'evento': el error se muestra en
+   * este bloque, no en el de la plantilla. Los rangos los vuelve a validar
+   * el motor; acá se frena lo que no es un número para no mandarlo.
+   */
+  async suspension({ fetch, request, locals }) {
+    if (locals.profile?.role !== 'ADMIN') return fail(403, { limites: 'suspension', error: SOLO_ADMIN });
+    const form = await request.formData();
+    /** @param {string} campo */
+    const entero = (campo) => {
+      const crudo = form.get(campo)?.toString().trim() ?? '';
+      const n = Number(crudo);
+      return crudo !== '' && Number.isInteger(n) ? n : null;
+    };
+    const malo = (/** @type {string} */ error) => fail(400, { limites: 'suspension', error });
+    const semana = { desde: entero('semana_desde'), hasta: entero('semana_hasta') };
+    const conSabado = form.get('sabado') === 'on';
+    const sabado = { desde: entero('sabado_desde'), hasta: entero('sabado_hasta') };
+    const horas = conSabado ? [semana, sabado] : [semana];
+    for (const h of horas) {
+      if (h.desde === null || h.hasta === null || h.desde < 0 || h.hasta > 24 || h.desde >= h.hasta) {
+        return malo('Cada horario va de 0 a 24 y la hora de inicio tiene que ser antes que la de fin.');
+      }
+    }
+    const valores = {
+      horario_semana: semana,
+      horario_sabado: conSabado ? sabado : null,
+      //  Solo Colombia se sabe calcular hoy (nucleo/seguimiento/festivos.py).
+      festivos_pais: form.get('festivos') === 'on' ? 'CO' : '',
+      cada_dias: entero('cada_dias'),
+      maximo_avisos: entero('maximo_avisos'),
+      max_dias_en_mora: entero('max_dias_en_mora'),
+      maximo_por_dia: entero('maximo_por_dia')
+    };
+    if (valores.cada_dias === null || valores.cada_dias < 7) {
+      return malo('Entre dos recordatorios al mismo cliente tienen que pasar al menos 7 días.');
+    }
+    if ([valores.maximo_avisos, valores.max_dias_en_mora, valores.maximo_por_dia].some((n) => n === null || n < 1)) {
+      return malo('Los topes van en números enteros mayores que cero.');
+    }
+    try {
+      await guardarLimitesSuspension(locals, fetch, /** @type {any} */ (valores));
+      return { limites: 'suspension', limites_guardados: true };
+    } catch (/** @type {any} */ err) {
+      return malo(err?.message || 'No se pudo guardar.');
     }
   },
 
