@@ -2486,6 +2486,14 @@ def _atender_turno(config, tenant: str, rol: str, id_sesion: str,
             # que ese respaldo aparezca; uno de relleno se lo tapa.
             if pedido:
                 evaluacion.setdefault("resumen", f"Pedido del cliente: {pedido}")
+                # Y el proximo paso EMPIEZA por el pedido, exacto, aunque el
+                # evaluador haya escrito el suyo: quien lo aplica tiene que
+                # leer QUE poner sin buscarlo en el chat (pedido del usuario,
+                # 01/12/2026, PRD §8.54). El evaluador lo parafrasea --
+                # "aplicar el cambio de clave registrado" -- y el valor solo
+                # lo tiene exacto este texto, que armo el codigo.
+                evaluacion["siguiente_paso"] = resumen.paso_con_el_pedido(
+                    evaluacion.get("siguiente_paso", ""), pedido)
         # De que es esta conversacion. Se guarda SIEMPRE que el evaluador
         # haya clasificado, escale o no: el 'caso_manual' ya se calculaba en
         # cada turno pero solo se leia para decidir el agendamiento

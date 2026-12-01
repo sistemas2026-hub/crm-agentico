@@ -132,9 +132,21 @@ describe('la franja, dibujada', () => {
     expect(corto).not.toMatch(/ver más/);
   });
 
-  it('con resumen en palabras, la lista de herramientas baja al final', () => {
-    const hizo = [{ estado: 'ok', texto: 'ping cliente', detalle: '' }];
-    expect(dibuja({ resumenEscalada: conResumen, hizoLaIA: hizo })).toMatch(/order:\s*5/);
-    expect(dibuja({ resumenEscalada: cita, hizoLaIA: hizo })).toMatch(/order:\s*1/);
+  it('la franja ya no lista lo que hizo la IA: eso está en Proceso', () => {
+    const hizo = [{ estado: 'ok', texto: 'registrar pedido wifi', detalle: '' }];
+    for (const resumenEscalada of [conResumen, cita]) {
+      const html = dibuja({ resumenEscalada, hizoLaIA: hizo, conversacionId: 'c1' });
+      expect(html).not.toMatch(/Qué hizo la IA/);
+      expect(html).not.toMatch(/registrar pedido wifi/);
+    }
+  });
+
+  it('la cita del primer mensaje NO cuenta como resumen, aunque esté en el renglón de arriba', () => {
+    //  Lo que se desplegó roto el 01/12/2026: la conversación de prueba sin
+    //  resumen decía «Actualizar el resumen» y «Sin registro de cuándo».
+    const html = dibuja({ resumenEscalada: cita, conversacionId: 'c1',
+                          sello: { resumen_en: null, resumen_por: null, resumen_origen: null } });
+    expect(html).toMatch(/Hacer el resumen/);
+    expect(html).not.toMatch(/Sin registro de cuándo/);
   });
 });

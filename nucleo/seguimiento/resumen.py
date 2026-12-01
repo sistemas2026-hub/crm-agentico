@@ -43,6 +43,8 @@ para evitar. Por eso el prompt de abajo pide hechos de la conversacion
 """
 from __future__ import annotations
 
+import re
+
 from nucleo.modelo import cliente
 from nucleo.observabilidad import consumo
 from nucleo.observabilidad.registro import registrar
@@ -117,6 +119,9 @@ def redactar(config, historial: list[dict]) -> str | None:
 #: Los mismos topes que la pantalla puede mostrar sin desbordarse.
 MAX_RESUMEN_EQUIPO = 600
 MAX_SIGUIENTE_PASO = 300
+#: Un pedido mas largo que esto no se repite en el proximo paso: ya esta en
+#: el resumen. La mitad del renglon deja lugar a lo que escribio el evaluador.
+MAX_PEDIDO_EN_EL_PASO = 150
 
 #: Cuantos mensajes se le dan al modelo. Los ULTIMOS: en un chat largo, lo
 #: que importa para quien lo toma es en que quedo.
@@ -138,12 +143,81 @@ _INSTRUCCION_EQUIPO = (
     "siguiera siendo cierto. Di que se hizo (se le hizo ping al equipo, se "
     "consulto el servicio), no que marcaba.\n\n"
     "siguiente_paso: UNA frase concreta con lo que le queda por hacer a esa "
-    "persona. No repitas lo que ya se hizo. Si el caso quedo resuelto, "
-    "escribe exactamente: Nada pendiente: el caso quedo resuelto.\n\n"
+    "persona. No repitas lo que ya se hizo. Si el cliente pidio CAMBIAR un "
+    "dato (la clave o el nombre del WiFi, por ejemplo), escribe el valor "
+    "NUEVO entre comillas dobles, copiado letra por letra del chat, para que "
+    "no tenga que buscarlo: Cambiar la clave del WiFi a \"MiCasa2026$\" y "
+    "avisarle al cliente. Si el caso quedo resuelto, escribe exactamente: "
+    "Nada pendiente: el caso quedo resuelto.\n\n"
     "Sin saludos, sin adornos, sin opinar sobre el cliente. No inventes "
     "nada que no este en la conversacion. No copies numeros de documento, "
-    "contrasenas ni direcciones."
+    "direcciones ni la clave ACTUAL; el unico dato que se copia es el valor "
+    "nuevo que pidio el cliente, y solo en siguiente_paso."
 )
+
+#  QUE PONER, SIN TENER QUE BUSCARLO EN EL CHAT  --  01/12/2026
+#  El usuario, con el resumen de un cambio de clave delante: «el resumen debe
+#  indicar que poner, por ejemplo si es cambio de contrasena indicar cual es
+#  el cambio para que no tenga que buscar entre el chat». Por eso la
+#  instruccion pide el valor nuevo entre comillas.
+#
+#  Pero el valor lo COPIA el modelo, y una letra cambiada en una clave es una
+#  clave que no anda: quien la aplica confia en el resumen justamente para no
+#  ir al chat. Lo que va entre comillas se comprueba aca, en codigo, contra
+#  el chat mismo: si no esta tal cual, se reemplaza por SIN_COPIA_EXACTA. Un
+#  hueco que manda al chat es mejor que un valor que parece exacto y no lo es.
+_ENTRE_COMILLAS = re.compile(r'"([^"\n]{1,120})"|“([^”\n]{1,120})”|«([^»\n]{1,120})»')
+SIN_COPIA_EXACTA = "(ver el chat: no se pudo copiar exacto)"
+
+
+def solo_valores_del_chat(texto: str, chat: str) -> str:
+    """El texto, con cada valor entre comillas que NO este tal cual en el
+    chat reemplazado por SIN_COPIA_EXACTA."""
+    def revisar(m):
+        valor = next(g for g in m.groups() if g is not None)
+        return m.group(0) if valor in chat else SIN_COPIA_EXACTA
+    return _ENTRE_COMILLAS.sub(revisar, texto or "")
+
+
+def _recortar(texto: str, maximo: int) -> str:
+    """Al tope de caracteres, sin dejar un valor entre comillas por la mitad:
+    media clave a la vista es peor que ninguna. Se corta ANTES de la comilla
+    que quedo abierta."""
+    if len(texto) <= maximo:
+        return texto
+    corto = texto[:maximo]
+    for abre, cierra in (('"', '"'), ("“", "”"), ("«", "»")):
+        abiertas = (corto.count(abre) % 2 == 1) if abre == cierra \
+            else corto.rfind(abre) > corto.rfind(cierra)
+        if abiertas:
+            corto = corto[:corto.rfind(abre)]
+    return corto.rstrip(" ,;:")
+
+
+def _limpio(valor, maximo: int, chat: str) -> str:
+    """Recortado, con los valores comprobados contra el chat, y recortado de
+    nuevo: el reemplazo puede alargar el texto, y el segundo recorte tambien
+    respeta las comillas."""
+    texto = solo_valores_del_chat(_recortar(str(valor or "").strip(), maximo), chat)
+    return _recortar(texto, maximo)
+
+
+def paso_con_el_pedido(paso: str, pedido: str) -> str:
+    """El proximo paso, empezando por el pedido exacto que armo el CODIGO de
+    la herramienta (ej. 'Cambiar la clave a "MiCasa2026$"'). Al escalar por un
+    pedido tomado, ese texto existe y no hace falta pedirselo al modelo."""
+    paso, pedido = (paso or "").strip(), (pedido or "").strip()
+    #  Solo un pedido de UN renglon corto. Lo armaba el WiFi, pero el codigo
+    #  es generico: la validacion de un comprobante de pago arma un pedido
+    #  de varios renglones y 472 caracteres (revisor de PII, 01/12/2026), que
+    #  ya va entero al resumen y al ticket. Repetido en el proximo paso
+    #  desbordaria la franja y la orden del tecnico.
+    if (not pedido or pedido in paso or "\n" in pedido
+            or len(pedido) > MAX_PEDIDO_EN_EL_PASO):
+        return paso
+    if not paso:
+        return pedido
+    return _recortar(f"{pedido.rstrip('.')}. {paso}", MAX_SIGUIENTE_PASO)
 
 
 def _como_transcripcion(historial: list[dict]) -> str:
@@ -225,8 +299,9 @@ def redactar_para_el_equipo(config, historial: list[dict],
     if datos is None:
         registrar("resumen", "el modelo no devolvio el formato pedido")
         return None
-    texto = str(datos.get("resumen") or "").strip()[:MAX_RESUMEN_EQUIPO]
-    paso = str(datos.get("siguiente_paso") or "").strip()[:MAX_SIGUIENTE_PASO]
+    chat = _como_transcripcion(historial)
+    texto = _limpio(datos.get("resumen"), MAX_RESUMEN_EQUIPO, chat)
+    paso = _limpio(datos.get("siguiente_paso"), MAX_SIGUIENTE_PASO, chat)
     if not texto:
         return None
     return {"resumen": texto, "siguiente_paso": paso}

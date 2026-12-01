@@ -2163,7 +2163,6 @@
     <!-- Rojo solo si espera a una persona y nadie la tomó (04/11/2026). -->
     <EscalationSummary
       {resumenEscalada}
-      {hizoLaIA}
       urgente={estadoUnico.clave === 'espera'}
       conversacionId={conversacion?.id ?? ''}
       sello={{

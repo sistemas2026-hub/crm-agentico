@@ -2358,3 +2358,33 @@ Y el revisor de PII: sin bloqueantes. El camino manda al modelo **menos** que el
   - `test_nucleo_sin_tenants` y `test_timeouts_modelo`: en verde.
 
 **NO VERIFICADO:** tres mutaciones de la base (vigencia, nota con el mismo texto, el «solo si no cambió») y las diez del frontend: Docker se colgó a mitad de la tanda y el armado no terminó, así que no midieron nada — no cuentan como muertas. Tampoco: la franja en un navegador, que la migración esté aplicada en producción, y la calidad del resumen en conversaciones reales.
+
+### 8.54 DECISIÓN — El resumen dice qué poner, exacto, y la franja deja de listar lo que hizo la IA (01/12/2026)
+
+**El origen.** El mismo día del §8.53, con el resumen de un cambio de clave delante: *«en el resumen, qué hizo la IA no debe ir ahí porque ya se tiene ese registro en Proceso, y el resumen debe indicar qué poner: por ejemplo, si es cambio de contraseña, indicar cuál es el cambio para que no tenga que buscar entre el chat»*. El «Qué falta» decía «Aplicar el cambio de clave WiFi registrado»: quien lo aplica tenía que ir al chat a buscar la clave.
+
+**Qué se decidió.**
+
+1. **«Qué falta» lleva el valor nuevo exacto, entre comillas.** Por dos caminos:
+   - **Al escalar por un pedido tomado** (`escalar_al_completar`), el próximo paso empieza por el pedido que armó el **código** de la herramienta (`resumen_desde`), por ejemplo `Cambiar la clave a "MiCasa2026$"`. Ese texto ya existía y ya iba al ticket del proveedor; el evaluador lo parafraseaba y perdía el valor (`resumen.paso_con_el_pedido`). No es el relleno que prohíbe `tests/test_relevo_escalada.py` §3: es lo que hay que aplicar.
+   - **Con el botón**, el modelo copia el valor del chat. Como una letra cambiada es una clave que no anda, **el código comprueba cada valor entre comillas contra el chat**, y si no está tal cual lo reemplaza por «(ver el chat: no se pudo copiar exacto)». Un hueco que manda al chat es mejor que un valor que parece exacto y no lo es. El tope de caracteres no corta un valor por la mitad (`solo_valores_del_chat`, `_recortar`).
+2. **Se copia solo el valor nuevo.** La instrucción sigue prohibiendo documento, dirección y la clave actual.
+3. **La franja deja de listar «Qué hizo la IA».** Es la misma traza que muestra la pestaña Proceso, paso por paso; en la franja eran cinco renglones con nombres internos encima de lo que hay que hacer.
+
+**Y un error del §8.53 que se desplegó y se corrige acá.** La franja contaba la cita del primer mensaje como si fuera un resumen: una conversación sin resumen decía «Actualizar el resumen» y «Sin registro de cuándo se preparó». No fue un error de diseño: una rotura a propósito para probar las pruebas (la mutación F1) se aplicó sobre el worktree, Docker se colgó en el medio, la tarea se detuvo sin restaurar el archivo, y entró en el commit. La prueba que la detecta existía y estaba en verde porque corrió antes. Desde hoy las mutaciones se hacen sobre una copia, nunca sobre el árbol que se commitea.
+
+**Límites que quedan.**
+
+- Que el modelo no copie la clave **actual** depende de la instrucción. El código comprueba que el valor esté en el chat, no cuál de los dos es; la clave actual también está en el chat.
+- La clave nueva queda escrita en `escalada_siguiente_paso`, que leen la bandeja, el encabezado del caso y la app de técnicos. Es el destino correcto para quien la aplica, y el mismo texto ya iba al ticket del proveedor.
+- **Revisor de PII, 01/12/2026: sin bloqueantes.** El destino nuevo real es la **orden de trabajo y el teléfono del técnico**: `escalada_siguiente_paso` se congela en la orden (`campo/services/despacho.py`) y la app la guarda en su base local. Antes la clave llegaba ahí solo a veces; ahora llega siempre que un cambio de WiFi termina en una orden, **y sigue guardada después de aplicada**. Si eso no se acepta, el cambio es borrar `dexter.siguiente_paso` de la orden al cerrarla; es una decisión de producto, no de este bloque. La clave actual no puede llegar por el camino del código: el pedido se arma solo con los valores nuevos (`wifi.py::procesar`).
+- En la app del técnico, el filtro de documentos de `despacho.py` (`\b\d{4,12}\b`) puede mostrar como «(documento)» una clave con un tramo de 4 a 12 dígitos. La bandeja la muestra entera.
+- El pedido se antepone solo si es de un renglón y de hasta 150 caracteres: la validación de un comprobante de pago arma uno de varios renglones que ya va entero al resumen.
+
+**VERIFICADO (01/12/2026):**
+  - `tests/test_resumen_a_pedido.py`: 44/44, con el bloque 1b (valor copiado bien queda; con una letra cambiada, o con comillas “” y «», se reemplaza; el tope no deja media clave; el pedido al escalar va primero, no se repite, y uno de varios renglones no entra). Seis mutaciones, hechas sobre una COPIA del repo: las seis mueren;
+  - `test_relevo_escalada`, `test_escalada_forzada`, `test_nucleo_sin_tenants`, `test_timeouts_modelo`, `test_registro_sin_pii`: en verde;
+  - frontend: 60/60 en la franja y el proxy. La mutación F1 —la que se desplegó— aplicada sobre una copia de `src`: la detectan tres pruebas;
+  - `vite build` de producción: compila.
+
+**NO VERIFICADO:** que el modelo copie bien el valor en conversaciones reales (la comprobación en código solo garantiza que lo que queda está en el chat), y la franja en un navegador.

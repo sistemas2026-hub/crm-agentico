@@ -110,6 +110,13 @@ for campo in RELEVO:
 # 'resumen': un texto que ocupa el renglon mas leido sin decir nada. Se
 # comprueba sobre el fuente porque esa rama vive dentro de atender_turno(),
 # que no se puede llamar sin base ni modelo.
+#
+# La UNICA excepcion, y no es relleno (01/12/2026, PRD §8.54): cuando lo que
+# forzo la escalada fue una herramienta que TOMO un pedido, el proximo paso
+# empieza por ese pedido exacto, armado por el codigo de la herramienta
+# ('Cambiar la clave a "..."'). No es un texto que ocupa el renglon sin
+# decir nada: es lo que hay que aplicar. Se asigna, no se 'setdefault'-ea, y
+# la prueba de eso vive en tests/test_resumen_a_pedido.py (1b).
 print("\nla escalada forzada no fabrica un proximo paso")
 api = (RAIZ / "nucleo" / "canales" / "api.py").read_text(encoding="utf-8")
 revisar('setdefault("siguiente_paso"' not in api

@@ -151,6 +151,81 @@ try:
     comprobar(resumen.redactar_para_el_equipo(CFG, CHAT) is None,
               "si el modelo se cuelga, None y no lanza")
 
+    # ----------------------------------------------------------------- 1b
+    print("\n== 1b. que poner, exacto y sin buscarlo en el chat ==")
+    WIFI = [
+        {"role": "user", "content": "Hola, quiero ponerle otra clave al wifi"},
+        {"role": "assistant", "content": "Claro, ¿qué clave nueva querés?"},
+        {"role": "user", "content": "Rapi$Casa2026"},
+        {"role": "assistant", "content": "Listo, tu pedido quedó registrado."},
+    ]
+    comprobar("valor NUEVO entre comillas" in resumen._INSTRUCCION_EQUIPO
+              and "clave ACTUAL" in resumen._INSTRUCCION_EQUIPO,
+              "la instruccion pide el valor nuevo entre comillas, y nunca la clave actual")
+
+    reiniciar(json.dumps({"resumen": "El cliente pidió cambiar la clave del WiFi.",
+                          "siguiente_paso": 'Cambiar la clave del WiFi a "Rapi$Casa2026" y avisarle.'}))
+    r = resumen.redactar_para_el_equipo(CFG, WIFI)
+    comprobar('"Rapi$Casa2026"' in r["siguiente_paso"],
+              f"copiado tal cual del chat, el valor queda ({r['siguiente_paso']})")
+
+    #  Una letra cambiada: la clave que se aplicaria no es la que pidio.
+    reiniciar(json.dumps({"resumen": "El cliente pidió cambiar la clave del WiFi.",
+                          "siguiente_paso": 'Cambiar la clave del WiFi a "Rapi$casa2026" y avisarle.'}))
+    r = resumen.redactar_para_el_equipo(CFG, WIFI)
+    comprobar("Rapi$casa2026" not in r["siguiente_paso"]
+              and resumen.SIN_COPIA_EXACTA in r["siguiente_paso"],
+              f"copiado MAL (una minuscula), no queda: manda al chat ({r['siguiente_paso']})")
+    for abre, cierra in (("“", "”"), ("«", "»")):
+        reiniciar(json.dumps({"resumen": "Pidió otra clave.",
+                              "siguiente_paso": f"Poner la clave {abre}Rapi$Kasa2026{cierra}."}))
+        r = resumen.redactar_para_el_equipo(CFG, WIFI)
+        comprobar("Kasa" not in r["siguiente_paso"],
+                  f"tambien con comillas {abre}{cierra} ({r['siguiente_paso']})")
+    reiniciar(json.dumps({"resumen": 'Pidió la clave "Rapi$Casa2O26".', "siguiente_paso": "x"}))
+    comprobar("2O26" not in resumen.redactar_para_el_equipo(CFG, WIFI)["resumen"],
+              "y en el resumen, no solo en el proximo paso")
+
+    #  El tope de caracteres no deja media clave a la vista.
+    paso_largo = "a" * (resumen.MAX_SIGUIENTE_PASO - 8) + ' "Rapi$Casa2026"'
+    reiniciar(json.dumps({"resumen": "Pidió otra clave.", "siguiente_paso": paso_largo}))
+    r = resumen.redactar_para_el_equipo(CFG, WIFI)
+    comprobar('"' not in r["siguiente_paso"] and "Rapi" not in r["siguiente_paso"]
+              and len(r["siguiente_paso"]) <= resumen.MAX_SIGUIENTE_PASO,
+              f"cortado al tope dentro de las comillas: se corta antes, sin media clave "
+              f"(termina en {r['siguiente_paso'][-12:]!r})")
+    #  Un reemplazo alarga el texto: el segundo recorte tampoco deja media clave.
+    corto_y_malo = 'a' * (resumen.MAX_SIGUIENTE_PASO - 30) + ' "X1" "Rapi$Casa2026"'
+    reiniciar(json.dumps({"resumen": "Pidió otra clave.", "siguiente_paso": corto_y_malo}))
+    r = resumen.redactar_para_el_equipo(CFG, WIFI)
+    comprobar(len(r["siguiente_paso"]) <= resumen.MAX_SIGUIENTE_PASO
+              and r["siguiente_paso"].count('"') % 2 == 0,
+              "y si el reemplazo lo alarga, el segundo recorte tampoco parte un valor")
+
+    #  Al escalar por un pedido tomado: el pedido exacto lo armo el codigo.
+    pedido = 'Cambiar la clave a "Rapi$Casa2026"'
+    comprobar(resumen.paso_con_el_pedido("Aplicar el cambio y avisarle al cliente.", pedido)
+              == 'Cambiar la clave a "Rapi$Casa2026". Aplicar el cambio y avisarle al cliente.',
+              "al escalar, el proximo paso EMPIEZA por el pedido exacto")
+    comprobar(resumen.paso_con_el_pedido(f"{pedido} y avisar.", pedido) == f"{pedido} y avisar.",
+              "si el evaluador ya lo puso, no se repite")
+    comprobar(resumen.paso_con_el_pedido("", pedido) == pedido
+              and resumen.paso_con_el_pedido("Llamar.", "") == "Llamar.",
+              "sin paso queda el pedido solo; sin pedido, el paso como estaba")
+    comprobante = "VALIDACION DE PAGO\nCliente: x\nValor: 50.000\n" + "detalle " * 50
+    comprobar(resumen.paso_con_el_pedido("Validar el pago.", comprobante) == "Validar el pago.",
+              "un pedido de varios renglones (el comprobante de pago) no se repite en el paso")
+    comprobar(resumen.paso_con_el_pedido("Validar.", "x" * 151) == "Validar.",
+              "uno de un renglon pero largo, tampoco")
+    largo = resumen.paso_con_el_pedido("y" * 400, pedido)
+    comprobar(largo.startswith(pedido) and len(largo) <= resumen.MAX_SIGUIENTE_PASO,
+              f"con un paso largo del evaluador, el pedido queda entero y el total con tope ({len(largo)})")
+    fuente = (RAIZ / "nucleo" / "canales" / "api.py").read_text(encoding="utf-8")
+    bloque = fuente[fuente.index("if forzado in motivos_por_hecho(config):"):]
+    bloque = bloque[:bloque.index("persistencia.marcar_caso(")]
+    comprobar('evaluacion["siguiente_paso"] = resumen.paso_con_el_pedido(' in bloque,
+              "y la escalada por un pedido tomado lo usa, en el mismo bloque que arma el resumen")
+
     # ------------------------------------------------------------------ 2
     print("\n== 2. la ruta ==")
     AUTOR = {"autor": "Ana", "autor_usuario_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7"}
