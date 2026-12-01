@@ -2316,3 +2316,45 @@ Los saltos de línea se siguen mandando: no estorban, y el texto se lee bien en 
   - las 10 suites de las notas al ticket: 138 en verde. Las 33 que fallan ya estaban en la lista de fallas conocidas (SQLite).
 
 **NO VERIFICADO:** cómo se ve una nota real con viñetas en el panel de WispHub. Va en la próxima instalación vigilada.
+
+### 8.53 DECISIÓN — El resumen de una conversación se hace o se actualiza con un botón, y queda dicho cuándo y quién (01/12/2026)
+
+**El origen.** El usuario, con una conversación de agosto abierta en la bandeja: *«este no me parece un resumen que sea entendido»*. No lo era. La franja «Por qué llegó acá» mostraba **«Hola»** como lo que quería el cliente, los nombres internos de las herramientas («ping cliente», «consultar mi servicio») y el último mensaje del asistente entero. Esa conversación no tenía resumen: el evaluador escribe `resumen` y `siguiente_paso` al escalar recién desde el 06/09/2026, y la pantalla, cuando falta, junta piezas para no dejar la franja vacía. Después pidió dos cosas más: que el mismo botón sirva para **actualizar** un resumen que ya existe, y *«que se guarde registro de cuándo fue la última que se preparó resumen»*.
+
+**Qué se decidió.**
+
+1. **Un botón en la franja**: «Hacer el resumen» si no hay, «Actualizar el resumen» si ya hay. La IA lee el chat (los últimos 60 mensajes, por la misma regla del historial del modelo: sin notas internas) y los nombres de las herramientas con su resultado, y escribe los **mismos dos campos** que escribe el evaluador al escalar. Una conversación vieja queda igual que una nueva (`nucleo/seguimiento/resumen.py::redactar_para_el_equipo`, ruta `POST /conversaciones/<id>/resumen`).
+2. **El texto lo escribe el modelo, nunca el pedido**, y lo firma quien tocó el botón, con el autor de la sesión.
+3. **El anterior no se pierde**: queda como nota interna firmada, **en la misma transacción** que el nuevo. O quedan los dos o ninguno. Si sale el mismo texto, no deja nota.
+4. **No se pisa un cambio**: entre leer y escribir pasa la llamada al modelo. Si mientras tanto la conversación escaló o alguien más tocó el botón, contesta 409 y lo dice.
+5. **Cuándo y quién** (`supabase/202612011200_cuando_se_resumio.sql`): `resumen_en`, `resumen_por` y `resumen_origen` (`persona`, `escalada`, `inactividad`). Se sellan en los **tres** caminos que escriben el resumen, y en la escalada y el cierre solo cuando el texto cambia. La franja dice «Preparado hace 2 h por Ana» o «Lo escribió la IA al pasar el caso», y **avisa si el cliente escribió después**. Lo anterior al 01/12 dice «Sin registro de cuándo se preparó»: no se inventa una hora.
+6. **Se puede aplicar después del deploy**: el motor pregunta si las columnas existen (recuerda el «no» un minuto). Sin la migración el botón anda igual, sin la hora.
+7. **La pantalla**: el rótulo pasa de «Qué quiere» a «Resumen»; «Le prometimos» se corta en dos renglones con «ver más»; con resumen en palabras, la lista de herramientas baja al final. El botón se ve también con la franja recogida.
+8. **Cuenta en el gasto del día**: cada toque es una llamada que se paga, y abre su propio acumulador porque no corre dentro de un turno.
+
+**Lo que encontró la auditoría independiente antes de integrar, y quedó corregido.**
+
+| Hallazgo | Qué se hizo |
+|---|---|
+| En una conversación **sin escalar**, el botón escribía el «próximo paso», y el barrido de inactividad de la IA saltea las que lo tienen: quedaba abierta para siempre | El próximo paso se guarda solo si la conversación escaló |
+| Al cerrar por inactividad se reusa el resumen que haya; si el cliente siguió escribiendo después, el modelo recibía un resumen viejo al volver el cliente. **Ya le pasaba al de la escalada** | Con la hora se sabe: si hubo mensajes después, se redacta de nuevo, y el anterior queda de respaldo |
+| La instrucción pedía lecturas de sistemas («el equipo respondía»), que la regla de `resumen.py` prohíbe por el incidente del 18/08 | La instrucción pide qué se hizo, no qué marcaba |
+| La prueba de la ruta seguía en verde si se releía el resumen **después** de que contesta el modelo | Prueba nueva: la conversación escala mientras el modelo escribe, con un compare-and-set real. La mutación muere |
+| Con la franja recogida, el botón no se veía, y el pie dentro del `<dl>` era HTML inválido | Fuera de la lista y visible recogida |
+
+Y el revisor de PII: sin bloqueantes. El camino manda al modelo **menos** que el evaluador (el chat y los nombres de herramientas, sin sus respuestas) y no abre ningún tercero ni log nuevo.
+
+**Límites que quedan, a propósito.**
+
+- **El texto del resumen no pasa por la redacción por patrón** antes de guardarse, igual que el del evaluador y el del cierre. Si el modelo copia una cédula pese a la instrucción, queda en el resumen y vuelve al modelo cuando el cliente regresa. Cerrarlo es aplicar `redaccion.py` en los tres caminos a la vez, y eso borraría también un teléfono que el cliente dio a propósito. Es una decisión de producto, no de este bloque.
+- Si la conversación vuelve a escalar, la escalada reemplaza el resumen de la persona **sin** dejar nota (el sello sí lo dice).
+- Un sondeo del detalle que ya iba en camino puede mostrar el resumen viejo unos segundos después de tocar el botón.
+- Que el resumen de la IA sea **bueno** no lo mide ninguna prueba: se mide mirándolo en conversaciones reales.
+
+**VERIFICADO (01/12/2026):**
+  - `tests/test_resumen_a_pedido.py` (sin base): la función, la ruta y el compare-and-set real con la conversación escalando mientras el modelo escribe. Mutación «releer después del modelo»: muere;
+  - `tests/test_resumen_a_pedido_base.py` contra PostgreSQL real (pgvector 17, base armada por el ledger): 31/31. Mutación «el próximo paso se escribe aunque no haya escalado»: muere;
+  - frontend: 83/83 en los directorios tocados (la franja, el texto de quién y cuándo, el proxy);
+  - `test_nucleo_sin_tenants` y `test_timeouts_modelo`: en verde.
+
+**NO VERIFICADO:** tres mutaciones de la base (vigencia, nota con el mismo texto, el «solo si no cambió») y las diez del frontend: Docker se colgó a mitad de la tanda y el armado no terminó, así que no midieron nada — no cuentan como muertas. Tampoco: la franja en un navegador, que la migración esté aplicada en producción, y la calidad del resumen en conversaciones reales.

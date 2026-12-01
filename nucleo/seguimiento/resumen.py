@@ -44,6 +44,7 @@ para evitar. Por eso el prompt de abajo pide hechos de la conversacion
 from __future__ import annotations
 
 from nucleo.modelo import cliente
+from nucleo.observabilidad import consumo
 from nucleo.observabilidad.registro import registrar
 
 # Corto a proposito: viaja delante de cada primer turno, y un resumen largo
@@ -90,6 +91,145 @@ def redactar(config, historial: list[dict]) -> str | None:
     except Exception as e:
         registrar("resumen", "no se pudo redactar", error=e)
         return None
+
+
+# ---------------------------------------------------------------------------
+#  EL RESUMEN PARA QUIEN TOMA EL CASO, A PEDIDO  --  01/12/2026
+# ---------------------------------------------------------------------------
+#  El usuario, mirando una conversacion de agosto en la bandeja: «este no me
+#  parece un resumen que sea entendido». No lo era: esa conversacion no tenia
+#  resumen y la franja mostraba piezas sueltas -- «Hola» como lo que quiere
+#  el cliente, nombres internos de herramientas, el ultimo mensaje entero.
+#  El evaluador de escalamiento escribe `resumen` y `siguiente_paso` recien
+#  desde el 06/09/2026; lo anterior quedo sin ellos.
+#
+#  Esto los escribe A PEDIDO de una persona (un boton en la bandeja), con
+#  los MISMOS dos campos y el mismo criterio que el evaluador, para que una
+#  conversacion vieja quede igual que una nueva. Y sirve para ACTUALIZAR uno
+#  que ya existe: lo reescribe con todo el chat, incluido lo que llego
+#  despues de la escalada.
+#
+#  El `resumen` no es solo para la pantalla: cuando la conversacion se cierra
+#  es lo que el modelo recibe si el cliente vuelve (`como_contexto`). Por eso
+#  la instruccion repite la regla de arriba -- hechos de la conversacion, no
+#  lecturas de sistemas como si siguieran siendo ciertas.
+
+#: Los mismos topes que la pantalla puede mostrar sin desbordarse.
+MAX_RESUMEN_EQUIPO = 600
+MAX_SIGUIENTE_PASO = 300
+
+#: Cuantos mensajes se le dan al modelo. Los ULTIMOS: en un chat largo, lo
+#: que importa para quien lo toma es en que quedo.
+MENSAJES_PARA_RESUMIR = 60
+
+_INSTRUCCION_EQUIPO = (
+    "Vas a leer una conversacion entre un cliente de un proveedor de internet "
+    "y el asistente (a veces tambien escribe alguien del equipo; esos "
+    "mensajes empiezan con su nombre). Escribe para la PERSONA del equipo que "
+    "va a tomar el caso, que no leyo nada.\n\n"
+    "Contesta SOLO con un objeto JSON, sin texto alrededor:\n"
+    '{"resumen": "...", "siguiente_paso": "..."}\n\n'
+    "resumen: 2 o 3 frases en espanol llano. Que le pasa al cliente o que "
+    "pide; que se hizo o se probo; y en que quedo. Tiene que entenderse "
+    "solo, sin leer el chat.\n\n"
+    "NO incluyas lecturas de sistemas (que el equipo estaba en linea, que la "
+    "senal llegaba bien, saldos o facturas): cambian, y este texto tambien lo "
+    "lee el asistente si el cliente vuelve, que lo repetiria como si "
+    "siguiera siendo cierto. Di que se hizo (se le hizo ping al equipo, se "
+    "consulto el servicio), no que marcaba.\n\n"
+    "siguiente_paso: UNA frase concreta con lo que le queda por hacer a esa "
+    "persona. No repitas lo que ya se hizo. Si el caso quedo resuelto, "
+    "escribe exactamente: Nada pendiente: el caso quedo resuelto.\n\n"
+    "Sin saludos, sin adornos, sin opinar sobre el cliente. No inventes "
+    "nada que no este en la conversacion. No copies numeros de documento, "
+    "contrasenas ni direcciones."
+)
+
+
+def _como_transcripcion(historial: list[dict]) -> str:
+    lineas = []
+    for m in historial[-MENSAJES_PARA_RESUMIR:]:
+        texto = (m.get("content") or "").strip()
+        if not texto or m.get("role") not in ("user", "assistant"):
+            continue
+        lineas.append(f"{'CLIENTE' if m['role'] == 'user' else 'ASISTENTE'}: {texto}")
+    return "\n".join(lineas)
+
+
+def _sistemas_consultados(herramientas: list[dict]) -> str:
+    """Que herramientas se usaron y si anduvieron. Solo nombre y resultado:
+    lo que devolvieron no se guarda (CLAUDE.md §5), asi que no hay mas."""
+    vistas = {}
+    for h in herramientas or []:
+        nombre = str(h.get("herramienta") or "").strip()
+        if not nombre:
+            continue
+        estado = ("la freno el sistema" if h.get("es_bloqueo")
+                  else "anduvo" if h.get("exito") else "fallo")
+        #  Lo que salio mal pesa mas que lo que anduvo, como en la pantalla.
+        if nombre not in vistas or vistas[nombre] == "anduvo":
+            vistas[nombre] = estado
+    return "; ".join(f"{n.replace('_', ' ')} ({e})" for n, e in vistas.items())
+
+
+def _leer_json(texto: str) -> dict | None:
+    import json
+
+    texto = (texto or "").strip()
+    ini, fin = texto.find("{"), texto.rfind("}")
+    if ini < 0 or fin <= ini:
+        return None
+    try:
+        datos = json.loads(texto[ini:fin + 1])
+    except ValueError:
+        return None
+    return datos if isinstance(datos, dict) else None
+
+
+def redactar_para_el_equipo(config, historial: list[dict],
+                            herramientas: list[dict] | None = None) -> dict | None:
+    """{"resumen", "siguiente_paso"} para quien toma el caso, o None.
+
+    None si no hay conversacion que resumir o si el modelo no contesto algo
+    usable. Nunca lanza: quien lo llama decide que decirle a la persona.
+    """
+    turnos = [m for m in historial
+              if m.get("role") in ("user", "assistant")
+              and (m.get("content") or "").strip()]
+    #  Con un solo mensaje no hay caso que resumir: el resumen seria el
+    #  mensaje mismo, y eso la pantalla ya lo muestra como cita.
+    if len(turnos) < 2 or not any(m["role"] == "user" for m in turnos):
+        return None
+    entrada = _como_transcripcion(historial)
+    sistemas = _sistemas_consultados(herramientas or [])
+    if sistemas:
+        entrada += f"\n\nSISTEMAS QUE CONSULTO EL ASISTENTE: {sistemas}"
+    try:
+        resp = cliente.chat(
+            config.llm.modelo_por_defecto,
+            [{"role": "system", "content": _INSTRUCCION_EQUIPO},
+             {"role": "user", "content": entrada}],
+            tools=None, temperatura=0.0,
+            #  Una persona espera con el boton apretado, pero no es la
+            #  respuesta a un cliente: si el proveedor se cuelga, mejor
+            #  decirle que pruebe de nuevo que dejarla mirando un reloj.
+            timeout=cliente.TIMEOUT_SECUNDARIO)
+        #  Cuenta en el gasto del dia y en el tope, como el borrador y el
+        #  evaluador: cada toque del boton es una llamada que se paga. Sin un
+        #  acumulador abierto (consumo.abrir) no hace nada.
+        consumo.anotar(config.llm.modelo_por_defecto, resp)
+    except Exception as e:
+        registrar("resumen", "no se pudo redactar para el equipo", error=e)
+        return None
+    datos = _leer_json(getattr(resp, "contenido", "") or "")
+    if datos is None:
+        registrar("resumen", "el modelo no devolvio el formato pedido")
+        return None
+    texto = str(datos.get("resumen") or "").strip()[:MAX_RESUMEN_EQUIPO]
+    paso = str(datos.get("siguiente_paso") or "").strip()[:MAX_SIGUIENTE_PASO]
+    if not texto:
+        return None
+    return {"resumen": texto, "siguiente_paso": paso}
 
 
 def hace_cuanto(horas: float) -> str:

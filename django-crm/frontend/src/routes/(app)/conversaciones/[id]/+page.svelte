@@ -368,7 +368,9 @@
   let pedidoEsCita = $derived(!resumenDelCaso && !!primerPedido);
   let resumenEscalada = $derived([
     {
-      rotulo: pedidoEsCita ? 'Primer mensaje del cliente' : 'Qué quiere',
+      //  «Resumen» y no «Qué quiere» (01/12/2026): lo que escribe el modelo
+      //  cuenta qué pasa, qué se hizo y en qué quedó, no solo el pedido.
+      rotulo: pedidoEsCita ? 'Primer mensaje del cliente' : 'Resumen',
       orden: 0,
       texto: resumenDelCaso || primerPedido,
       cita: pedidoEsCita,
@@ -381,6 +383,8 @@
       rotulo: 'Le prometimos',
       orden: 2,
       texto: prometido,
+      //  Es el mensaje entero: dos renglones y «ver más» (01/12/2026).
+      recortar: true,
       vacio: 'No se encontró el mensaje con el que se le avisó.'
     },
     {
@@ -2157,7 +2161,32 @@
        diciendo algo util en vez de un renglon en blanco. -->
   {#if hayResumenDelCaso}
     <!-- Rojo solo si espera a una persona y nadie la tomó (04/11/2026). -->
-    <EscalationSummary {resumenEscalada} {hizoLaIA} urgente={estadoUnico.clave === 'espera'} />
+    <EscalationSummary
+      {resumenEscalada}
+      {hizoLaIA}
+      urgente={estadoUnico.clave === 'espera'}
+      conversacionId={conversacion?.id ?? ''}
+      sello={{
+        resumen_en: conversacion?.resumen_en ?? null,
+        resumen_por: conversacion?.resumen_por ?? null,
+        resumen_origen: conversacion?.resumen_origen ?? null
+      }}
+      ultimoMensajeCliente={conversacion?.ultimo_mensaje_cliente ?? null}
+      onResumido={(/** @type {any} */ d) => {
+        //  Se pone ya, sin esperar al sondeo: quien tocó el botón tiene que
+        //  ver el resumen nuevo apenas termina. La nota con el anterior llega
+        //  con el sondeo del hilo, como cualquier nota.
+        conversacion = {
+          ...conversacion,
+          resumen: d.resumen,
+          escalada_siguiente_paso: d.siguiente_paso,
+          resumen_en: d.resumen_en,
+          resumen_por: d.resumen_por,
+          resumen_origen: d.resumen_origen
+        };
+        invalidate('app:conversaciones');
+      }}
+    />
   {/if}
 
   {#if continuaEn}

@@ -1488,8 +1488,13 @@ def _atender_turno(config, tenant: str, rol: str, id_sesion: str,
         try:
             vencida = persistencia.conversacion_vencida(tenant, canal, id_sesion, horas)
             if vencida:
-                texto = (vencida["resumen_previo"]
-                        or resumen.redactar(config, vencida["historial"]) or "")
+                previo = vencida["resumen_previo"] or ""
+                #  Se reusa solo si cuenta todo; si hubo mensajes despues, se
+                #  redacta de nuevo y el previo queda de respaldo: si el nuevo
+                #  no sale, mejor el de antes que ninguno.
+                texto = ((previo if vencida.get("resumen_vigente", True) else "")
+                         or resumen.redactar(config, vencida["historial"])
+                         or previo)
                 persistencia.guardar_resumen(tenant, vencida["conversation_id"], texto)
                 # La sesion en memoria tambien se descarta: si no, el turno
                 # nuevo arrancaria con el historial viejo igual y el cierre no
@@ -9137,6 +9142,9 @@ def _cuerpo_mensajes(tenant: str, id_conversacion: str) -> dict | None:
     vigentes = {e["clave"] for e in _catalogo_de_etiquetas(tenant)}
     conv["etiquetas_del_equipo"] = [c for c in (conv.get("etiquetas_del_equipo") or [])
                                     if c in vigentes]
+    # CUANDO SE PREPARO EL RESUMEN, Y QUIEN (01/12/2026). Todo None sin la
+    # migracion o sin registro; la funcion nunca lanza.
+    conv.update(persistencia.cuando_se_resumio(tenant, id_conversacion))
 
     # Los identificadores tecnicos del equipo del cliente, FILTRADOS por la
     # misma lista que decide que se persiste al verificar. 'datos_sesion'
@@ -15386,6 +15394,92 @@ def conversaciones_nota(id_conversacion):
     if nota_id is None:
         return jsonify({"error": f"La conversacion '{id_conversacion}' no existe."}), 404
     return jsonify({"ok": True, "nota_id": nota_id}), 201
+
+
+@app.post("/conversaciones/<id_conversacion>/resumen")
+def conversaciones_resumen(id_conversacion):
+    """
+    Hace o actualiza el resumen de una conversacion, a pedido de una persona
+    (01/12/2026). El boton «Hacer el resumen» / «Actualizar el resumen» de la
+    bandeja. Ver nucleo/seguimiento/resumen.py::redactar_para_el_equipo.
+
+    No le escribe nada al cliente ni toca el control de la conversacion: lee
+    el chat, le pide al modelo los dos campos que el evaluador escribe al
+    escalar, y los guarda. Si habia un resumen, queda como nota interna.
+
+    Cuerpo: {tenant, autor, autor_usuario_id} -- autor obligatorio: el
+    resumen queda firmado, y la nota con el anterior tambien.
+      200  {resumen, siguiente_paso, resumen_en, resumen_por, resumen_origen}
+      404  no existe en este tenant
+      409  otro resumen se guardo mientras se preparaba este
+      422  todavia no hay conversacion que resumir
+      502  el modelo no contesto algo usable
+    """
+    cuerpo = request.get_json(force=True, silent=True) or {}
+    tenant = cuerpo.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta el campo 'tenant'"}), 400
+    try:
+        autor, autor_id, _clave = _autor_y_clave(cuerpo)
+    except persistencia.AutorInvalido as e:
+        return jsonify({"error": f"Autor invalido: {mensaje_publico(e, 'datos de autor incompletos')}"}), 400
+
+    try:
+        antes = persistencia.resumen_actual(tenant, id_conversacion)
+    except Exception as e:
+        registrar("resumen", "no se pudo leer la conversacion", error=e)
+        return jsonify({"error": "No se pudo leer la conversación."}), 500
+    if antes is None:
+        return jsonify({"error": f"La conversacion '{id_conversacion}' no existe."}), 404
+
+    historial = persistencia.historial_para_el_modelo(
+        tenant, id_conversacion, limite=resumen.MENSAJES_PARA_RESUMIR)
+    turnos = [m for m in historial
+              if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
+    if len(turnos) < 2 or not any(m["role"] == "user" for m in turnos):
+        return jsonify({"error": "Todavía no hay conversación para resumir."}), 422
+    try:
+        herramientas = persistencia.herramientas_de(tenant, id_conversacion)
+    except Exception as e:
+        #  Sin la lista de herramientas el resumen sale igual, del chat.
+        registrar("resumen", "no se pudieron leer las herramientas", error=e)
+        herramientas = []
+
+    config = _config_de(tenant)
+    #  Este camino no pasa por un turno: abre su propio acumulador para que
+    #  la llamada cuente en el gasto del dia (ver el camino de la pausa).
+    with consumo.abrir(config):
+        nuevo = resumen.redactar_para_el_equipo(config, historial, herramientas)
+    if nuevo is None:
+        return jsonify({"error": "La IA no pudo escribir el resumen. Probá de nuevo en un rato."}), 502
+
+    try:
+        guardado = persistencia.reescribir_resumen(
+            tenant, id_conversacion, resumen=nuevo["resumen"],
+            siguiente_paso=nuevo["siguiente_paso"], antes=antes,
+            autor=autor, autor_usuario_id=autor_id)
+    except persistencia.AutorInvalido as e:
+        return jsonify({"error": f"Autor invalido: {mensaje_publico(e, 'datos de autor incompletos')}"}), 400
+    except Exception as e:
+        registrar("resumen", "no se pudo guardar el del equipo", error=e)
+        return jsonify({"error": "No se pudo guardar el resumen."}), 500
+    if not guardado:
+        return jsonify({"error": "Mientras se preparaba, el resumen cambió. "
+                                 "Recargá la conversación y volvé a intentarlo."}), 409
+
+    registrar("resumen", "preparado por una persona",
+              conversation_id=id_interno(id_conversacion),
+              habia_anterior=bool(antes.get("resumen")),
+              caracteres=len(nuevo["resumen"]))
+    sello = persistencia.cuando_se_resumio(tenant, id_conversacion)
+    actual = persistencia.resumen_actual(tenant, id_conversacion) or {}
+    return jsonify({
+        "resumen": actual.get("resumen", nuevo["resumen"]),
+        "siguiente_paso": actual.get("siguiente_paso", nuevo["siguiente_paso"]),
+        "resumen_en": sello["resumen_en"].isoformat() if sello.get("resumen_en") else None,
+        "resumen_por": sello.get("resumen_por"),
+        "resumen_origen": sello.get("resumen_origen"),
+    })
 
 
 @app.get("/canales/limites-media")

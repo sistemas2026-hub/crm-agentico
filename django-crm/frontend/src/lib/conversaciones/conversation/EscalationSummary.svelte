@@ -10,10 +10,23 @@
   import { TriangleAlert, CircleCheck, CircleX, ShieldCheck,
            ChevronDown, ChevronRight } from '@lucide/svelte';
   import { resumenRecogido } from '$lib/conversaciones/barra-lateral.svelte.js';
+  import { hayMensajesDespues, quienYCuando, textoDelBoton }
+    from '$lib/conversaciones/conversation/resumen-del-chat.js';
 
   let {
     resumenEscalada,
     hizoLaIA,
+    /** EL BOTÓN DEL RESUMEN (01/12/2026). Sin `conversacionId` no se dibuja:
+        la franja sigue sirviendo para leer aunque no se pueda pedir otro. */
+    conversacionId = '',
+    /** {resumen_en, resumen_por, resumen_origen}: cuándo y quién. */
+    sello = null,
+    /** La hora del último mensaje del CLIENTE, para decir si el resumen ya
+        no cuenta todo. */
+    ultimoMensajeCliente = null,
+    /** Qué hacer cuando el motor guardó el resumen nuevo: la página recarga
+        la conversación, y la franja se redibuja con él. */
+    onResumido = () => {},
     /** Si la conversación espera a una persona y nadie se hizo cargo. Lo
         decide la página con estado-unico.js; acá solo pinta el rótulo en rojo
         (04/11/2026). Antes iba en rojo siempre --también cerrada, también
@@ -59,6 +72,46 @@
      escalada. La página marca esa fila con `cita`, y entonces se dice lo que
      es. */
   const motivoEsCita = $derived(!!primera?.cita);
+
+  /* HACER O ACTUALIZAR EL RESUMEN (01/12/2026). Hay resumen cuando el renglón
+     de arriba tiene texto y NO es la cita del primer mensaje: esa cita es lo
+     que la pantalla muestra justamente cuando falta. */
+  const filaResumen = $derived(resumenEscalada.find((f) => f.orden === 0) ?? null);
+  const hayResumen = $derived(!!filaResumen?.texto);
+  const cuando = $derived(quienYCuando(sello, hayResumen));
+  const desactualizado = $derived(
+    hayResumen && hayMensajesDespues(sello?.resumen_en, ultimoMensajeCliente)
+  );
+  let preparando = $state(false);
+  let errorResumen = $state('');
+
+  async function prepararResumen() {
+    if (preparando || !conversacionId) return;
+    preparando = true;
+    errorResumen = '';
+    try {
+      const resp = await fetch(`/api/conversaciones/${conversacionId}/resumen`, {
+        method: 'POST'
+      });
+      const datos = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        errorResumen = datos.error || 'No se pudo preparar el resumen.';
+        return;
+      }
+      await onResumido(datos);
+    } catch {
+      errorResumen = 'No se pudo contactar al servidor. Probá de nuevo.';
+    } finally {
+      preparando = false;
+    }
+  }
+
+  /* «LE PROMETIMOS» EN DOS RENGLONES (01/12/2026). Es el mensaje entero que
+     se le mandó al cliente; arriba de un resumen de tres frases, un párrafo
+     de cinco renglones tapa lo que importa. Se corta y se abre a pedido. */
+  const LARGO_PARA_CORTAR = 160;
+  /** @type {Record<string, boolean>} */
+  let abiertas = $state({});
 </script>
 
   <button
@@ -92,7 +145,16 @@
         <dt>{fila.rotulo}</dt>
         <dd>
           {#if fila.texto}
-            {fila.texto}
+            {#if fila.recortar && fila.texto.length > LARGO_PARA_CORTAR}
+              <span class="brief-texto" class:brief-cortado={!abiertas[fila.rotulo]}>{fila.texto}</span>
+              <button
+                type="button"
+                class="brief-ver"
+                onclick={() => (abiertas[fila.rotulo] = !abiertas[fila.rotulo])}
+              >{abiertas[fila.rotulo] ? 'ver menos' : 'ver más'}</button>
+            {:else}
+              {fila.texto}
+            {/if}
             {#if fila.nota}<span class="brief-nota">— {fila.nota}</span>{/if}
           {:else if fila.alerta}
             <span class="brief-alerta"><TriangleAlert size={12} /> {fila.vacio}</span>
@@ -106,7 +168,7 @@
     <!-- Qué hizo la IA. Va después de "qué quiere" porque el orden en que
          alguien entiende un caso es ese: primero qué pedían, después qué se
          intentó. Y antes de "qué falta", que es lo que hay que hacer. -->
-    <div class="brief-fila" style="order:1" class:brief-sin-dato={!hizoLaIA.length}>
+    <div class="brief-fila" style="order:{hayResumen ? 5 : 1}" class:brief-sin-dato={!hizoLaIA.length}>
       <dt>Qué hizo la IA</dt>
       <dd>
         {#if hizoLaIA.length === 0}
@@ -136,7 +198,103 @@
     </div>
   </dl>
 
+  {#if conversacionId}
+    <!-- Fuera de la lista y visible aunque esté recogida (auditoría
+         01/12/2026): recoger ahorra altura, no esconde el botón. -->
+    <div class="brief-pie" class:brief-pie-recogido={recogido}>
+        {#if cuando}
+          <span class="brief-cuando">
+            {cuando}
+            {#if desactualizado}
+              <span class="brief-desactualizado">El cliente escribió después.</span>
+            {/if}
+          </span>
+        {:else}
+          <span class="brief-cuando">Esta conversación no tiene resumen.</span>
+        {/if}
+        <button
+          type="button"
+          class="brief-boton"
+          onclick={prepararResumen}
+          disabled={preparando}
+          aria-busy={preparando}
+        >{textoDelBoton(hayResumen, preparando)}</button>
+        {#if errorResumen}
+          <span class="brief-error" role="alert">{errorResumen}</span>
+        {/if}
+    </div>
+  {/if}
+
 <style>
+  /* EL PIE: quién y cuándo, y el botón (01/12/2026). Separado del último
+     renglón por una línea: no es una respuesta más, es sobre el resumen. */
+  .brief-pie {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    margin: 0 0 4px;
+    padding: 6px 20px;
+    border-bottom: 1px solid var(--bandeja-borde);
+    background: var(--bandeja-superficie);
+  }
+  /* Recogida, el pie es un renglón: lo que se ahorra es el detalle. */
+  .brief-pie.brief-pie-recogido {
+    margin: 0;
+    padding: 4px 20px;
+  }
+  .brief-cuando {
+    flex: 1 1 14rem;
+    color: var(--bandeja-texto-2);
+    font-size: 11.5px;
+  }
+  .brief-desactualizado {
+    margin-left: 4px;
+    color: var(--bandeja-error);
+    font-weight: 600;
+  }
+  .brief-boton {
+    flex: none;
+    padding: 4px 12px;
+    border: 1px solid var(--v2-line);
+    border-radius: var(--bandeja-radio-sm);
+    background: var(--bandeja-superficie);
+    color: var(--v2-ink);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .brief-boton:hover:not(:disabled) {
+    background: var(--bandeja-superficie-suave);
+  }
+  .brief-boton:disabled {
+    cursor: progress;
+    opacity: 0.7;
+  }
+  .brief-error {
+    flex: 1 1 100%;
+    color: var(--bandeja-error);
+    font-size: 11.5px;
+  }
+  /* Dos renglones y «ver más». */
+  .brief-cortado {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .brief-ver {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--bandeja-texto-2);
+    font: inherit;
+    font-size: 11.5px;
+    text-decoration: underline;
+    cursor: pointer;
+  }
   /* LA FRANJA. En la referencia es una fila de 34px sobre blanco, con filete
      abajo: un rotulo rojo en ficha, el motivo en texto llano al lado, y los
      datos tecnicos a la derecha en mono. No es una tarjeta ni un aviso -- el

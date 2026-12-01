@@ -1608,6 +1608,8 @@ def marcar_escalada(tenant: str, conversation_id: str, motivo: str,
     cierra, aquel reemplaza a este, que es lo correcto: es mas completo.
     """
     with sesion(tenant) as (cur, org):
+        #  Cuando y quien (01/12/2026): ver _hay_columnas_del_resumen.
+        sello = _hay_columnas_del_resumen(cur)
         cur.execute(
             """update asistente.conversations
                set escalada_a_humano = true, motivo_escalamiento = %s,
@@ -1618,11 +1620,15 @@ def marcar_escalada(tenant: str, conversation_id: str, motivo: str,
                    escalada_no_comprobado = coalesce(nullif(%s, ''),
                                                      escalada_no_comprobado),
                    escalada_siguiente_paso = coalesce(nullif(%s, ''),
-                                                      escalada_siguiente_paso)
+                                                      escalada_siguiente_paso)"""
+            + (_SELLO_DEL_RESUMEN if sello else "") + """
                where organization_id = %s and id = %s""",
             (motivo, caso_id, etiqueta, necesita_atencion_humana,
              (resumen or "").strip(), (no_comprobado or "").strip(),
-             (siguiente_paso or "").strip(), org, conversation_id))
+             (siguiente_paso or "").strip(),
+             *(_valores_del_sello((resumen or "").strip(), "escalada", None)
+               if sello else ()),
+             org, conversation_id))
 
         # B4: si el CRM no devolvio caso, la intencion queda ENCOLADA en la
         # misma transaccion que la marca de escalada. Antes de esto el except
@@ -5229,6 +5235,62 @@ def actualizar_estado_revision(tenant: str, revision_id: str, estado: str,
         return cur.rowcount > 0
 
 
+_COLUMNAS_DEL_RESUMEN: list[bool] = []
+#: Cuando se pregunto por ultima vez y la respuesta fue NO. Sin esto, hasta
+#: que se aplique la migracion cada sondeo del detalle (cada pocos segundos
+#: por pantalla abierta) haria una consulta mas a information_schema.
+_SIN_COLUMNAS_DESDE: list[float] = []
+_VOLVER_A_PREGUNTAR_SEGUNDOS = 60.0
+
+
+def _hay_columnas_del_resumen(cur) -> bool:
+    """Si la base ya tiene resumen_en / resumen_por / resumen_origen
+    (supabase/202612011200_cuando_se_resumio.sql). Las migraciones se aplican
+    aparte del deploy: un UPDATE que las nombre sin que existan fallaria y se
+    llevaria puesto el resumen entero. Se pregunta en vez de suponer.
+
+    Solo se recuerda el SI: una columna que aparece no desaparece, y asi la
+    migracion aplicada con el motor andando se nota sin reiniciarlo."""
+    if _COLUMNAS_DEL_RESUMEN:
+        return True
+    import time
+
+    if (_SIN_COLUMNAS_DESDE
+            and time.monotonic() - _SIN_COLUMNAS_DESDE[0] < _VOLVER_A_PREGUNTAR_SEGUNDOS):
+        return False
+    cur.execute("""select count(*) as n from information_schema.columns
+                    where table_schema = 'asistente'
+                      and table_name = 'conversations'
+                      and column_name in ('resumen_en', 'resumen_por',
+                                          'resumen_origen')""")
+    fila = cur.fetchone()
+    if fila and int(fila["n"]) == 3:
+        _COLUMNAS_DEL_RESUMEN.append(True)
+        _SIN_COLUMNAS_DESDE.clear()
+        return True
+    _SIN_COLUMNAS_DESDE[:] = [time.monotonic()]
+    return False
+
+
+#: El sello, cuando el texto del resumen CAMBIA. Va dentro del mismo UPDATE:
+#: en Postgres el lado derecho de un SET ve la fila de ANTES, asi que
+#: `resumen` aca es el viejo. Los valores los arma `_valores_del_sello`.
+_SELLO_DEL_RESUMEN = """,
+                   resumen_origen = case when nullif(%s, '') is not null
+                                          and %s <> coalesce(resumen, '')
+                                         then %s else resumen_origen end,
+                   resumen_por = case when nullif(%s, '') is not null
+                                       and %s <> coalesce(resumen, '')
+                                      then %s else resumen_por end,
+                   resumen_en = case when nullif(%s, '') is not null
+                                      and %s <> coalesce(resumen, '')
+                                     then now() else resumen_en end"""
+
+
+def _valores_del_sello(nuevo: str, origen: str, por: str | None) -> tuple:
+    return (nuevo, nuevo, origen, nuevo, nuevo, por, nuevo, nuevo)
+
+
 def guardar_resumen(tenant: str, conversation_id: str, resumen: str) -> None:
     """Deja el resumen en la conversacion y la marca cerrada, en un solo paso.
 
@@ -5237,14 +5299,133 @@ def guardar_resumen(tenant: str, conversation_id: str, resumen: str) -> None:
     """
     try:
         with sesion(tenant) as (cur, org):
+            #  Se sella solo si el texto cambia: casi siempre se reusa el de
+            #  la escalada, y eso no es un resumen nuevo.
+            sello = _hay_columnas_del_resumen(cur)
             cur.execute(
                 """update asistente.conversations
-                   set resumen = %s, estado = 'cerrada', actualizado_en = now()
+                   set resumen = %s, estado = 'cerrada', actualizado_en = now()"""
+                + (_SELLO_DEL_RESUMEN if sello else "") + """
                    where organization_id = %s and id = %s""",
-                (resumen, org, conversation_id))
+                (resumen,
+                 *(_valores_del_sello(resumen or "", "inactividad", None)
+                   if sello else ()),
+                 org, conversation_id))
     except Exception as e:
         registrar("resumen", "no se pudo guardar", conversation_id=id_interno(conversation_id),
                   error=e)
+
+
+def resumen_actual(tenant: str, conversation_id: str) -> dict | None:
+    """{"resumen", "siguiente_paso"} de la conversacion, o None si no existe
+    en este tenant. Vacios como "" y no como None: quien compara no tiene que
+    distinguir entre los dos."""
+    with sesion(tenant) as (cur, org):
+        cur.execute(
+            """select coalesce(resumen, '') as resumen,
+                      coalesce(escalada_siguiente_paso, '') as siguiente_paso
+                 from asistente.conversations
+                where organization_id = %s and id = %s""",
+            (org, conversation_id))
+        fila = cur.fetchone()
+        return dict(fila) if fila else None
+
+
+def reescribir_resumen(tenant: str, conversation_id: str, *, resumen: str,
+                       siguiente_paso: str, antes: dict, autor: str,
+                       autor_usuario_id: str) -> bool:
+    """Reemplaza el resumen y el proximo paso con lo que preparo una persona
+    con el boton de la bandeja (01/12/2026). Ver `nucleo/seguimiento/resumen.py`.
+
+    SOLO SI NADIE LO CAMBIO MIENTRAS TANTO. `antes` es lo que se leyo al
+    empezar: entre esa lectura y esta escritura pasa la llamada al modelo, y
+    en ese rato puede escalar la conversacion (el evaluador escribe los mismos
+    campos) o alguien mas tocar el boton. Si cambio, no se pisa: devuelve
+    False y quien llamo lo dice.
+
+    EL ANTERIOR NO SE PIERDE: si habia uno, queda como NOTA INTERNA firmada
+    por quien lo actualizo, EN LA MISMA TRANSACCION. O quedan el resumen nuevo
+    y la nota con el viejo, o no queda ninguno: una nota que dice «actualizo
+    el resumen» sin que se haya actualizado seria tan falsa como perder el
+    viejo. La nota es rol 'nota': nunca le llega al cliente ni al modelo
+    (ver agregar_nota_interna).
+
+    NO toca `estado` ni `actualizado_en`. Al reves que `guardar_resumen`, esto
+    no cierra nada; y `actualizado_en` es el reloj de la inactividad y el
+    orden de la bandeja: resumir no es que el cliente haya escrito.
+
+    Un `siguiente_paso` vacio deja el que habia: que el modelo no lo escriba
+    no es lo mismo que «no falta nada».
+
+    LA HORA SE SELLA AUNQUE EL TEXTO SALGA IGUAL: alguien pidio uno nuevo y
+    se preparo. Lo que se quiere saber es cuando se miro el chat por ultima
+    vez, no cuando cambio una palabra.
+    """
+    nombre, usuario = validar_autor(autor, autor_usuario_id)
+    viejo = (antes.get("resumen") or "").strip()
+    paso_viejo = (antes.get("siguiente_paso") or "").strip()
+    with sesion(tenant) as (cur, org):
+        sello = _hay_columnas_del_resumen(cur)
+        cur.execute(
+            #  EL PROXIMO PASO, SOLO EN UNA ESCALADA (auditoria 01/12/2026).
+            #  `escalada_siguiente_paso` no es solo texto: el barrido de
+            #  conversaciones inactivas de la IA (conversaciones_ia_inactivas)
+            #  saltea las que lo tienen, porque lo lee como «alguien anoto que
+            #  sigue». Escribirlo en una que nunca escalo la dejaba abierta
+            #  para siempre.
+            """update asistente.conversations
+                  set resumen = %s,
+                      escalada_siguiente_paso = case
+                        when escalada_a_humano
+                          then coalesce(nullif(%s, ''), escalada_siguiente_paso)
+                        else escalada_siguiente_paso end"""
+            + (""",
+                      resumen_en = now(), resumen_por = %s,
+                      resumen_origen = 'persona'""" if sello else "") + """
+                where organization_id = %s and id = %s
+                  and coalesce(resumen, '') = %s
+                  and coalesce(escalada_siguiente_paso, '') = %s""",
+            (resumen, siguiente_paso, *((nombre,) if sello else ()),
+             org, conversation_id,
+             antes.get("resumen") or "", antes.get("siguiente_paso") or ""))
+        if cur.rowcount == 0:
+            return False
+        #  Si salio el mismo texto no hay nada que conservar: una nota que
+        #  dice que el anterior decia lo mismo que el actual es ruido.
+        if viejo and viejo != (resumen or "").strip():
+            texto = f"Actualizó el resumen. El anterior decía: «{viejo}»"
+            if paso_viejo:
+                texto += f" Qué faltaba: «{paso_viejo}»"
+            cur.execute(
+                """insert into asistente.messages
+                     (organization_id, conversation_id, rol, contenido,
+                      origen, autor_usuario_id, autor_nombre)
+                   values (%s, %s, 'nota', %s, 'humano', %s, %s)""",
+                (org, conversation_id, f"({nombre}) {texto}", usuario, nombre))
+        return True
+
+
+def cuando_se_resumio(tenant: str, conversation_id: str) -> dict:
+    """{"resumen_en", "resumen_por", "resumen_origen"} de la conversacion,
+    todos None si la migracion no esta o no hay registro. Va aparte de
+    `mensajes_de` para no meter columnas opcionales en esa consulta."""
+    vacio = {"resumen_en": None, "resumen_por": None, "resumen_origen": None}
+    try:
+        with sesion(tenant) as (cur, org):
+            if not _hay_columnas_del_resumen(cur):
+                return vacio
+            cur.execute(
+                """select resumen_en, resumen_por, resumen_origen
+                     from asistente.conversations
+                    where organization_id = %s and id = %s""",
+                (org, conversation_id))
+            fila = cur.fetchone()
+            return dict(fila) if fila else vacio
+    except Exception as e:
+        #  Que no se pueda decir CUANDO no puede tumbar el detalle entero.
+        registrar("resumen", "no se pudo leer cuando se resumio",
+                  conversation_id=id_interno(conversation_id), error=e)
+        return vacio
 
 
 def conversacion_vencida(tenant: str, canal: str, usuario_externo: str,
@@ -5268,6 +5449,27 @@ def conversacion_vencida(tenant: str, canal: str, usuario_externo: str,
         fila = cur.fetchone()
         if not fila:
             return None
+        # EL RESUMEN QUE YA HABIA, ¿CUENTA TODO? (auditoria 01/12/2026). Al
+        # cerrar se reusa el de la escalada o el del boton de la bandeja, y es
+        # lo que el modelo recibe si el cliente vuelve. Si despues de
+        # escribirlo hubo mensajes, ya no cuenta todo: el cliente pudo cambiar
+        # de tema. Con la hora del resumen se sabe; sin ella (anterior al
+        # 01/12/2026, o sin la migracion) se sigue reusando, como antes.
+        vigente = True
+        if fila["resumen"] and _hay_columnas_del_resumen(cur):
+            cur.execute(
+                """select exists (
+                     select 1 from asistente.messages m
+                      where m.organization_id = c.organization_id
+                        and m.conversation_id = c.id
+                        and m.rol = any(%s)
+                        and m.creado_en > c.resumen_en) as hay
+                     from asistente.conversations c
+                    where c.organization_id = %s and c.id = %s
+                      and c.resumen_en is not null""",
+                (list(regla_historial.ROLES_DEL_MODELO), org, fila["id"]))
+            despues = cur.fetchone()
+            vigente = not (despues and despues["hay"])
         # El insumo del resumen pasa por la MISMA regla que el historial del
         # modelo (nucleo/relevo/historial.py). Antes eran todas las filas, y
         # todo lo que no era 'user' se volvia 'assistant': una nota interna
@@ -5284,6 +5486,9 @@ def conversacion_vencida(tenant: str, canal: str, usuario_externo: str,
         mensajes = regla_historial.construir(cur.fetchall())
     return {"conversation_id": str(fila["id"]),
             "resumen_previo": fila["resumen"],
+            #  False si hubo mensajes despues de escribirlo: hay que
+            #  redactarlo de nuevo, y el previo queda solo de respaldo.
+            "resumen_vigente": vigente,
             "historial": mensajes}
 
 

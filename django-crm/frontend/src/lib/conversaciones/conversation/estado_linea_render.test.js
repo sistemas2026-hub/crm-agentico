@@ -79,7 +79,9 @@ describe('la conversación abierta conserva sus gestos', () => {
 
 describe('«Por qué llegó acá»', () => {
   const filas = (cita) => [
-    { rotulo: cita ? 'Primer mensaje del cliente' : 'Qué quiere', orden: 0,
+    //  «Resumen» y no «Qué quiere» desde el 01/12/2026: es el rótulo que
+    //  arma la página (routes/(app)/conversaciones/[id]/+page.svelte).
+    { rotulo: cita ? 'Primer mensaje del cliente' : 'Resumen', orden: 0,
       texto: cita ? 'Hola' : 'Que le revisen la fibra', cita, vacio: '' }
   ];
   const dibuja = (props) => render(EscalationSummary, { props: { hizoLaIA: [], ...props } }).body;
@@ -87,13 +89,13 @@ describe('«Por qué llegó acá»', () => {
   it('un saludo citado no se presenta como el pedido', () => {
     const html = dibuja({ resumenEscalada: filas(true) });
     expect(html).toMatch(/Primer mensaje del cliente/);
-    expect(html).not.toMatch(/Qué quiere/);
+    expect(html).not.toMatch(/>Resumen</);
   });
 
-  it('con resumen del modelo, el rótulo es el de siempre', () => {
+  it('con resumen del modelo, el rótulo dice que es un resumen', () => {
     const html = dibuja({ resumenEscalada: filas(false) });
     expect(html).toMatch(/Por qué llegó acá/);
-    expect(html).toMatch(/Qué quiere/);
+    expect(html).toMatch(/>Resumen</);
   });
 
   it('el rojo solo si espera a una persona sin dueño', () => {
