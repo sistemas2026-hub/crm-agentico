@@ -106,9 +106,23 @@ export async function load({ url, cookies, locals, fetch }) {
   //  (SmartOLT), y todo lo demás la esperaba para pintarse. Sale ya, en
   //  paralelo, y viaja como PROMESA: la tabla aparece cuando llegue.
   const perfilesEnCamino = leerPerfiles(locals, fetch).catch(() => null);
-  const [dp, mat, conf, seg, marca, contrato, rangos] = await Promise.all([
+  //
+  //  Y LO DEL DÍA TAMPOCO SE ESPERA (01/12/2026). Medido en producción con
+  //  SmartOLT ya fuera del camino: la pantalla seguía en 6–7 s, y lo que
+  //  tardaba era lo publicado y el material del día, que son las dos lecturas
+  //  pesadas. Viajan juntas como UNA promesa: la pantalla se pinta con la
+  //  configuración, muestra al instante lo último que vio de ese día (ver
+  //  `$lib/supervisor/dia-visto.js`) y lo reemplaza cuando llega lo fresco.
+  //  Las dos juntas porque la pantalla las dibuja juntas (el material va
+  //  dentro de la tarjeta de cada cuadrilla): una sin la otra no se puede
+  //  mostrar, y dos promesas serían dos esperas con el mismo final.
+  const loDelDia = Promise.all([
     leerDiaPublicado({ cookies }, dia),
-    leerMaterialDelDia({ cookies }, dia),
+    leerMaterialDelDia({ cookies }, dia)
+  ]).then(([dp, mat]) => ({
+    publicado: dp.publicado, error: dp.error, material: mat.material, errorMaterial: mat.error
+  })).catch(() => ({ publicado: null, error: true, material: null, errorMaterial: true }));
+  const [conf, seg, marca, contrato, rangos] = await Promise.all([
     leerConfiguracionDeMaterial({ cookies }),
     leerConfiguracionDeSeguimiento({ cookies }),
     leerMarcaDeAgua({ cookies }),
@@ -119,10 +133,8 @@ export async function load({ url, cookies, locals, fetch }) {
     puedeVer: true,
     dia,
     hoy,
-    publicado: dp.publicado,
-    error: dp.error,
-    material: mat.material,
-    errorMaterial: mat.error,
+    //  Llega DESPUÉS: `{ publicado, error, material, errorMaterial }`.
+    loDelDia,
     configuracion: conf.configuracion,
     //  Lo que el Supervisor hace solo (30/10/2026): recordar y cerrar.
     seguimiento: seg.configuracion,

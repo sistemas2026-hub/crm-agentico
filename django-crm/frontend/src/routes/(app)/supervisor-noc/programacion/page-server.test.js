@@ -542,7 +542,7 @@ describe('Programación: la carga', () => {
 
     expect(d.dia).toBe('2026-10-28');
     expect(apiRequest.mock.calls[0][0]).toBe('/campo/dia-publicado/?fecha=2026-10-28');
-    expect(d.publicado).toEqual(PUBLICADO);
+    expect((await d.loDelDia).publicado).toEqual(PUBLICADO);
   });
 
   it('el HOY DE LA EMPRESA viaja, y es el mismo con o sin día en la URL', async () => {
@@ -591,8 +591,27 @@ describe('Programación: la carga', () => {
 
     const d = /** @type {any} */ (await load(ctx('http://x/supervisor-noc/programacion', 'ADMIN')));
 
-    expect(d.publicado).toBe(null);
-    expect(d.error).toBe(true);
+    const lo = await d.loDelDia;
+    expect(lo.publicado).toBe(null);
+    expect(lo.error).toBe(true);
+    expect(lo.material).toBe(null);
+    expect(lo.errorMaterial).toBe(true);
+  });
+
+  //  01/12/2026: medido en producción, lo publicado y el material eran lo que
+  //  tardaba (6–7 s). La pantalla no los espera: con el backend colgado en lo
+  //  publicado, la carga termina igual y lo del día queda EN CAMINO.
+  it('la pantalla NO espera a lo del día: con lo publicado colgado, carga igual', async () => {
+    apiRequest.mockImplementation((/** @type {string} */ url) => (url.includes('dia-publicado')
+      ? new Promise(() => {})
+      : Promise.resolve(PUBLICADO)));
+
+    const d = /** @type {any} */ (await load(ctx('http://x/supervisor-noc/programacion', 'ADMIN')));
+
+    expect(d.puedeVer).toBe(true);
+    expect(d.loDelDia).toBeInstanceOf(Promise);
+    expect(d.contrato).toEqual(PUBLICADO);
+    expect('publicado' in d).toBe(false);
   });
 
   it('los seis pedidos salen A LA VEZ: ninguno espera a que otro conteste', async () => {

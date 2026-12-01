@@ -63,6 +63,7 @@
   import { replaceState } from '$app/navigation';
   import { untrack } from 'svelte';
   import { avisar } from '$lib/supervisor/ui/avisos.svelte.js';
+  import { diaVisto, recordarDia } from '$lib/supervisor/dia-visto.js';
 
   /** @type {{ data: any, form: any }} */
   let { data, form } = $props();
@@ -110,18 +111,50 @@
   //  Cuando la pantalla verifico las ubicaciones por ultima vez, con exito.
   //  Lo lee el mapa para decirlo abajo. Ver el comentario en 'refrescar'.
   let verificadoEn = $state(/** @type {number | null} */ (null));
-  const publicado = $derived(vivo && vivoDe === data.dia ? vivo : data.publicado);
+
+  //  LO DEL DÍA LLEGA DESPUÉS, Y MIENTRAS TANTO SE VE LO ÚLTIMO (01/12/2026).
+  //  `data.loDelDia` es una promesa: lo publicado y el material del día. Al
+  //  entrar se muestra al instante lo último que se vio de ese día —con la
+  //  hora en que se leyó— y cuando llega lo fresco lo reemplaza. Ver
+  //  `$lib/supervisor/dia-visto.js`.
+  /** @type {import('$lib/supervisor/dia-visto.js').LoDelDia | null} */
+  let recibido = $state(null);
+  //  Hay una lectura en camino: la pantalla lo dice junto a «En vivo».
+  let actualizando = $state(false);
+  const publicado = $derived(vivo && vivoDe === data.dia ? vivo : (recibido?.publicado ?? null));
   const cuentas = $derived(publicado?.cuentas ?? {});
 
   //  Un load nuevo (otro día, o después de aprobar o devolver) trae lo más
   //  fresco: lo vivo de antes ya no manda.
   $effect(() => {
-    data.publicado;
-    vivo = null;
-    //  El load también verificó (24/11/2026): trajo las posiciones recién
-    //  leídas. Sin esto el mapa decía «Verificando ubicaciones…» los primeros
-    //  15 s, con las ubicaciones ya en pantalla.
-    if (data.publicado && data.vista === 'hoy') verificadoEn = Date.now();
+    const enCamino = data.loDelDia;
+    const dia = data.dia;
+    let vigente = true;
+    untrack(() => {
+      const previo = enCamino ? diaVisto(dia) : null;
+      recibido = previo;
+      vivo = null;
+      //  La hora que se dice es la de la lectura que se está mostrando, no
+      //  la de ahora: lo de antes es de antes.
+      verificadoEn = previo ? previo.cuando : null;
+      actualizando = Boolean(enCamino);
+    });
+    enCamino?.then((/** @type {any} */ d) => {
+      if (!vigente) return;
+      recibido = d;
+      vivo = null;
+      actualizando = false;
+      //  El load también verificó (24/11/2026): trajo las posiciones recién
+      //  leídas. Sin esto el mapa decía «Verificando ubicaciones…» los
+      //  primeros 15 s, con las ubicaciones ya en pantalla.
+      if (d?.publicado) {
+        verificadoEn = Date.now();
+        recordarDia(dia, d);
+      }
+    });
+    return () => {
+      vigente = false;
+    };
   });
 
   $effect(() => {
@@ -142,6 +175,9 @@
         if (!parado && d?.publicado) {
           vivo = d.publicado;
           vivoDe = dia;
+          //  Lo vivo también es lo último que se vio: si se cambia de pestaña
+          //  y se vuelve, se muestra esto y no lo del load de hace rato.
+          if (recibido?.publicado) recordarDia(dia, { ...recibido, publicado: d.publicado });
           //  CUANDO SE VERIFICO DE VERDAD (05/11/2026). Se anota aca --con la
           //  respuesta ya en la mano-- y no al disparar la consulta: un
           //  `fetch` que falla o devuelve 500 no verifico nada, y marcarlo
@@ -180,7 +216,7 @@
 
   //  EL MATERIAL DEL DÍA (28/10/2026): la propuesta, por jornada, para
   //  dibujarla dentro de la tarjeta de cada cuadrilla.
-  const material = $derived(data.material);
+  const material = $derived(recibido?.material ?? null);
   const materialPor = $derived(
     new Map((material?.cuadrillas ?? []).map((/** @type {any} */ m) => [m.jornada, m]))
   );
@@ -210,7 +246,7 @@
   //  `null`, y la franja NO muestra la ficha. Un 0 ahi diria «estan todos
   //  completos», que es justo lo que no se sabe.
   const kitsIncompletos = $derived(
-    data.errorMaterial || !material ? null : (material?.cuentas?.con_faltantes ?? 0)
+    recibido?.errorMaterial || !material ? null : (material?.cuentas?.con_faltantes ?? 0)
   );
 
   /** @param {Event} e */
@@ -246,6 +282,9 @@
               <span class="snoc-insignia snoc-insignia-ok" title="Se actualiza sola cada 15 s">
                 En vivo · {new Date(verificadoEn).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
               </span>
+            {/if}
+            {#if data.vista === 'hoy' && actualizando && publicado}
+              <span class="snoc-body-sm snoc-secundario" aria-live="polite">Actualizando…</span>
             {/if}
           </div>
         {/if}
@@ -830,7 +869,7 @@
         <section class="snoc-panel" style="gap:var(--snoc-sm);" aria-labelledby="pg-cuadrillas">
           <h2 class="snoc-h2" id="pg-cuadrillas">Las cuadrillas del día</h2>
 
-          {#if data.error}
+          {#if recibido?.error}
             <p class="snoc-aviso snoc-error-txt">
               No se pudo leer lo publicado. No es que no haya nada: no se sabe.
             </p>
@@ -847,7 +886,7 @@
                  Fase 1: propone. Nada de esto mueve material todavía. -->
             <div class="snoc-pila-xs" style="border-top:1px solid var(--snoc-outline-variant); padding-top:var(--snoc-sm);">
               <span class="snoc-label">{tituloDelMaterial(material?.cuadrillas ?? [])}</span>
-              {#if data.errorMaterial}
+              {#if recibido?.errorMaterial}
                 <p class="snoc-body-sm snoc-error-txt">
                   No se pudo calcular el material. No es que no haga falta: no se sabe.
                 </p>
@@ -974,6 +1013,10 @@
 
             <!-- PLEGADAS Y POR MOTIVO (30/10/2026): «que se puedan contraer». -->
             <EsperanCuadrilla esperan={publicado.esperan} />
+          {:else if actualizando}
+            <!-- Primera vez en este día (o después de recargar): no hay nada
+                 de antes que mostrar mientras llega. -->
+            <p class="snoc-body-sm snoc-secundario" aria-live="polite">Leyendo lo publicado del día…</p>
           {/if}
         </section>
         {/if}
