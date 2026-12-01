@@ -91,6 +91,24 @@ Rapilink es el primer despliegue, no el único. Un dato que varía por empresa �
 
 Esto nace de una corrección directa de un colaborador después de que se declarara el subdominio de SmartOLT como fijo *"porque hoy solo hay un tenant y cambiarlo es más trabajo"*. No repetir ese razonamiento — tampoco para priorizar: **ninguna métrica de una empresa decide si algo se construye.** Puede ordenar prioridades; no puede descartar una función que otra empresa necesita.
 
+### 3.4 Una pantalla se pinta al instante; lo pesado llega detrás (01/12/2026)
+
+Programación tardaba 15–18 s en cada visita y Despacho 8–10 s. No era el cálculo: eran **1.155 consultas** a una base que está lejos del servidor (~18 ms por viaje); 764 eran la misma pregunta —el calendario laboral— repetida una vez por orden. Después de aplicar lo de abajo: 85 consultas, la pantalla aparece en menos de 1 s y volver a ella es instantáneo. Toda pantalla nueva, y toda pantalla que "se siente lenta", sigue estas reglas; el pedido del dueño del producto es una interfaz fluida siempre, no solo en Programación.
+
+**Medir antes de suponer.** La primera vez que se tocó Programación se culpó a SmartOLT y no era eso. En producción: el tiempo hasta el primer byte de `__data.json` de la ruta (desde la consola del navegador) y el de cada ruta `vivo`. En la preproducción local: **contar las consultas** (`settings.DEBUG = True` + `len(connection.queries)`, o `connection.execute_wrapper` con la pila para saber qué función las lanza; scripts de ejemplo en la memoria del 01/12/2026). Lo que pesa es *cuántas veces* se le pregunta a la base, no cuánto tarda cada una. Ojo: la preproducción puede traer código que producción no tiene; verificar con `git log` qué corre en cada lado antes de comparar.
+
+**Backend: ninguna consulta dentro de un bucle por fila.** Tres patrones ya construidos, para copiar y no reinventar:
+- *Traer el lote de una vez y pasarlo:* `campo.cuadrillas.con_destinatarios(qs)` (las jornadas con todo lo que `destinatarios` lee), `campo.services.salud_seguimiento.precargar(ordenes)`, `campo.services.inventario.saldos_de(ubicacion)` / `inventario_operacion.reservados_de`. La forma es siempre la misma: la función de a una sigue funcionando sin precarga, y con precarga no vuelve a la base.
+- *Lo que todas las filas necesitan igual, una vez por petición:* `business_hours.calendar.CalendarioPorPedido` (middleware + `contextvars`; no es un caché con vencimiento: muere con la petición y las señales lo vacían si la misma petición cambia el dato). Fuera de una petición (Celery, el ciclo de la madrugada) usar el argumento `calendario=` de `operaciones.sla.plazo_de`, como hace `campo.reparto.clave_de_reparto`.
+- *No rearmar lo que ya se calculó para otra cosa:* el material del día llamaba a `dia_publicado.del_dia` entero para sumar prioridades; lo que necesita son `jornadas_y_ordenes` + `por_jornada_de`.
+- La cuenta queda **fijada en una prueba** (`django_assert_num_queries`, `campo/tests/test_programacion_lee_poco.py`; `business_hours/tests/test_calendario_por_pedido.py`) y, si se cambia una lectura, se comprueba que la respuesta sea la misma (la precarga "dice lo mismo que leer de a una": `test_salud_del_seguimiento.py::test_zz`).
+
+**Frontend (SvelteKit): el `load` espera solo lo que hace falta para dibujar el marco.** Permisos, el día, la configuración. Todo lo que sale a otro sistema (SmartOLT, el motor) o es pesado viaja como **promesa de primer nivel** desde el `load` y se dibuja cuando llega: `perfiles` y `loDelDia` en `routes/(app)/supervisor-noc/programacion/+page.server.js`. Siempre con plazo (`AbortSignal.timeout`, `PLAZO_PERFILES_MS`): sin él, un sistema externo colgado deja la pantalla "cargando" para siempre. Las lecturas que casi nunca cambian se guardan unos minutos en el servidor que las pide (`activar_onu._perfiles_de_la_pantalla`, 10 min por empresa, solo lo que se leyó bien).
+
+**Al volver, se ve al instante lo último que se vio.** `$lib/supervisor/dia-visto.js`: en memoria mientras la aplicación siga abierta, con la hora en que se leyó —que es la que la pantalla dice—, un aviso discreto de «Actualizando…» hasta que llega lo fresco, y **un error nunca reemplaza lo que había**. No va en `localStorage`: lo del día trae nombres y direcciones de clientes. Los sondeos ("en vivo") salen de a uno (si el anterior no volvió, el siguiente no sale) y solo con la pestaña visible.
+
+**Lo que no se hace.** Un caché con vencimiento sobre una decisión (los motivos del reparto, una validación): mostraría algo viejo justo después de que alguien actuó. Subir workers antes de contar consultas: el backend ya atiende 12 peticiones a la vez (`GUNICORN_WORKERS` × `GUNICORN_THREADS`) y la cola no era la causa. Y decir "ya está rápido" sin medirlo en producción después del despliegue.
+
 ---
 
 ## §4 · Principios técnicos
