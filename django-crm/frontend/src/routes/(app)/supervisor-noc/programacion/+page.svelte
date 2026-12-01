@@ -128,8 +128,13 @@
     if (!data.puedeVer || data.vista !== 'hoy') return;
     const dia = data.dia;
     let parado = false;
+    //  UNO A LA VEZ (01/12/2026): si la lectura tarda más que el intervalo,
+    //  no se apila otra encima. Antes cada 15 s salía una nueva aunque la
+    //  anterior no hubiera vuelto, y las que esperaban frenaban a las demás.
+    let enCamino = false;
     async function refrescar() {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible' || enCamino) return;
+      enCamino = true;
       try {
         const r = await fetch(`/supervisor-noc/programacion/vivo?dia=${encodeURIComponent(dia)}`);
         if (!r.ok) return;
@@ -145,6 +150,8 @@
         }
       } catch {
         //  Sin red: queda lo último que se vio.
+      } finally {
+        enCamino = false;
       }
     }
     //  CADA 15 s, y solo con la pestana visible (ver la guarda de arriba).

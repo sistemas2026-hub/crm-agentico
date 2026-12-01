@@ -540,3 +540,30 @@ def test_z_sin_tabla_de_precios_el_reparto_sigue_andando(
 
     p = proponer(org_a, LUNES, plazo_de=plazo_falso({10: 100}))
     assert _de(p, "Cuadrilla 1") == [10]
+
+
+def test_zz_el_calendario_se_busca_UNA_vez_por_empresa(
+    org_a, version, norte, monkeypatch
+):
+    """01/12/2026: Programacion tardaba ~16 s en produccion. La clave buscaba
+    el calendario (y sus festivos) en la base una vez POR ORDEN: con 382
+    esperando, 764 consultas repetidas. Se busca una vez y se reutiliza."""
+    from campo.reparto import clave_de_reparto
+    from operaciones import sla
+
+    llamadas = []
+    original = sla._calendario_de
+
+    def contar(o):
+        llamadas.append(o.org_id)
+        return original(o)
+
+    monkeypatch.setattr(sla, "_calendario_de", contar)
+    ordenes = [_orden(org_a, version, n, "MARTHA GISELA") for n in (10, 20, 30, 40)]
+    clave = clave_de_reparto()
+    con_cache = sorted(ordenes, key=clave)
+    assert llamadas == [org_a.id], f"una busqueda para la empresa, no {len(llamadas)}"
+
+    #  Y ordena igual que buscandolo en cada orden, como antes.
+    sin_cache = sorted(ordenes, key=clave_de_reparto(plazo_de=sla.plazo_de))
+    assert [o.numero for o in con_cache] == [o.numero for o in sin_cache]
