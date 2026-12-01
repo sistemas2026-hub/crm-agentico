@@ -293,12 +293,11 @@ def de_las_cuadrillas(org, fecha, *, ahora=None) -> dict:
     Cada una trae `minutos` y `fresca`: quien dibuja NO tiene que calcular la
     edad ni decidir el umbral, y asi el mapa y la lista dicen lo mismo.
     """
-    from campo.cuadrillas import JornadaDeCuadrilla, destinatarios
+    from campo.cuadrillas import JornadaDeCuadrilla, con_destinatarios, destinatarios
 
     ahora = ahora or timezone.now()
     perfiles = set()
-    for j in (JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha)
-              .select_related("cuadrilla", "cuadrilla__lider", "lider")):
+    for j in con_destinatarios(JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha)):
         perfiles |= {r["profile"].id for r in destinatarios(j)["reciben"]}
     if not perfiles:
         return {}

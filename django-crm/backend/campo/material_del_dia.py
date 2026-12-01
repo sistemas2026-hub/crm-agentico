@@ -361,7 +361,7 @@ def calcular(org, fecha) -> dict:
          "cuentas": {cuadrillas, completas, con_faltantes, sin_carga}}
     """
     from campo import dia_publicado
-    from campo.cuadrillas import JornadaDeCuadrilla, destinatarios
+    from campo.cuadrillas import JornadaDeCuadrilla, con_destinatarios, destinatarios
     from campo.inventario import UbicacionInventario
     from campo.inventario_operacion import PlantillaDeKit
     from campo.labores import Labor, nombres_de_labor
@@ -369,8 +369,8 @@ def calcular(org, fecha) -> dict:
     from campo.services.inventario_operacion import libre
 
     jornadas = list(
-        JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha)
-        .select_related("cuadrilla", "cuadrilla__bodega", "cuadrilla__lider", "lider")
+        con_destinatarios(JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha))
+        .select_related("cuadrilla__bodega")
         .prefetch_related("zonas", "cuadrilla__zonas_habituales")
         .order_by("cuadrilla__nombre"))
     kit_de = {lab.codigo: lab.plantilla_de_kit for lab in
@@ -387,12 +387,19 @@ def calcular(org, fecha) -> dict:
     #  estado y la prioridad. Pedirla entera hacia que cargar Programacion
     #  revisara todas las ordenes terminadas DOS veces a la vez -- una para la
     #  pantalla y otra aca, para tirarla.
-    for c in dia_publicado.del_dia(org, fecha,
-                                   con_revision=False)["cuadrillas"]:
-        for o in c["ordenes"]:
-            if o["estado"] in ("completada_campo", "cerrada"):
+    #  Y SIN ARMAR EL DIA ENTERO (01/12/2026). `del_dia` traia ademas el
+    #  seguimiento, los avisos, los bloqueos, las devoluciones, las posiciones
+    #  y el motivo de cada orden que espera: unas cien consultas que se
+    #  tiraban. De cada orden aca se lee el estado y la prioridad, y para eso
+    #  alcanza con lo que Programacion usa para repartirlas por cuadrilla
+    #  --las mismas jornadas y las mismas ordenes, con la misma regla--.
+    del_dia, _reciben, receptores, ordenes = dia_publicado.jornadas_y_ordenes(org, fecha)
+    por_jornada, _sin = dia_publicado.por_jornada_de(del_dia, receptores, ordenes)
+    for j in del_dia:
+        for o in por_jornada[j.id]:
+            if o.estado_operativo in ("completada_campo", "cerrada"):
                 continue
-            peso[c["jornada"]] += PESO_POR_PRIORIDAD.get(o["prioridad"], PESO_SIN_PRIORIDAD)
+            peso[str(j.id)] += PESO_POR_PRIORIDAD.get(o.prioridad or "", PESO_SIN_PRIORIDAD)
 
     filas, pedidos = [], defaultdict(list)
     for j in jornadas:

@@ -670,6 +670,29 @@ def _nombre_de_cuenta(profile) -> str:
     return (getattr(user, "name", "") or getattr(user, "email", "") or "").strip()
 
 
+def con_destinatarios(jornadas):
+    """Las jornadas con TODO lo que `destinatarios` lee, traido de una vez
+    (01/12/2026): el lider del dia y el de la cuadrilla con su cuenta, y los
+    integrantes con su persona y su cuenta.
+
+    Medido en produccion: Programacion tardaba 15-18 s, y con la base lejos
+    del servidor (~18 ms por viaje) lo que pesa es CUANTAS veces se le
+    pregunta. `destinatarios` hacia dos consultas por jornada y la pantalla
+    lo llamaba tres veces por cuadrilla, desde tres lugares que cargaban las
+    jornadas cada uno por su lado. Con esto, ninguna: `destinatarios` ve que
+    los integrantes ya vinieron y no vuelve a la base.
+
+    Se encadena con lo que cada caller necesite ademas (`.prefetch_related(
+    "zonas")`, `.select_related("cuadrilla__bodega")`): es un queryset."""
+    from django.db.models import Prefetch
+
+    return (jornadas
+            .select_related("cuadrilla", "cuadrilla__lider__user", "lider__user")
+            .prefetch_related(Prefetch(
+                "integrantes",
+                queryset=IntegranteDeJornada.objects.select_related("persona__profile__user"))))
+
+
 def destinatarios(jornada) -> dict:
     """A quien le llega una orden asignada a esta jornada. UNA sola regla.
 
@@ -697,7 +720,12 @@ def destinatarios(jornada) -> dict:
     causa en vez de un generico.
     """
     lider = jornada.lider or jornada.cuadrilla.lider
-    integrantes = list(jornada.integrantes.select_related("persona__profile__user"))
+    #  Si la jornada vino por `con_destinatarios`, los integrantes ya estan
+    #  aca: pedirlos con `select_related` seria OTRA consulta, y tiraria la
+    #  precarga. Si no vino asi, se piden como siempre.
+    precargados = "integrantes" in getattr(jornada, "_prefetched_objects_cache", {})
+    integrantes = list(jornada.integrantes.all() if precargados
+                       else jornada.integrantes.select_related("persona__profile__user"))
 
     reciben, vistos = [], set()
     if lider is not None and lider.is_active:

@@ -239,13 +239,12 @@ def jornadas_y_ordenes(org, fecha) -> tuple:
     from django.db.models import Q
 
     from campo import reparto as R
-    from campo.cuadrillas import JornadaDeCuadrilla, destinatarios
+    from campo.cuadrillas import JornadaDeCuadrilla, con_destinatarios, destinatarios
     from campo.models import OrdenTrabajo
 
     zona = R._zona_de(org)
     jornadas = list(
-        JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha)
-        .select_related("cuadrilla", "cuadrilla__lider", "lider")
+        con_destinatarios(JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha))
         .prefetch_related("zonas").order_by("cuadrilla__nombre"))
     reciben = {j.id: destinatarios(j)["reciben"] for j in jornadas}
     receptores = {j.id: {r["profile"].id for r in reciben[j.id]} for j in jornadas}
