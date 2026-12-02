@@ -575,6 +575,19 @@ def test_z3_una_marca_que_la_app_no_mostraria_SE_RECHAZA(botones, codigo):
     assert e.value.codigo == codigo
 
 
+@pytest.mark.parametrize("boton", P.BOTONES_DE_PASO)
+def test_z3b_TODO_boton_que_ofrece_el_editor_PASA_EL_VALIDADOR(boton):
+    """02/12/2026: «censo» se sumo a `BOTONES_DE_PASO` y el validador tenia
+    su propia lista, escrita a mano. `componer` lo aceptaba y GUARDAR la
+    plantilla lo rechazaba («tiene botones que la aplicacion no conoce»), en
+    produccion, con el usuario delante. Las dos puertas tienen que decir lo
+    mismo para cada boton."""
+    from campo.services.validador import validar_esquema_plantilla
+    esquema = P.componer({"campos": _DOS_PASOS, "botones_por_paso": {"Puerto y acceso": [boton]}})
+    validar_esquema_plantilla(esquema)
+    assert esquema["pasos"][0]["botones"] == [boton]
+
+
 def test_z4_el_validador_de_siempre_tampoco_deja_pasar_un_boton_desconocido():
     from campo.services.validador import ValidationError as VE, validar_esquema_plantilla
     esquema = P.componer({"campos": _DOS_PASOS})
