@@ -951,9 +951,12 @@ def _desarmar_plantilla(p: dict) -> dict:
     se enviaba con un valor de menos y el rechazo no decia por que.
     """
     encabezado = cuerpo = pie = ""
+    encabezado_formato = ""
     botones: list[str] = []
     for c in p.get("components") or []:
         tipo = (c.get("type") or "").upper()
+        if tipo == "HEADER":
+            encabezado_formato = (c.get("format") or "TEXT").upper()
         if tipo == "HEADER" and (c.get("format") or "TEXT").upper() == "TEXT":
             encabezado = c.get("text") or ""
         elif tipo == "BODY":
@@ -984,7 +987,142 @@ def _desarmar_plantilla(p: dict) -> dict:
         # valores se piden.
         "pie": pie,
         "botones": botones,
+        # '' sin encabezado; 'TEXT', o 'IMAGE'/'DOCUMENT'/'VIDEO'/'LOCATION'
+        # (01/12/2026). Un encabezado de imagen no tiene texto que mostrar, y
+        # sin este campo no se distinguia de no tener encabezado: un aviso asi
+        # mandado como texto libre perderia la imagen sin que nadie lo notara.
+        "encabezado_formato": encabezado_formato,
         "motivo_rechazo": p.get("rejected_reason") if p.get("rejected_reason") not in (None, "NONE") else None,
+    }
+
+
+def _rellenar(texto: str, huecos: list[str], valores: list[str]) -> str:
+    """Cada hueco con su valor, por posicion en la lista de huecos."""
+    for hueco, valor in zip(huecos, valores):
+        texto = texto.replace("{{" + hueco + "}}", valor)
+    return texto
+
+
+def texto_de_plantilla(plantilla: dict, variables: list[str], *, con_pie: bool = False) -> str:
+    """
+    El texto final de una plantilla, con los huecos reemplazados: lo que va a
+    leer el cliente.
+
+    Reparte la lista plana igual que componentes_de_plantilla: primero el
+    encabezado, despues el cuerpo. Y rellena CADA componente con los suyos,
+    porque en posicional los dos numeran desde 1 -- el {{1}} del cuerpo no es
+    el mismo valor que el {{1}} del encabezado. Si este reparto dejara de
+    coincidir con el del envio, el cliente leeria una cosa y el hilo otra.
+
+    Vive aca desde el 01/12/2026 (antes era api._armar_plantilla, que ahora la
+    llama): un aviso automatico con la ventana abierta sale como TEXTO armado
+    con esto, y tiene que ser letra por letra lo que diria la plantilla.
+    'con_pie' agrega el pie, que la plantilla muestra y el hilo no guarda.
+    """
+    variables = list(variables or [])
+    del_encabezado = list(plantilla.get("variables_encabezado") or [])
+    del_cuerpo = list(plantilla.get("variables_cuerpo") or [])
+    corte = len(del_encabezado)
+    encabezado = _rellenar(plantilla.get("encabezado") or "",
+                           del_encabezado, variables[:corte]).strip()
+    cuerpo = _rellenar(plantilla.get("cuerpo") or "", del_cuerpo,
+                       variables[corte:corte + len(del_cuerpo)])
+    texto = f"{encabezado}\n\n{cuerpo}".strip() if encabezado else cuerpo
+    pie = (plantilla.get("pie") or "").strip()
+    if con_pie and pie:
+        texto = f"{texto}\n\n{pie}"
+    return texto
+
+
+def se_puede_como_texto(plantilla: dict | None) -> bool:
+    """
+    Si un aviso de esta plantilla puede salir como TEXTO LIBRE cuando la
+    ventana de 24 h esta abierta, sin que el cliente note la diferencia.
+
+    POR QUE (01/12/2026): desde el 1/10/2026 Meta cobra por mensaje las
+    plantillas de utilidad aunque la ventana este abierta, y los mensajes de
+    texto libre tienen un cupo gratis por numero y por mes (CUPO_SERVICIO_
+    GRATIS_MES). El mismo aviso, mandado como texto con la ventana abierta,
+    entra en ese cupo.
+
+    SOLO si el texto armado es TODO lo que la plantilla muestra:
+      - de UTILIDAD (un aviso transaccional). Marketing sigue como plantilla:
+        no se usa la ventana para mandar publicidad;
+      - sin botones (se perderian) y sin encabezado de imagen, documento o
+        video (no hay texto que lo reemplace);
+      - con las variables en un formato que se sabe rellenar.
+    Ante la duda, plantilla: es lo que se hacia siempre.
+    """
+    if not plantilla:
+        return False
+    return ((plantilla.get("categoria") or "").upper() == "UTILITY"
+            and not plantilla.get("botones")
+            and (plantilla.get("encabezado_formato") or "") in ("", "TEXT")
+            and plantilla.get("formato_variables") in ("", "posicional", "nombrado")
+            and bool((plantilla.get("cuerpo") or "").strip()))
+
+
+#: Los mensajes de texto libre (de SERVICIO) que Meta no cobra por numero y por
+#: mes, desde el 1/10/2026 (pagina de precios de Meta, leida el 02/12/2026; no
+#: se acumulan de un mes al otro). Es la regla de Meta, no una preferencia de la
+#: empresa: vive aca, como VENTANA_HORAS. La pantalla la usa SOLO para dibujar
+#: el medidor: lo que se cobra de verdad lo dice `uso_del_mes`, que es lo que
+#: Meta factura.
+CUPO_SERVICIO_GRATIS_MES = 1000
+
+
+def uso_del_mes(config, tenant: str, desde: int, hasta: int) -> dict:
+    """
+    Lo que Meta cuenta y cobra de los mensajes de la empresa entre 'desde' y
+    'hasta' (UNIX segundos): por categoria (SERVICE, UTILITY, MARKETING, ...) y
+    por tipo de precio (FREE_CUSTOMER_SERVICE, FREE_ENTRY_POINT, REGULAR).
+
+    ES LA FUENTE DE LA FACTURA (01/12/2026). Contar en la base de Dexter diria
+    cuantos mensajes salieron, no cuales cobra Meta: el cupo gratis, la entrada
+    por anuncio y la categoria los decide Meta. 'pricing_analytics' de la API
+    de administracion (formato verificado en su documentacion el 02/12/2026):
+    GET /{waba}?fields=pricing_analytics.start().end().granularity(DAILY)
+    .dimensions(PRICING_CATEGORY,PRICING_TYPE). El costo viene en la moneda de
+    la cuenta y Meta lo da como aproximado; no viene si la cuenta usa la linea
+    de credito de un proveedor.
+
+    Devuelve {'filas': [{categoria, tipo, volumen, costo}], 'volumen', 'costo',
+    'servicio_gratis', 'servicio_cobrado'}. Levanta ErrorWhatsApp si Meta no
+    contesta: quien llama decide como decirlo.
+    """
+    cfg = _cfg(config)
+    waba = _secreto(tenant, cfg.waba_id_ref, "de la cuenta (waba_id_ref)")
+    token = _secreto(tenant, cfg.token_ref, "de envio (token_ref)")
+    campo = (f"pricing_analytics.start({int(desde)}).end({int(hasta)})"
+             ".granularity(DAILY).dimensions(PRICING_CATEGORY,PRICING_TYPE)")
+    r = requests.get(_url(config, waba), headers={"Authorization": f"Bearer {token}"},
+                     params={"fields": campo}, timeout=TIMEOUT_SEGUNDOS)
+    if r.status_code >= 400:
+        raise _rechazo(r, "la lectura del uso de WhatsApp")
+
+    juntos: dict = {}
+    for bloque in ((r.json() or {}).get("pricing_analytics") or {}).get("data") or []:
+        for punto in bloque.get("data_points") or []:
+            clave = (str(punto.get("pricing_category") or "?"), str(punto.get("pricing_type") or "?"))
+            fila = juntos.setdefault(clave, {"volumen": 0, "costo": 0.0, "con_costo": False})
+            fila["volumen"] += int(punto.get("volume") or 0)
+            if punto.get("cost") is not None:
+                fila["costo"] += float(punto.get("cost") or 0)
+                fila["con_costo"] = True
+    filas = [{"categoria": c, "tipo": t, "volumen": f["volumen"],
+              # None, y no 0, cuando Meta no mando costo: «no se sabe» no es
+              # «gratis» (cuentas con linea de credito de un proveedor).
+              "costo": round(f["costo"], 6) if f["con_costo"] else None}
+             for (c, t), f in sorted(juntos.items())]
+    hay_costo = any(f["costo"] is not None for f in filas)
+    return {
+        "filas": filas,
+        "volumen": sum(f["volumen"] for f in filas),
+        "costo": round(sum(f["costo"] or 0 for f in filas), 6) if hay_costo else None,
+        "servicio_gratis": sum(f["volumen"] for f in filas
+                               if f["categoria"] == "SERVICE" and f["tipo"] == "FREE_CUSTOMER_SERVICE"),
+        "servicio_cobrado": sum(f["volumen"] for f in filas
+                                if f["categoria"] == "SERVICE" and f["tipo"] == "REGULAR"),
     }
 
 

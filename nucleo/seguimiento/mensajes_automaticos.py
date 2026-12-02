@@ -175,16 +175,51 @@ def enviar(config, tenant: str, evento: str, para: str | None, contexto: dict | 
     reserva = registro_envios.reservar(tenant, evento, clave, m.plantilla)
     if reserva is None:
         return {"enviado": False, "motivo": "ya_enviado"}
-    try:
-        wamid = whatsapp.enviar_plantilla_aprobada(
-            config, tenant, numero, ficha["nombre"], vals, ficha.get("idioma") or "es", plantilla=ficha)
-    except whatsapp.ErrorWhatsApp as e:
-        registro_envios.marcar(tenant, reserva, "fallido")
-        registrar("mensajes", "Meta rechazo el aviso", tenant=tenant, evento=evento, error=e)
-        return {"enviado": False, "motivo": "rechazado"}
-    except Exception as e:                                       # noqa: BLE001
-        registrar("mensajes", "no se pudo confirmar el aviso", tenant=tenant, evento=evento, error=e)
-        return {"enviado": False, "motivo": "incierto"}
+
+    #  CON LA VENTANA ABIERTA, COMO TEXTO (01/12/2026). Ver
+    #  whatsapp.se_puede_como_texto: el mismo aviso, letra por letra, entra en
+    #  el cupo gratis de Meta en vez de cobrarse como plantilla. Si Meta dice
+    #  que la ventana ya se cerro (el reloj de la base y el suyo no son el
+    #  mismo), sale como plantilla, como siempre. Sin respuesta de Meta NO se
+    #  manda la plantilla: podria haber salido, y dos avisos es peor que uno.
+    como = "plantilla"
+    wamid = None
+    if whatsapp.se_puede_como_texto(ficha) and _ventana_abierta(tenant, numero):
+        try:
+            wamid = whatsapp.enviar_texto(
+                config, tenant, numero, whatsapp.texto_de_plantilla(ficha, vals, con_pie=True))
+            como = "texto"
+        except whatsapp.ErrorWhatsApp as e:
+            if getattr(e, "codigo", None) != whatsapp.CODIGO_FUERA_DE_VENTANA:
+                registro_envios.marcar(tenant, reserva, "fallido")
+                registrar("mensajes", "Meta rechazo el aviso", tenant=tenant, evento=evento, error=e)
+                return {"enviado": False, "motivo": "rechazado"}
+        except Exception as e:                                   # noqa: BLE001
+            registrar("mensajes", "no se pudo confirmar el aviso", tenant=tenant, evento=evento, error=e)
+            return {"enviado": False, "motivo": "incierto"}
+
+    if como == "plantilla":
+        try:
+            wamid = whatsapp.enviar_plantilla_aprobada(
+                config, tenant, numero, ficha["nombre"], vals, ficha.get("idioma") or "es", plantilla=ficha)
+        except whatsapp.ErrorWhatsApp as e:
+            registro_envios.marcar(tenant, reserva, "fallido")
+            registrar("mensajes", "Meta rechazo el aviso", tenant=tenant, evento=evento, error=e)
+            return {"enviado": False, "motivo": "rechazado"}
+        except Exception as e:                                   # noqa: BLE001
+            registrar("mensajes", "no se pudo confirmar el aviso", tenant=tenant, evento=evento, error=e)
+            return {"enviado": False, "motivo": "incierto"}
     registro_envios.marcar(tenant, reserva, "enviado", wamid)
-    registrar("mensajes", "aviso enviado", tenant=tenant, evento=evento)
+    registrar("mensajes", "aviso enviado", tenant=tenant, evento=evento, como=como)
     return {"enviado": True, "motivo": None}
+
+
+def _ventana_abierta(tenant: str, numero: str) -> bool:
+    """Si el cliente escribio en las ultimas 24 h. Ante cualquier duda, False:
+    el aviso sale como plantilla, que es lo que se hacia siempre."""
+    try:
+        ultimo = registro_envios.ultimo_mensaje_del_cliente(tenant, numero)
+    except Exception as e:                                       # noqa: BLE001
+        registrar("mensajes", "no se pudo leer la ventana del cliente", tenant=tenant, error=e)
+        return False
+    return bool(ultimo) and whatsapp.estado_de_ventana(ultimo).get("abierta") is True

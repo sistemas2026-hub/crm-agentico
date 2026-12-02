@@ -26,6 +26,7 @@
   import Pill from '$lib/v2/components/Pill.svelte';
   import { toast } from 'svelte-sonner';
   import { AlertCircle, MessagesSquare, Target, Wrench, Users, Cpu, Info } from '@lucide/svelte';
+  import WhatsappDelMes from '$lib/consumo/WhatsappDelMes.svelte';
 
   /** @type {{ data: any }} */
   let { data } = $props();
@@ -258,6 +259,18 @@
         </div>
       </div>
     </div>
+
+    <!-- ===== WhatsApp en el mes (01/12/2026) ==========================
+         Llega después: sale a Meta, y la pantalla no la espera. -->
+    {#await data.whatsapp}
+      <div class="v2-card" style="padding:14px 16px"><span class="pie">Leyendo el uso de WhatsApp…</span></div>
+    {:then w}
+      {#if w}
+        <WhatsappDelMes {w} />
+      {:else}
+        <div class="v2-card" style="padding:14px 16px"><span class="pie">No se pudo leer el uso de WhatsApp.</span></div>
+      {/if}
+    {/await}
 
     <!-- ===== desglose por origen, servicio y modelo ==================
          Lo que `usage_daily` no podía dar: esa tabla agrega por (empresa,

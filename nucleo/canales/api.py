@@ -10010,34 +10010,14 @@ def conversaciones_enviar_plantilla(id_conversacion, ticket_del_caso: str | None
     return jsonify(salida), 201
 
 
-def _rellenar(texto: str, huecos: list[str], valores: list[str]) -> str:
-    """Cada hueco con su valor, por posicion en la lista de huecos."""
-    for hueco, valor in zip(huecos, valores):
-        texto = texto.replace("{{" + hueco + "}}", valor)
-    return texto
-
-
 def _armar_plantilla(plantilla: dict, variables: list[str]) -> str:
     """
     El texto final, con los huecos reemplazados -- lo que va a leer el cliente
-    y lo que queda en el hilo.
-
-    Reparte la lista plana igual que whatsapp.componentes_de_plantilla:
-    primero el encabezado, despues el cuerpo. Y rellena CADA componente con
-    los suyos, porque en posicional los dos numeran desde 1 -- el {{1}} del
-    cuerpo no es el mismo valor que el {{1}} del encabezado.
-
-    Si este reparto dejara de coincidir con el del envio, el cliente leeria
-    una cosa y el hilo guardaria otra.
+    y lo que queda en el hilo. Lo arma whatsapp.texto_de_plantilla (01/12/2026:
+    lo usan tambien los avisos que salen como texto con la ventana abierta, y
+    tiene que ser una sola cuenta).
     """
-    del_encabezado = list(plantilla.get("variables_encabezado") or [])
-    del_cuerpo = list(plantilla.get("variables_cuerpo") or [])
-    corte = len(del_encabezado)
-    encabezado = _rellenar(plantilla.get("encabezado") or "",
-                           del_encabezado, variables[:corte]).strip()
-    cuerpo = _rellenar(plantilla.get("cuerpo") or "", del_cuerpo,
-                       variables[corte:corte + len(del_cuerpo)])
-    return f"{encabezado}\n\n{cuerpo}".strip() if encabezado else cuerpo
+    return whatsapp.texto_de_plantilla(plantilla, variables)
 
 
 @app.post("/mantenimiento/cerrar-sin-respuesta")
@@ -12656,6 +12636,157 @@ def consumo_resumen():
         # uno de servicio.
         "conciliacion": consumo.veredicto_conciliacion(config, tenant),
     })
+
+
+#: Cuanto vale lo que contesto Meta sobre el uso del mes. Las analiticas de
+#: Meta no son de tiempo real, y la pantalla se abre muchas veces: sin esto,
+#: cada visita a Consumo seria una llamada a Meta.
+SEGUNDOS_USO_WHATSAPP = 600.0
+_uso_whatsapp: dict = {}
+_uso_whatsapp_lock = threading.Lock()
+
+#: Cuantos dias mira el «cuantos mensajes lleva cada tipo de caso».
+DIAS_POR_TIPO_DE_CASO = 90
+
+
+@app.get("/consumo/whatsapp")
+def consumo_whatsapp():
+    """
+    WHATSAPP EN EL MES: lo que cobra Meta, lo que mando Dexter y cuanto lleva
+    resolver cada tipo de caso (01/12/2026).
+
+    Desde el 1/10/2026 Meta cobra por mensaje tambien las respuestas dentro de
+    la ventana de 24 h (con un cupo gratis por numero y por mes), y nadie veia
+    cuanto se estaba usando hasta que llegara la factura. Tres bloques, de
+    tres fuentes, y cada uno dice lo suyo:
+
+      meta       lo que Meta cuenta y cobra (whatsapp.uso_del_mes): la fuente
+                 de la factura. 'disponible: false' con su motivo si el canal
+                 esta apagado o Meta no contesta -- NUNCA un cero inventado.
+      propios    lo que salio desde Dexter este mes, por quien lo escribio
+                 (IA, una persona, el sistema), los avisos automaticos y las
+                 encuestas. Explica el numero de Meta; no lo reemplaza.
+      por_tipo   de los ultimos DIAS_POR_TIPO_DE_CASO dias, cuantos mensajes
+                 lleva una conversacion de cada tipo. Es donde se ve que
+                 conviene resolver en menos idas y vueltas.
+
+    El mes es el de la EMPRESA (su zona horaria), desde el dia 1.
+    """
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+
+    tenant = request.args.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta el parametro 'tenant'."}), 400
+    try:
+        config = _config_de(tenant)
+    except FileNotFoundError:
+        return jsonify({"error": f"El tenant '{tenant}' no existe."}), 404
+
+    try:
+        zona = ZoneInfo(config.identidad.zona_horaria)
+    except Exception:                                            # noqa: BLE001
+        zona = timezone.utc
+    ahora = _dt.now(zona)
+    inicio_mes = ahora.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    meta = _uso_de_meta(config, tenant, int(inicio_mes.timestamp()), int(ahora.timestamp()))
+
+    try:
+        with persistencia.sesion(tenant) as (cur, org):
+            cur.execute(
+                """select m.rol, coalesce(m.origen, 'sin_registro') as origen, count(*) as n
+                     from asistente.messages m
+                     join asistente.conversations c
+                       on c.id = m.conversation_id and c.organization_id = m.organization_id
+                    where c.organization_id = %s and c.canal = 'whatsapp'
+                      and m.rol in ('assistant', 'user') and m.creado_en >= %s
+                    group by 1, 2""", (org, inicio_mes))
+            por_origen = {(f["rol"], f["origen"]): int(f["n"]) for f in cur.fetchall()}
+            cur.execute(
+                """select evento, count(*) as n from asistente.mensajes_automaticos
+                    where organization_id = %s and estado = 'enviado' and enviado_en >= %s
+                    group by 1 order by 2 desc""", (org, inicio_mes))
+            avisos = [{"evento": f["evento"], "n": int(f["n"])} for f in cur.fetchall()]
+            cur.execute(
+                """select count(*) as n from asistente.encuestas_whatsapp
+                    where organization_id = %s and enviada_en >= %s""", (org, inicio_mes))
+            encuestas = int((cur.fetchone() or {}).get("n") or 0)
+            cur.execute(
+                """select coalesce(nullif(c.etiqueta, ''), 'sin_tipo') as tipo,
+                          count(distinct c.id) as conversaciones,
+                          count(m.id) filter (where m.rol = 'user') as del_cliente,
+                          count(m.id) filter (where m.rol = 'assistant'
+                                                and coalesce(m.origen, 'ia') <> 'humano') as de_la_ia,
+                          count(m.id) filter (where m.rol = 'assistant' and m.origen = 'humano') as de_personas,
+                          count(distinct c.id) filter (where c.escalada_a_humano) as escaladas
+                     from asistente.conversations c
+                     left join asistente.messages m
+                       on m.conversation_id = c.id and m.organization_id = c.organization_id
+                    where c.organization_id = %s and c.canal = 'whatsapp'
+                      and c.creado_en >= now() - make_interval(days => %s)
+                    group by 1 order by 2 desc""", (org, DIAS_POR_TIPO_DE_CASO))
+            tipos = cur.fetchall()
+    except Exception as e:
+        registrar("consumo", "fallo al leer el uso de whatsapp", error=e)
+        return jsonify({"error": "No se pudo leer el uso de WhatsApp."}), 500
+
+    salientes = {origen: n for (rol, origen), n in por_origen.items() if rol == "assistant"}
+    por_tipo = []
+    for f in tipos:
+        conv = int(f["conversaciones"] or 0)
+        if not conv:
+            continue
+        salen = int(f["de_la_ia"] or 0) + int(f["de_personas"] or 0)
+        por_tipo.append({
+            "tipo": f["tipo"],
+            "conversaciones": conv,
+            # Por conversacion, con un decimal: es un promedio, y redondearlo
+            # a entero esconderia justo la diferencia que se busca.
+            "del_cliente": round(int(f["del_cliente"] or 0) / conv, 1),
+            "respuestas": round(salen / conv, 1),
+            "de_personas": round(int(f["de_personas"] or 0) / conv, 1),
+            "escaladas": int(f["escaladas"] or 0),
+        })
+
+    return jsonify({
+        "desde": inicio_mes.isoformat(),
+        "cupo_servicio_gratis": whatsapp.CUPO_SERVICIO_GRATIS_MES,
+        "meta": meta,
+        "propios": {
+            "respuestas_ia": salientes.get("ia", 0),
+            "respuestas_personas": salientes.get("humano", 0),
+            "del_sistema": salientes.get("sistema", 0),
+            # Filas viejas, de antes de registrar quien escribio cada mensaje.
+            "sin_registro": salientes.get("sin_registro", 0),
+            "mensajes_del_cliente": sum(n for (rol, _), n in por_origen.items() if rol == "user"),
+            "avisos_automaticos": sum(a["n"] for a in avisos),
+            "avisos_por_evento": avisos,
+            "encuestas": encuestas,
+        },
+        "por_tipo": {"dias": DIAS_POR_TIPO_DE_CASO, "filas": por_tipo},
+    })
+
+
+def _uso_de_meta(config, tenant: str, desde: int, hasta: int) -> dict:
+    """El bloque 'meta' de /consumo/whatsapp, con su memoria de unos minutos.
+    Nunca levanta: dice por que no hay dato."""
+    if not whatsapp.activo(config):
+        return {"disponible": False, "motivo": "canal_apagado"}
+    clave = (tenant, desde)
+    with _uso_whatsapp_lock:
+        guardado = _uso_whatsapp.get(clave)
+    if guardado and (time.monotonic() - guardado[0]) < SEGUNDOS_USO_WHATSAPP:
+        return guardado[1]
+    try:
+        uso = whatsapp.uso_del_mes(config, tenant, desde, hasta)
+    except Exception as e:                                       # noqa: BLE001
+        registrar("consumo", "Meta no devolvio el uso de whatsapp", tenant=tenant, error=e)
+        return {"disponible": False, "motivo": "meta_no_contesta"}
+    salida = {"disponible": True, "leido_en": datetime.now(timezone.utc).isoformat(), **uso}
+    with _uso_whatsapp_lock:
+        _uso_whatsapp[clave] = (time.monotonic(), salida)
+    return salida
 
 
 @app.put("/consumo/tarifa")
