@@ -16,6 +16,16 @@
  * @param {string} [clase]  'bobina' | 'consumible' | 'serializado'
  * @returns {string}
  */
+/**
+ * «1 unidad», no «1 unidades». La API manda la unidad en plural; las demás
+ * (m, kg) no cambian.
+ * @param {string | number | null | undefined} valor
+ * @param {string | null | undefined} unidad
+ */
+export function unidadDe(valor, unidad) {
+  return Math.abs(Number(valor)) === 1 && unidad === 'unidades' ? 'unidad' : (unidad ?? '');
+}
+
 export function cantidad(valor, clase = '') {
   if (valor === null || valor === undefined || valor === '') return '';
   const n = Number(valor);

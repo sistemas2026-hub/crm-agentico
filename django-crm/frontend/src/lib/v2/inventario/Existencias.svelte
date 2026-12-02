@@ -1,314 +1,283 @@
 <script>
   /**
    * Existencias: la pestaña de entrada, y la que contesta «¿tengo con qué
-   * despachar?».
+   * despachar?» y «¿dónde está tal cosa?».
    *
-   * Portada de la pantalla "Existencias" del proyecto de Stitch. Un panel por
-   * ubicación, y las bodegas y las custodias de los técnicos se ven igual: para
-   * este módulo la mochila de una persona es una ubicación como cualquier otra.
+   * REDISEÑO DEL 02/12/2026. Antes era un panel por ubicación, apilados: en
+   * producción, siete tablas y 61 filas (4.500 px de alto), sin buscador, con
+   * «0» y «nunca tuvo» iguales y un aviso de «4 materiales en negativo» que no
+   * decía cuáles. Ahora:
+   *   - una MATRIZ material × ubicación (`existencias.js`), con buscador,
+   *     filtro por tipo de ubicación y «Ocultar ceros»; la vista por ubicación
+   *     sigue a un clic;
+   *   - los descuadres con nombre y apellido: qué material, dónde y cuánto;
+   *   - el indicador «Equipos en tránsito —», que nunca tuvo dato, pasa a
+   *     «Equipos con serie fuera de bodega», que sale de lo mismo que se ve.
    *
-   * LOS NEGATIVOS SE MUESTRAN, Y CON ÉNFASIS
-   * Una existencia negativa es exactamente lo que alguien tiene que ver. La fila
-   * va en rojo con su chip, y arriba aparece un aviso que dice cuántas hay. Lo
-   * que no se hace es corregirla a cero: el descuadre desaparecería de la
-   * pantalla sin haberse resuelto.
+   * LOS NEGATIVOS SE MUESTRAN, Y CON ÉNFASIS. Lo que no se hace es corregirlos
+   * a cero: el descuadre desaparecería de la pantalla sin haberse resuelto.
    */
+  import { cantidad, unidadDe } from './cantidad.js';
+  import {
+    NOMBRE_TIPO,
+    descuadres,
+    equiposFueraDeBodega,
+    matriz,
+    ubicacionesPorTipo
+  } from './existencias.js';
 
   /** @type {{ existencias: any[], metricas: any, enlace: (v: string) => string }} */
   let { existencias, metricas, enlace } = $props();
 
-  /** El icono del diseño según el tipo de ubicación. */
+  let tipo = $state('todas');
+  let busqueda = $state('');
+  let ocultarCeros = $state(false);
+  let vista = $state('material');
+
+  let tabla = $derived(matriz(existencias, { tipo, busqueda, ocultarCeros }));
+  let negativos = $derived(descuadres(existencias));
+  let porTipo = $derived(ubicacionesPorTipo(existencias));
+  let equiposFuera = $derived(equiposFueraDeBodega(existencias));
+  let leyoBien = $derived(metricas?.ubicaciones != null);
+
+  /** La vista por ubicación, con los mismos filtros que la matriz. */
+  let bloques = $derived(
+    (existencias ?? [])
+      .filter((b) => tipo === 'todas' || b.ubicacion.tipo === tipo)
+      .map((b) => {
+        const ids = new Set(tabla.filas.map((f) => f.id));
+        return { ...b, materiales: (b.materiales ?? []).filter((m) => ids.has(m.material_id)) };
+      })
+  );
+
   const ICONO = { bodega: 'home_work', vehiculo: 'directions_car', tecnico: 'person_pin' };
-  const NOMBRE_TIPO = { bodega: 'Bodega', vehiculo: 'Vehículo', tecnico: 'Técnico' };
+  const FILTROS = [
+    ['todas', 'Todas'],
+    ['bodega', 'Bodegas'],
+    ['vehiculo', 'Vehículos'],
+    ['tecnico', 'Técnicos']
+  ];
+  const MAX_DESCUADRES = 6;
 
-  //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
-  import { cantidad } from './cantidad.js';
-
-  /** @param {any} m */
-  function esNegativo(m) {
-    return Number(m.existencia) < 0;
+  /** @param {Record<string, number>} n */
+  function desglose(n) {
+    const partes = [];
+    if (n.bodega) partes.push(`${n.bodega} ${n.bodega === 1 ? 'bodega' : 'bodegas'}`);
+    if (n.vehiculo) partes.push(`${n.vehiculo} ${n.vehiculo === 1 ? 'vehículo' : 'vehículos'}`);
+    if (n.tecnico) partes.push(`${n.tecnico} ${n.tecnico === 1 ? 'técnico' : 'técnicos'}`);
+    return partes.join(' · ');
   }
 </script>
 
-<!-- ============ TIRA DE INDICADORES ============ -->
-<div class="grid grid-cols-1 md:grid-cols-4 gap-gutter">
-  <div class="bg-surface-container-lowest p-space-md rounded-xl flex items-center justify-between shadow-sm">
-    <div class="flex flex-col">
-      <span class="font-body-sm text-body-sm text-secondary uppercase tracking-wider font-semibold">
-        Ubicaciones con movimiento
-      </span>
-      <span class="font-headline-md text-headline-md text-on-surface tabular-nums">
-        {metricas.ubicaciones ?? '—'}
-      </span>
-    </div>
-    <div class="w-10 h-10 rounded-lg bg-surface-container-low flex items-center justify-center text-primary">
-      <span class="material-symbols-outlined text-[20px]">warehouse</span>
-    </div>
+<!-- ============ INDICADORES: cada uno dice de dónde sale ============ -->
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-gutter">
+  <div class="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col gap-1">
+    <span class="font-body-sm text-body-sm text-secondary uppercase tracking-wider font-semibold">Ubicaciones</span>
+    <span class="font-headline-md text-headline-md text-on-surface tabular-nums">{metricas.ubicaciones ?? '—'}</span>
+    <span class="font-body-sm text-body-sm text-secondary">{leyoBien ? desglose(porTipo) : 'no se pudo leer'}</span>
   </div>
-
-  <div class="bg-surface-container-lowest p-space-md rounded-xl flex items-center justify-between shadow-sm">
-    <div class="flex flex-col">
-      <span class="font-body-sm text-body-sm text-secondary uppercase tracking-wider font-semibold">
-        Materiales con movimiento
-      </span>
-      <span class="font-headline-md text-headline-md text-on-surface tabular-nums">
-        {metricas.materiales ?? '—'}
-      </span>
-    </div>
-    <div class="w-10 h-10 rounded-lg bg-surface-container-low flex items-center justify-center text-primary">
-      <span class="material-symbols-outlined text-[20px]">fact_check</span>
-    </div>
+  <div class="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col gap-1">
+    <span class="font-body-sm text-body-sm text-secondary uppercase tracking-wider font-semibold">Materiales con movimiento</span>
+    <span class="font-headline-md text-headline-md text-on-surface tabular-nums">{metricas.materiales ?? '—'}</span>
+    <span class="font-body-sm text-body-sm text-secondary">en todas las ubicaciones</span>
   </div>
-
-  <!--
-    EQUIPOS EN TRÁNSITO: el diseño lo pide y el sistema no lo sabe todavía.
-    Queda puesto con `—` en vez de un número: haría falta contar los activos
-    serializados cuya posición es la custodia de un técnico, y esa consulta no
-    existe en la API. Cuando exista, entra acá y nada más cambia.
-  -->
-  <div
-    class="bg-surface-container-lowest p-space-md rounded-xl flex items-center justify-between shadow-sm"
-    data-sin-dato="equipos-en-transito"
-  >
-    <div class="flex flex-col">
-      <span class="font-body-sm text-body-sm text-secondary uppercase tracking-wider font-semibold">
-        Equipos en tránsito
-      </span>
-      <span class="font-headline-md text-headline-md text-on-surface tabular-nums">—</span>
-      <span class="font-body-sm text-body-sm text-secondary">sin dato todavía</span>
-    </div>
-    <div class="w-10 h-10 rounded-lg bg-surface-container-low flex items-center justify-center text-secondary">
-      <span class="material-symbols-outlined text-[20px]">local_shipping</span>
-    </div>
+  <div class="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col gap-1">
+    <span class="font-body-sm text-body-sm text-secondary uppercase tracking-wider font-semibold">Equipos con serie fuera de bodega</span>
+    <span class="font-headline-md text-headline-md text-on-surface tabular-nums">{leyoBien ? cantidad(equiposFuera) : '—'}</span>
+    <span class="font-body-sm text-body-sm text-secondary">en custodia de técnicos y vehículos</span>
   </div>
-
-  <div
-    class="p-space-md rounded-xl flex items-center justify-between shadow-sm {metricas.negativos
-      ? 'bg-error-container/40'
-      : 'bg-surface-container-lowest'}"
-  >
-    <div class="flex flex-col">
-      <span
-        class="font-body-sm text-body-sm uppercase tracking-wider font-semibold {metricas.negativos
-          ? 'text-error'
-          : 'text-secondary'}"
-      >
-        Existencias en negativo
-      </span>
-      <span
-        class="font-headline-md text-headline-md tabular-nums {metricas.negativos
-          ? 'text-error'
-          : 'text-on-surface'}"
-      >
-        {metricas.negativos ?? '—'}
-        {#if metricas.negativos}
-          <span class="font-body-sm text-body-sm text-error font-normal">
-            {metricas.negativos === 1 ? 'alerta' : 'alertas'}
-          </span>
-        {/if}
-      </span>
-    </div>
-    <div
-      class="w-10 h-10 rounded-lg flex items-center justify-center {metricas.negativos
-        ? 'bg-error-container text-error'
-        : 'bg-surface-container-low text-secondary'}"
-    >
-      <span class="material-symbols-outlined text-[20px]">emergency</span>
-    </div>
+  <div class="p-space-md rounded-xl shadow-sm flex flex-col gap-1 {metricas.negativos ? 'bg-error-container/40' : 'bg-surface-container-lowest'}">
+    <span class="font-body-sm text-body-sm uppercase tracking-wider font-semibold {metricas.negativos ? 'text-error' : 'text-secondary'}">En negativo</span>
+    <span class="font-headline-md text-headline-md tabular-nums {metricas.negativos ? 'text-error' : 'text-on-surface'}">{metricas.negativos ?? '—'}</span>
+    <span class="font-body-sm text-body-sm text-secondary">
+      {metricas.negativos ? 'salió más de lo que entró' : 'todo cuadra'}
+    </span>
   </div>
 </div>
 
-<!-- ============ AVISO DE DESCUADRE ============ -->
-{#if metricas.negativos}
-  <div class="bg-error-container/30 px-space-lg py-space-md rounded-xl flex items-center justify-between gap-space-md shadow-sm">
-    <div class="flex items-start gap-space-md">
+<!-- ============ DESCUADRES: con nombre y apellido ============ -->
+{#if negativos.length}
+  <div class="bg-error-container/30 px-space-lg py-space-md rounded-xl shadow-sm flex flex-wrap items-center gap-space-md">
+    <div class="flex items-start gap-space-sm flex-1 min-w-[280px]">
       <span class="material-symbols-outlined text-error text-[20px] shrink-0">report_problem</span>
       <p class="font-body-sm text-body-sm text-on-surface">
-        <span class="font-medium text-error">Discrepancia detectada:</span>
-        {metricas.negativos === 1
-          ? 'un material está'
-          : `${metricas.negativos} materiales están`} por debajo de cero.
-        Un negativo significa que se registró más salida que entrada, así que hay
-        movimientos sin su contraparte. Se muestra en vez de corregirse: es lo que hay
-        que resolver.
+        <span class="font-semibold text-error">
+          {negativos.length === 1 ? 'Una existencia en negativo' : `${negativos.length} existencias en negativo`}:
+        </span>
+        salió más de lo que entró, así que falta registrar un movimiento. Se muestran, no se corrigen a cero.
       </p>
     </div>
-    <!-- La función real más cercana a «auditar» es el reporte de descuadres. -->
+    <ul class="flex flex-wrap gap-space-xs">
+      {#each negativos.slice(0, MAX_DESCUADRES) as d, i (i)}
+        <li class="px-2.5 py-1 rounded-full bg-surface-container-lowest font-body-sm text-body-sm text-on-surface shadow-sm">
+          <span class="font-semibold">{d.material}</span> · {d.ubicacion} ·
+          <span class="text-error font-semibold tabular-nums">{d.texto}</span>
+        </li>
+      {/each}
+      {#if negativos.length > MAX_DESCUADRES}
+        <li class="px-2.5 py-1 font-body-sm text-body-sm text-secondary">y {negativos.length - MAX_DESCUADRES} más</li>
+      {/if}
+    </ul>
     <a
       href="?ver=reportes&de=descuadres"
-      class="h-9 px-space-md bg-surface-container-lowest text-on-surface hover:bg-surface-container transition-colors rounded text-body-sm font-medium shrink-0 inline-flex items-center gap-1 shadow-sm"
-    >
-      <span class="material-symbols-outlined text-[16px]">search_check</span>
-      Ver descuadres abiertos
-    </a>
+      class="h-9 px-space-md bg-error text-on-error rounded text-body-sm font-semibold shrink-0 inline-flex items-center"
+    >Revisar descuadres</a>
   </div>
 {/if}
 
-<!-- ============ UN PANEL POR UBICACIÓN ============ -->
-{#if existencias.length === 0}
+<!-- ============ BARRA: buscar, filtrar, ocultar ceros, cambiar de vista ============ -->
+<div class="flex flex-wrap items-center gap-space-sm">
+  <label class="flex-1 min-w-[260px] h-10 flex items-center gap-space-xs px-3 bg-surface-container-lowest rounded shadow-sm">
+    <span class="material-symbols-outlined text-[18px] text-secondary">search</span>
+    <span class="sr-only">Buscar material</span>
+    <input
+      type="search"
+      bind:value={busqueda}
+      placeholder="Buscar material, código o categoría…"
+      class="flex-1 min-w-0 bg-transparent border-0 outline-none font-body-md text-body-md text-on-surface"
+    />
+  </label>
+  <div role="group" aria-label="Tipo de ubicación" class="flex gap-1 p-1 bg-surface-container-lowest rounded shadow-sm">
+    {#each FILTROS as [id, texto] (id)}
+      <button
+        type="button"
+        aria-pressed={tipo === id}
+        onclick={() => (tipo = id)}
+        class="h-8 px-space-md rounded font-body-sm text-body-sm transition-colors {tipo === id
+          ? 'bg-primary-fixed text-on-primary-fixed font-semibold'
+          : 'text-secondary hover:text-on-surface'}"
+      >{texto}</button>
+    {/each}
+  </div>
+  <button
+    type="button"
+    aria-pressed={ocultarCeros}
+    onclick={() => (ocultarCeros = !ocultarCeros)}
+    class="h-10 px-space-md rounded shadow-sm font-body-sm text-body-sm inline-flex items-center gap-1 transition-colors {ocultarCeros
+      ? 'bg-primary-fixed text-on-primary-fixed font-semibold'
+      : 'bg-surface-container-lowest text-secondary hover:text-on-surface'}"
+  >
+    <span class="material-symbols-outlined text-[18px]">filter_alt</span>
+    Ocultar ceros
+  </button>
+  <div role="group" aria-label="Vista" class="flex gap-1 p-1 bg-surface-container-lowest rounded shadow-sm">
+    {#each [['material', 'Por material'], ['ubicacion', 'Por ubicación']] as [id, texto] (id)}
+      <button
+        type="button"
+        aria-pressed={vista === id}
+        onclick={() => (vista = id)}
+        class="h-8 px-space-md rounded font-body-sm text-body-sm transition-colors {vista === id
+          ? 'bg-primary-fixed text-on-primary-fixed font-semibold'
+          : 'text-secondary hover:text-on-surface'}"
+      >{texto}</button>
+    {/each}
+  </div>
+</div>
+
+{#if (existencias ?? []).length === 0}
   <div class="bg-surface-container-lowest rounded-xl shadow-sm px-space-lg py-space-lg">
     <p class="font-body-md text-body-md text-secondary">
       Todavía no hay ninguna ubicación con movimientos. Empezá registrando una entrada:
       hasta que el material entre al sistema, no hay nada que despachar.
     </p>
   </div>
-{/if}
-
-<div class="flex flex-col gap-space-lg">
-  {#each existencias as bloque (bloque.ubicacion.id)}
-    {@const u = bloque.ubicacion}
-    <div class="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
-      <!-- Cabecera del panel -->
-      <div class="px-space-lg py-space-md flex items-center justify-between gap-space-md">
-        <div class="flex items-center gap-space-md">
-          <div class="flex items-center gap-space-xs">
-            <span class="material-symbols-outlined text-secondary text-[20px]">
-              {ICONO[u.tipo] ?? 'inventory_2'}
-            </span>
-            <h2 class="font-headline-sm text-headline-sm text-on-surface font-semibold tracking-tight">
-              {u.nombre}
-            </h2>
-          </div>
-          <span class="px-2 py-0.5 rounded text-body-sm font-medium bg-surface-container text-secondary">
-            {NOMBRE_TIPO[u.tipo] ?? u.tipo}
-          </span>
-        </div>
-        <div class="flex items-center gap-space-md">
-          <!--
-            El subtítulo sale de `notas` de la ubicación, que es un campo que ya
-            existía en el modelo y no se serializaba. Vacío hasta que alguien
-            escriba algo ahí; no se inventa una descripción.
-          -->
-          {#if u.notas}
-            <span class="font-body-sm text-body-sm text-secondary">{u.notas}</span>
-          {/if}
-          <!--
-            «Ver movimientos» de una ubicación no existe como vista todavía. Queda
-            puesto y deshabilitado: un botón que parece funcionar y no hace nada es
-            peor que uno que dice que falta.
-          -->
-          <button
-            type="button"
-            disabled
-            data-sin-dato="ver-movimientos"
-            class="text-outline p-1 rounded"
-            title="Pendiente: todavía no hay una vista de movimientos por ubicación"
-          >
-            <span class="material-symbols-outlined text-[18px]">open_in_new</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Tabla -->
-      {#if bloque.materiales.length === 0}
-        <div class="px-space-lg pb-space-lg">
-          <p class="font-body-sm text-body-sm text-secondary">Sin movimientos todavía.</p>
-        </div>
-      {:else}
-        <div class="w-full overflow-x-auto">
-          <table class="w-full text-left font-body-md text-body-md">
-            <thead class="bg-surface-container-low text-secondary font-table-header text-table-header uppercase tracking-wider">
-              <tr>
-                <th class="py-2.5 px-space-lg font-semibold w-48" scope="col">Código</th>
-                <th class="py-2.5 px-space-lg font-semibold" scope="col">Material</th>
-                <th class="py-2.5 px-space-lg font-semibold w-40" scope="col">Categoría</th>
-                <th class="py-2.5 px-space-lg font-semibold text-right w-36" scope="col">Existencia</th>
-                <th class="py-2.5 px-space-lg font-semibold w-28" scope="col">Unidad</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each bloque.materiales as m (m.material_id)}
-                {#if esNegativo(m)}
-                  <tr class="h-12 bg-error-container/30 hover:bg-error-container/40 transition-colors">
-                    <td class="py-2 px-space-lg font-label-code text-label-code text-error font-bold tracking-tight">
-                      <span class="inline-flex items-center gap-1.5">
-                        <span class="material-symbols-outlined text-error text-[16px]">priority_high</span>
-                        {m.codigo}
-                      </span>
-                    </td>
-                    <td class="py-2 px-space-lg font-body-md">
-                      <div class="flex items-center gap-space-sm flex-wrap">
-                        <span class="font-medium text-error">{m.nombre}</span>
-                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-error-container text-error">
-                          Existencia negativa · requiere investigación
-                        </span>
-                      </div>
-                    </td>
-                    <td class="py-2 px-space-lg font-body-sm text-secondary">{m.categoria || '—'}</td>
-                    <td class="py-2 px-space-lg font-label-numeric text-label-numeric font-bold text-right tabular-nums text-error text-[1rem]">
-                      {cantidad(m.existencia, m.clase)}
-                    </td>
-                    <td class="py-2 px-space-lg font-body-sm text-error font-medium">{m.unidad}</td>
-                  </tr>
+{:else if vista === 'material'}
+  <!-- ============ LA MATRIZ: una fila por material, una columna por ubicación ============ -->
+  <div class="bg-surface-container-lowest rounded-xl shadow-sm overflow-x-auto">
+    <table class="w-full text-left font-body-md text-body-md">
+      <thead class="bg-surface-container-low">
+        <tr>
+          <th scope="col" class="sticky left-0 z-10 bg-surface-container-low py-2.5 px-space-lg font-table-header text-table-header uppercase tracking-wider text-secondary min-w-[220px]">
+            Material
+          </th>
+          {#each tabla.columnas as c (c.id)}
+            <th scope="col" class="py-2 px-space-md text-right align-bottom min-w-[110px]">
+              <span class="block font-table-header text-table-header uppercase tracking-wider text-secondary">{c.tipoTexto}</span>
+              <span class="block font-body-sm text-body-sm font-semibold text-on-surface whitespace-nowrap">{c.nombre}</span>
+            </th>
+          {/each}
+          <th scope="col" class="py-2.5 px-space-lg text-right font-table-header text-table-header uppercase tracking-wider text-secondary border-l border-surface-container">
+            Total
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each tabla.filas as f (f.id)}
+          <tr class="border-t border-surface-container hover:bg-surface-container-low/60 transition-colors">
+            <th scope="row" class="sticky left-0 z-10 bg-surface-container-lowest py-2 px-space-lg font-normal">
+              <span class="block font-medium text-on-surface">{f.nombre}</span>
+              <span class="block font-label-code text-label-code text-secondary">{f.codigo}{f.categoria ? ` · ${f.categoria}` : ''}</span>
+            </th>
+            {#each f.celdas as x, i (i)}
+              <td class="py-2 px-space-md text-right tabular-nums whitespace-nowrap">
+                {#if x.estado === 'negativo'}
+                  <span class="inline-block px-2 py-0.5 rounded-full bg-error-container text-error font-bold">{x.texto}</span>
+                {:else if x.estado === 'ok'}
+                  <span class="font-semibold text-on-surface">{x.texto}</span>
+                {:else if x.estado === 'cero'}
+                  <span class="text-secondary">0</span>
                 {:else}
-                  <tr class="h-11 hover:bg-surface-container-low transition-colors">
-                    <td class="py-2 px-space-lg font-label-code text-label-code text-on-surface font-semibold tracking-tight">
-                      {m.codigo}
-                    </td>
-                    <td class="py-2 px-space-lg font-body-md text-on-surface">{m.nombre}</td>
-                    <td class="py-2 px-space-lg font-body-sm text-secondary">{m.categoria || '—'}</td>
-                    <td class="py-2 px-space-lg font-label-numeric text-label-numeric font-semibold text-right tabular-nums text-on-surface">
-                      {cantidad(m.existencia, m.clase)}
-                    </td>
-                    <td class="py-2 px-space-lg font-body-sm text-secondary">{m.unidad}</td>
-                  </tr>
+                  <span class="text-outline" title="Esta ubicación nunca tuvo este material">·</span>
                 {/if}
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {/if}
-
-      <!--
-        Pie de la custodia de un técnico. En el diseño dice cuándo sincronizó el
-        teléfono y cuántos despachos quedaron sin retorno; ninguno de los dos
-        existe en la API todavía, así que el texto lo dice y no se inventa una
-        hora. «Ajustar saldo» sí existe: es el conteo físico de esa ubicación.
-      -->
-      {#if u.tipo === 'tecnico'}
-        <div class="px-space-lg py-space-sm bg-surface-container-low flex items-center justify-between gap-space-md flex-wrap">
-          <span class="font-body-sm text-body-sm text-secondary" data-sin-dato="sincronizacion-telefono">
-            Última sincronización del teléfono: — · despachos sin retorno registrado: —
-          </span>
-          <div class="flex items-center gap-space-sm">
-            <button
-              type="button"
-              disabled
-              data-sin-dato="historial-de-entregas"
-              class="h-8 px-space-md bg-surface-container-lowest text-outline rounded text-body-sm font-medium shadow-sm"
-              title="Pendiente: todavía no hay una vista de historial de entregas"
-            >
-              Historial de entregas
-            </button>
-            <a
-              href="?ver=conteo&ubicacion={u.id}"
-              class="h-8 px-space-md bg-primary text-on-primary hover:bg-primary-container rounded text-body-sm font-medium transition-colors shadow-sm inline-flex items-center gap-1"
-              title="Un conteo físico de esta custodia: lo contado contra lo que dice el sistema"
-            >
-              <span class="material-symbols-outlined text-[16px]">tune</span>
-              Ajustar saldo
-            </a>
-          </div>
-        </div>
-      {/if}
-    </div>
-  {/each}
-</div>
-
-<!--
-  Pie de la pantalla. En el diseño trae «REFRESH_TICK: 30s» y un «DEPOT_ID», que
-  son de la maqueta: esta pantalla no refresca sola y no hay un id de depósito en
-  el sistema. Queda la parte que sí es verdad.
--->
-<div class="flex flex-col sm:flex-row items-center justify-between text-secondary font-body-sm text-body-sm px-space-xs py-space-sm gap-space-sm">
-  <div class="flex items-center gap-space-sm">
-    <span class="w-2 h-2 rounded-full bg-primary inline-block"></span>
-    <span>
-      Cada existencia se calcula sumando el libro de movimientos: no hay ningún contador
-      guardado.
-    </span>
+              </td>
+            {/each}
+            <td class="py-2 px-space-lg text-right tabular-nums whitespace-nowrap border-l border-surface-container font-bold {f.totalNegativo ? 'text-error' : 'text-on-surface'}">
+              {f.total} <span class="font-normal font-body-sm text-body-sm text-secondary">{f.unidadTotal}</span>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+    {#if tabla.filas.length === 0}
+      <p class="px-space-lg py-space-lg text-center font-body-md text-body-md text-secondary">
+        {busqueda ? `Nada coincide con «${busqueda}».` : 'Nada para mostrar con estos filtros.'}
+      </p>
+    {/if}
   </div>
-  <span class="font-label-code text-label-code" data-sin-dato="ultima-lectura">
-    Leído al abrir la pantalla
-  </span>
-</div>
+  <p class="font-body-sm text-body-sm text-secondary px-space-xs">
+    «·» = esa ubicación nunca tuvo ese material · «0» = lo tuvo y hoy no queda. Cada existencia
+    se calcula sumando el libro de movimientos: no hay ningún contador guardado.
+  </p>
+{:else}
+  <!-- ============ POR UBICACIÓN: una tarjeta por lugar ============ -->
+  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter">
+    {#each bloques as b (b.ubicacion.id)}
+      {@const u = b.ubicacion}
+      {@const enRojo = b.materiales.filter((m) => Number(m.existencia) < 0).length}
+      <article class="bg-surface-container-lowest rounded-xl shadow-sm p-space-md flex flex-col gap-space-sm">
+        <header class="flex items-start justify-between gap-space-sm">
+          <div class="flex items-center gap-space-xs min-w-0">
+            <span class="material-symbols-outlined text-secondary text-[20px]">{ICONO[u.tipo] ?? 'inventory_2'}</span>
+            <div class="min-w-0">
+              <span class="block font-table-header text-table-header uppercase tracking-wider text-secondary">{NOMBRE_TIPO[u.tipo] ?? u.tipo}</span>
+              <h2 class="font-headline-sm text-headline-sm text-on-surface font-semibold truncate">{u.nombre}</h2>
+            </div>
+          </div>
+          {#if enRojo}
+            <span class="px-2 py-0.5 rounded-full bg-error-container text-error font-body-sm text-body-sm font-semibold whitespace-nowrap">{enRojo} en negativo</span>
+          {/if}
+        </header>
+        {#if b.materiales.length === 0}
+          <p class="font-body-sm text-body-sm text-secondary">Nada con estos filtros.</p>
+        {:else}
+          <ul class="flex flex-col">
+            {#each b.materiales as m (m.material_id)}
+              <li class="flex items-center justify-between gap-space-sm py-1.5 border-t border-surface-container first:border-t-0">
+                <span class="font-body-sm text-body-sm text-on-surface truncate">{m.nombre}</span>
+                <span class="font-body-sm text-body-sm tabular-nums whitespace-nowrap {Number(m.existencia) < 0 ? 'text-error font-bold' : Number(m.existencia) === 0 ? 'text-secondary' : 'text-on-surface font-semibold'}">
+                  {cantidad(m.existencia, m.clase)} <span class="font-normal text-secondary">{unidadDe(m.existencia, m.unidad)}</span>
+                </span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if u.tipo === 'tecnico' || u.tipo === 'vehiculo'}
+          <!-- «Ajustar saldo» es el conteo físico de esa ubicación. -->
+          <a href="?ver=conteo&ubicacion={u.id}" class="self-start font-body-sm text-body-sm font-semibold text-primary">
+            Contar lo que tiene →
+          </a>
+        {/if}
+      </article>
+    {/each}
+  </div>
+{/if}
