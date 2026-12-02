@@ -7,6 +7,14 @@ import re
 from typing import Any
 from django.core.exceptions import ValidationError
 
+from campo.services.coincidencia import (
+    MODO_POR_OMISION,
+    MODOS_PERMITIDOS,
+    REFERENCIAS_DIRECTAS,
+    ruta_valida,
+    verificar_coincidencias,
+)
+
 #: Qué se puede pedir como evidencia de un trabajo.
 TIPOS_DE_EVIDENCIA = {"foto", "documento", "firma"}
 
@@ -27,6 +35,13 @@ REGLAS_PERMITIDAS = {
     "max",
     "regex",
     "options",
+    # El dato escrito en campo tiene que ser el mismo con el que se despachó la
+    # orden. `coincide_con` nombra contra qué se compara y `comparacion` cómo se
+    # normalizan las dos puntas. Ver `services/coincidencia.py`: existen para que
+    # la foto de un contrato deje de ser la única prueba de lo que el contrato
+    # dice, sin leer la imagen -- que sería un tercero nuevo, cerrado por §5.
+    "coincide_con",
+    "comparacion",
 }
 
 
@@ -66,6 +81,33 @@ def validar_esquema_plantilla(esquema: dict) -> None:
                 raise ValidationError(
                     f"Regla '{r}' en campo '{cid}' no reconocida. Permitidas: {list(REGLAS_PERMITIDAS)}"
                 )
+
+        # La referencia y el modo se validan ACÁ y no al comparar, porque una
+        # versión publicada es inmutable: publicar es la última oportunidad de
+        # rechazarlos. Una ruta inventada que llegara a producción dejaría la
+        # orden trabada en 'NO_SE_PUEDE_COMPARAR' para siempre, y nadie podría
+        # arreglar la plantilla sin crear una vN+1.
+        if "coincide_con" in reglas:
+            ruta = reglas["coincide_con"]
+            if not ruta_valida(ruta):
+                raise ValidationError(
+                    f"Campo '{cid}': 'coincide_con' nombra '{ruta}', que no es una "
+                    f"referencia resoluble. Válidas: "
+                    f"{sorted(REFERENCIAS_DIRECTAS)} o 'contexto.<clave>'."
+                )
+            modo = reglas.get("comparacion", MODO_POR_OMISION)
+            if modo not in MODOS_PERMITIDOS:
+                raise ValidationError(
+                    f"Campo '{cid}': 'comparacion' pide '{modo}', que no existe. "
+                    f"Permitidas: {sorted(MODOS_PERMITIDOS)}."
+                )
+        elif "comparacion" in reglas:
+            # Un modo sin referencia no compara nada. Callarlo dejaría una
+            # plantilla que parece verificar y no verifica.
+            raise ValidationError(
+                f"Campo '{cid}': declara 'comparacion' sin 'coincide_con'. "
+                f"Un modo de comparación sin referencia no compara nada."
+            )
 
     # Los pasos del protocolo, para poder atar una evidencia a uno de ellos.
     #
@@ -240,6 +282,14 @@ def verificar_checklist_completo(orden) -> list[dict]:
                                               datos_actuales).items():
         errores.append({"codigo": "CAMPO_FALTANTE", "campo_id": cid,
                         "mensaje": mensaje})
+
+    # 1c. Lo escrito tiene que ser el dato con el que se despachó.
+    #
+    # Va en el checklist --y no solo en la escritura de cada campo-- porque la
+    # app guarda campo por campo y la orden puede completarse por otro camino:
+    # una regla que solo corriera al escribir se saltearía con un PATCH que
+    # nunca toque ese campo. Acá es donde '/completar/' pasa o no pasa.
+    errores.extend(verificar_coincidencias(esquema, datos_actuales, orden))
 
     # 2. Verificar evidencias requeridas
     #
