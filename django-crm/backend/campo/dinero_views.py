@@ -26,6 +26,25 @@ class DineroDeLosTecnicosView(APIView):
         return Response(por_tecnico(request.profile.org))
 
 
+class HistorialDeDineroView(APIView):
+    """GET /api/campo/dinero/historial/?desde=AAAA-MM-DD&hasta=AAAA-MM-DD
+
+    Cada dia, cada tecnico: cobrado, entregado y pendiente (02/12/2026). Sin
+    fechas, los ultimos 30 dias de la empresa."""
+
+    permission_classes = [IsCampoAuthenticated]
+
+    def get(self, request):
+        from campo.dinero import RangoInvalido, historial
+
+        _exigir_gestion(request)
+        try:
+            return Response(historial(request.profile.org, request.query_params.get("desde"),
+                                      request.query_params.get("hasta")))
+        except RangoInvalido as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
 class RecibirDineroView(APIView):
     permission_classes = [IsCampoAuthenticated]
 

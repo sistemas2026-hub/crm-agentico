@@ -35,6 +35,29 @@ export async function leerDinero(cookies) {
 }
 
 /**
+ * EL REGISTRO POR DÍA (02/12/2026): «debe quedar guardado el registro de días
+ * anteriores». Cada día, cada técnico: cobrado, entregado y pendiente. Si
+ * falla, lo dice en `error`; nunca una lista vacía que parezca «no hubo nada».
+ * @param {any} cookies
+ * @param {{ desde?: string, hasta?: string }} rango
+ */
+export async function leerHistorialDeDinero(cookies, { desde = '', hasta = '' } = {}) {
+  const q = new URLSearchParams();
+  if (desde) q.set('desde', desde);
+  if (hasta) q.set('hasta', hasta);
+  const ruta = `/campo/dinero/historial/${q.size ? `?${q}` : ''}`;
+  try {
+    const d = await apiRequest(ruta, {}, cookies);
+    return { desde: d?.desde ?? desde, hasta: d?.hasta ?? hasta, dias: d?.dias ?? [], error: '' };
+  } catch (err) {
+    return {
+      desde, hasta, dias: [],
+      error: mensajeDeError(/** @type {any} */ (err), 'No se pudo leer el registro por día.')
+    };
+  }
+}
+
+/**
  * La oficina recibe del técnico el dinero de esas órdenes, con la cifra que
  * mostraba la pantalla: si cambió, el servidor contesta 409 y no recibe nada.
  * @param {any} cookies

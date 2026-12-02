@@ -9,6 +9,7 @@
    */
   import { enhance } from '$app/forms';
   import { AlertTriangle, Banknote, CheckCircle2, Wallet } from '@lucide/svelte';
+  import { nombreDelDia, paraRecibir } from './por-dia.js';
 
   /** @type {{ data: any, form: any }} */
   let { data, form } = $props();
@@ -112,30 +113,67 @@
         </div>
       </div>
 
-      <ul class="ordenes">
-        {#each porRecibir(t) as o (o.orden_id)}
-          <li>
-            <div class="orden-cabeza">
-              <span class="ot">OT-{o.numero}</span>
-              <span class="cliente">{o.cliente}</span>
-              <span class="monto">{plata(o.pendiente)}</span>
+      <!-- SEPARADO POR DÍA (02/12/2026), el más viejo primero: «debe ser
+           separado por día». Cada día con su suma, y se puede recibir solo ese. -->
+      {#each (t.dias ?? [{ fecha: null, ordenes: t.ordenes }]) as d (d.fecha ?? 'sin-fecha')}
+        {@const delDia = paraRecibir(d)}
+        {@const totalDia = delDia.reduce((/** @type {number} */ s, /** @type {any} */ o) => s + o.monto, 0)}
+        {#if delDia.length}
+          {@const clave = `${t.tecnico.id}|${d.fecha}`}
+          <section class="dia-pendiente">
+            <div class="dia-cabeza">
+              <h3>{nombreDelDia(d.fecha)}</h3>
+              <span class="dia-cifra">{plata(totalDia)}</span>
             </div>
-            <div class="conceptos">
-              {#each o.conceptos as c}
-                <span>{c.titulo} <b>{plata(c.valor)}</b></span>
+            <ul class="ordenes">
+              {#each d.ordenes.filter((/** @type {any} */ o) => o.pendiente > 0) as o (o.orden_id)}
+                <li>
+                  <div class="orden-cabeza">
+                    <span class="ot">OT-{o.numero}</span>
+                    <span class="cliente">{o.cliente}</span>
+                    <span class="monto">{plata(o.pendiente)}</span>
+                  </div>
+                  <div class="conceptos">
+                    {#each o.conceptos as c}
+                      <span>{c.titulo} <b>{plata(c.valor)}</b></span>
+                    {/each}
+                    {#if o.entregado > 0}
+                      <span class="ya">ya entregó {plata(o.entregado)} de {plata(o.cobrado)}</span>
+                    {/if}
+                  </div>
+                  <!-- El técnico cambió lo adicional calculado (01/12/2026): cuánto
+                       era y por qué, para leerlo antes de recibir esa plata. -->
+                  {#each o.conceptos.filter((/** @type {any} */ c) => c.nota) as c}
+                    <p class="nota-cobro">{c.titulo}: {c.nota}</p>
+                  {/each}
+                </li>
               {/each}
-              {#if o.entregado > 0}
-                <span class="ya">ya entregó {plata(o.entregado)} de {plata(o.cobrado)}</span>
+            </ul>
+            {#if t.tecnico.id && (t.dias ?? []).length > 1}
+              {#if confirmando === clave}
+                <form method="POST" action="?/recibir" class="confirmar" use:enhance={() => {
+                  enviando = clave;
+                  return async ({ update }) => { await update({ reset: false }); enviando = ''; confirmando = ''; };
+                }}>
+                  <input type="hidden" name="tecnico_id" value={t.tecnico.id} />
+                  <input type="hidden" name="ordenes" value={JSON.stringify(delDia)} />
+                  <p>¿Contaste <b>{plata(totalDia)}</b> de {nombreDelDia(d.fecha).toLowerCase()}?</p>
+                  <div class="botones">
+                    <button type="submit" class="recibir" disabled={enviando === clave}>
+                      {enviando === clave ? 'Guardando…' : 'Sí, lo recibí'}
+                    </button>
+                    <button type="button" class="cancelar" onclick={() => (confirmando = '')}>Cancelar</button>
+                  </div>
+                </form>
+              {:else}
+                <button type="button" class="recibir-dia" onclick={() => (confirmando = clave)}>
+                  Recibir este día ({plata(totalDia)})
+                </button>
               {/if}
-            </div>
-            <!-- El técnico cambió lo adicional calculado (01/12/2026): cuánto
-                 era y por qué, para leerlo antes de recibir esa plata. -->
-            {#each o.conceptos.filter((/** @type {any} */ c) => c.nota) as c}
-              <p class="nota-cobro">{c.titulo}: {c.nota}</p>
-            {/each}
-          </li>
-        {/each}
-      </ul>
+            {/if}
+          </section>
+        {/if}
+      {/each}
 
       {#each deMas(t) as o (o.orden_id)}
         <p class="de-mas">
@@ -169,6 +207,62 @@
       {/if}
     </article>
   {/each}
+
+  <!-- EL REGISTRO DE DÍAS ANTERIORES (02/12/2026): «debe quedar guardado el
+       registro de días anteriores». También los días ya entregados enteros. -->
+  {#if !data.sinPermiso}
+    <section class="registro">
+      <h2>Registro por día</h2>
+      <form method="GET" class="rango">
+        <label>Desde <input type="date" name="desde" value={data.historial?.desde ?? ''} /></label>
+        <label>Hasta <input type="date" name="hasta" value={data.historial?.hasta ?? ''} /></label>
+        <button type="submit" class="cancelar">Ver</button>
+      </form>
+      {#if data.historial?.error}
+        <div class="alerta"><AlertTriangle size={16} /><span>{data.historial.error}</span></div>
+      {:else if !(data.historial?.dias ?? []).length}
+        <p class="meta">No hubo cobros entre esas fechas.</p>
+      {:else}
+        {#each data.historial.dias as d (d.fecha)}
+          <details class="dia">
+            <summary>
+              <span class="dia-nombre">{nombreDelDia(d.fecha)}</span>
+              <span class="dia-totales">
+                Cobrado <b>{plata(d.cobrado)}</b> · Entregado <b>{plata(d.entregado)}</b>
+                {#if d.pendiente > 0}· <span class="falta">Falta {plata(d.pendiente)}</span>{:else}· <span class="completo">Entregado completo</span>{/if}
+              </span>
+            </summary>
+            {#each d.tecnicos as g (g.tecnico.id ?? g.tecnico.nombre)}
+              <div class="dia-tecnico">
+                <div class="dia-tecnico-cabeza">
+                  <b>{g.tecnico.nombre}</b>
+                  <span>{plata(g.cobrado)} cobrado · {plata(g.entregado)} entregado{#if g.pendiente > 0} · falta {plata(g.pendiente)}{/if}</span>
+                </div>
+                <ul class="ordenes">
+                  {#each g.ordenes as o (o.orden_id)}
+                    <li>
+                      <div class="orden-cabeza">
+                        <span class="ot">OT-{o.numero}</span>
+                        <span class="cliente">{o.cliente}</span>
+                        <span class="monto">{plata(o.cobrado)}</span>
+                      </div>
+                      <div class="conceptos">
+                        {#each o.conceptos as c}<span>{c.titulo} <b>{plata(c.valor)}</b></span>{/each}
+                        {#if o.pendiente > 0}<span class="ya">falta entregar {plata(o.pendiente)}</span>{/if}
+                      </div>
+                      {#each o.conceptos.filter((/** @type {any} */ c) => c.nota) as c}
+                        <p class="nota-cobro">{c.titulo}: {c.nota}</p>
+                      {/each}
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/each}
+          </details>
+        {/each}
+      {/if}
+    </section>
+  {/if}
 
   {#if (data.ultimas ?? []).length}
     <section class="historial">
@@ -249,6 +343,32 @@
   }
   button:disabled { opacity: .6; cursor: default; }
   button:focus-visible, a:focus-visible { outline: 2px solid var(--v2-ember); outline-offset: 2px; }
+
+  .dia-pendiente { display: flex; flex-direction: column; gap: 6px; }
+  .dia-cabeza { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .dia-cabeza h3 { margin: 0; font-size: .92rem; font-weight: 650; color: var(--v2-ink); }
+  .dia-cifra { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .recibir-dia {
+    align-self: flex-start; font: inherit; font-size: .86rem; font-weight: 600; border-radius: 8px;
+    padding: 6px 12px; cursor: pointer; background: var(--v2-card); color: var(--v2-moss);
+    border: 1px solid color-mix(in srgb, var(--v2-moss) 45%, var(--v2-card));
+  }
+
+  .registro { display: flex; flex-direction: column; gap: 8px; }
+  .registro h2 { font-size: 1rem; margin: 8px 0 0; }
+  .rango { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; font-size: .85rem; color: var(--v2-slate); }
+  .rango label { display: flex; flex-direction: column; gap: 3px; }
+  .rango input { font: inherit; padding: 6px 8px; border: 1px solid var(--v2-line-strong); border-radius: 7px; background: var(--v2-card); color: var(--v2-ink); }
+  .dia { background: var(--v2-card); border: 1px solid var(--v2-line); border-radius: 10px; padding: 10px 14px; }
+  .dia summary { cursor: pointer; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+  .dia-nombre { font-weight: 650; }
+  .dia-totales { font-size: .85rem; color: var(--v2-slate); font-variant-numeric: tabular-nums; }
+  .dia-totales b { color: var(--v2-ink); font-weight: 600; }
+  .falta { color: var(--v2-clay); font-weight: 600; }
+  .completo { color: var(--v2-moss); font-weight: 600; }
+  .dia-tecnico { margin-top: 10px; }
+  .dia-tecnico-cabeza { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: .9rem; }
+  .dia-tecnico-cabeza span { color: var(--v2-slate); font-size: .84rem; font-variant-numeric: tabular-nums; }
 
   .historial h2 { font-size: 1rem; margin: 8px 0; }
   table { width: 100%; border-collapse: collapse; font-size: .85rem; }

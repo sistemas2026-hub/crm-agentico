@@ -2420,3 +2420,20 @@ Y el revisor de PII: sin bloqueantes. El camino manda al modelo **menos** que el
 - La migración 0071 copia la regla simple de la 0070 como un tramo, para la que ya tuviera precio. Las dos columnas viejas se conservan y se escriben con el primer tramo, pero no se leen: borrarlas haría caer el código viejo durante el despliegue.
 - La app muestra una fila por tramo con metros cobrados («20 m de cable (desde 30 m)»). El editor tiene «+ Agregar tramo» y el ejemplo recorre todos los tramos.
 - **VERIFICADO:** las mismas cinco cuentas por tramos (60, 45, 50 y 30 m, y 3 puntos con 60 m) dan igual en el servidor (`test_b2`), la app y el editor web. Hay pruebas de tramos desordenados, repetidos, más de 5, sin cable, y de la migración. En total: servidor 104, app 31 y web 35 en verde, `makemigrations --check` limpio y `vite build` compila. Hice que cada tramo cobrara todos los metros sin su tope, sobre una copia, en el servidor y en la app: las pruebas lo detectan en los dos.
+
+### 8.56 DECISIÓN — El dinero de los técnicos se ve por día, y los días anteriores quedan en un registro (02/12/2026)
+
+**El origen.** Con el cobro de TV ya desplegado, el usuario: *«en la parte de dinero del técnico debe ser separado por día y debe quedar guardado el registro de días anteriores»*. La pantalla Dinero mostraba lo pendiente de cada técnico todo junto, y de lo ya recibido solo las últimas 20 entregas. Lo cobrado y lo entregado nunca se borraban, pero un día ya entregado dejaba de verse.
+
+**Qué se decidió.**
+
+1. **El día de un cobro es el día en que el técnico estuvo en la casa, en la zona de la EMPRESA** (`common.org_time.resolve_timezone_name`, la misma que decide el «hoy» del resto del sistema). Sale de cuándo terminó en campo y, si no consta, de cuándo se cerró, se empezó, estaba programada o se creó. **Nunca de `updated_at`**: cualquier edición posterior movería el cobro de día.
+2. **Lo que se debe va separado por día, el más viejo primero**, con la suma de cada día y un botón «Recibir este día» cuando hay más de uno. «Recibí todo» sigue. Recibir un día usa la misma ruta y la misma regla: se recibe la cifra que se ve, y si cambió no se recibe nada.
+3. **El registro por día** (`GET /api/campo/dinero/historial/`, solo gestión) muestra cada día y cada técnico, con lo cobrado, lo entregado y lo que falta, **también los días ya entregados enteros**. Sin fechas son los últimos 30 días; se elige un rango de hasta 92. Sin ese tope, «desde 2020» recorrería todas las órdenes con dinero en cada carga.
+4. **No se guarda nada nuevo, y es a propósito.** Lo cobrado ya vive en cada orden, y cada entrega es una fila que no se edita ni se borra (`EntregaDeDinero`). Un resumen guardado aparte podría quedar distinto de esas dos cosas; calculado, no puede. Si el técnico corrige una cifra después, el día lo muestra: cobrado nuevo contra entregado viejo.
+
+**VERIFICADO (02/12/2026):**
+- backend contra PostgreSQL real: `test_dinero_por_dia` (el día de la empresa contra UTC con la misma orden; de dónde sale el día y que una edición no lo mueve; separado por día con su suma; recibir un día deja los otros; un día entregado sigue en el registro; el rango, sus topes y por HTTP solo gestión). Junto con `test_dinero_de_los_tecnicos` y `test_cobro_de_tv`: 78 en verde;
+- web: la carga pide el registro con el rango de la dirección, y si el registro falla lo dice sin tapar lo que se debe; el nombre del día no se corre por la zona del navegador.
+
+**NO VERIFICADO:** la pantalla en un navegador.
