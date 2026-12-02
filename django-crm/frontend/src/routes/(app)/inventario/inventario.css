@@ -168,6 +168,10 @@
 .inv .bg-primary-fixed { background-color: var(--inv-primary-fixed); }
 .inv .bg-primary-fixed\/20 { background-color: color-mix(in srgb, var(--inv-primary-fixed) 20%, transparent); }
 .inv .bg-primary-fixed\/40 { background-color: color-mix(in srgb, var(--inv-primary-fixed) 40%, transparent); }
+/* tertiary-container con opacidad: Conteo físico, Compras y Despachar los usaban sin que existieran (02/12/2026). */
+.inv .bg-tertiary-container\/10 { background-color: color-mix(in srgb, var(--inv-tertiary-container) 10%, transparent); }
+.inv .bg-tertiary-container\/20 { background-color: color-mix(in srgb, var(--inv-tertiary-container) 20%, transparent); }
+.inv .bg-tertiary-container\/40 { background-color: color-mix(in srgb, var(--inv-tertiary-container) 40%, transparent); }
 .inv .bg-secondary { background-color: var(--inv-secondary); }
 .inv .bg-secondary-container { background-color: var(--inv-secondary-container); }
 .inv .bg-secondary-fixed { background-color: var(--inv-secondary-fixed); }

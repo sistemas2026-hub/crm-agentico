@@ -19,7 +19,8 @@
    *
    * LO QUE EL DISEÑO PIDE Y NO EXISTE
    * El legajo y el vehículo del técnico, el último arqueo, «imprimir remito» y
-   * «omitir serie en conflicto». Los tres primeros quedan con `—`; el cuarto no
+   * «omitir serie en conflicto». Los tres primeros mostraban `—` y desde el
+   * 02/12/2026 no se muestran: un campo que nunca tiene dato es ruido. El cuarto no
    * se pone: sería un botón que promete saltear la única validación que protege de
    * entregar dos veces el mismo aparato.
    */
@@ -356,7 +357,42 @@
   });
 
   //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
-  import { cantidad } from './cantidad.js';
+  import { cantidad, unidadDe } from './cantidad.js';
+  import { porQueNoSePuede, revisarLineas } from './despacho.js';
+
+  /* SI ALCANZA, AL LADO DE CADA LÍNEA (02/12/2026). Ver `despacho.js`: suma
+     las líneas del mismo material y dice qué hacer cuando no alcanza. El
+     botón «Despachar» dice por qué no se puede, en vez de enterarse con el
+     rechazo del servidor. */
+  let revision = $derived(revisarLineas(lineas, materialDe, (c) => disponible(c, origen)));
+  let bloqueo = $derived(porQueNoSePuede(revision, lineas));
+
+  /** «Llevar lo que hay»: la línea pasa a pedir lo que la bodega puede dar. */
+  function llevar(/** @type {number} */ n, /** @type {number} */ cuanto) {
+    lineas = lineas.map((l) => (l.n === n ? { ...l, cantidad: String(cuanto) } : l));
+  }
+
+  /** Lo que el técnico YA tiene de lo que se le está por despachar. Lo que la
+   *  plantilla ya descontó no se repite: ese aviso está arriba, con sus números. */
+  let yaLleva = $derived(
+    (custodia?.materiales ?? []).filter(
+      (/** @type {any} */ m) =>
+        Number(m.existencia) > 0 &&
+        lineas.some((l) => l.material === m.codigo) &&
+        !loQueYaTenia.some((d) => d.material === m.codigo)
+    )
+  );
+  /** Lo que tiene encima: los negativos primero (son lo que hay que mirar),
+   *  después por nombre. Por cantidad no: mezclaría metros con unidades. */
+  let loQueTiene = $derived(
+    [...(custodia?.materiales ?? [])]
+      .filter((/** @type {any} */ m) => Number(m.existencia) !== 0)
+      .sort(
+        (/** @type {any} */ a, /** @type {any} */ b) =>
+          Number(Number(b.existencia) < 0) - Number(Number(a.existencia) < 0) ||
+          String(a.nombre).localeCompare(String(b.nombre), 'es')
+      )
+  );
 
   const ICONO_CLASE = { consumible: 'join_inner', bobina: 'cable', serializado: 'router' };
 </script>
@@ -375,22 +411,9 @@
       </p>
     </div>
   </div>
-  <!-- El último despacho no está en la API: no hay lista de despachos todavía. -->
-  <div class="flex items-center gap-space-sm bg-surface-container-low px-space-md py-space-xs rounded-lg" data-sin-dato="ultimo-despacho">
-    <span class="material-symbols-outlined text-[18px] text-secondary">history</span>
-    <div class="flex flex-col">
-      <span class="font-table-header text-table-header text-secondary uppercase">Último despacho</span>
-      <!--
-        El historial de despachos no esta en la API, asi que fuera de esta
-        sesion no hay nada que mostrar y el guion lo dice. Lo que SI se sabe es
-        el que acaba de hacerse, y era justo el que faltaba: despues de
-        despachar la pantalla no mostraba ninguna señal de que algo ocurrio.
-      -->
-      <span class="font-label-code text-label-code text-on-surface">
-        {form?.hecho ? String(form.hecho).replace('Despachado. Acta: ', '') : '—'}
-      </span>
-    </div>
-  </div>
+  <!-- 02/12/2026: el recuadro «Último despacho —» se fue. Fuera de esta sesión
+       no tenía dato nunca; el despacho que acaba de hacerse ya lo dice el aviso
+       de resultado, justo abajo. -->
 </div>
 
 <!-- ============ RESULTADO ============ -->
@@ -407,16 +430,6 @@
         </p>
       </div>
     </div>
-    <button
-      type="button"
-      disabled
-      data-sin-dato="imprimir-remito"
-      class="h-8 px-space-md bg-surface-container-lowest text-outline font-body-sm text-body-sm rounded font-medium shadow-sm inline-flex items-center gap-1"
-      title="Pendiente: todavía no hay un remito imprimible"
-    >
-      <span class="material-symbols-outlined text-[16px]">print</span>
-      <span>Imprimir remito</span>
-    </button>
   </div>
 {/if}
 
@@ -710,6 +723,7 @@
             {#each lineas as linea (linea.n)}
               {@const m = materialDe(linea.material)}
               {@const disp = linea.material ? disponible(linea.material, origen) : null}
+              {@const rev = revision.get(linea.n)}
               <tr class="hover:bg-surface-container-low/60 transition-colors">
                 <td class="py-3 px-space-md">
                   <select
@@ -811,29 +825,27 @@
                 </td>
 
                 <td class="py-3 px-space-md text-right">
-                  <div class="flex flex-col items-end">
-                    {#if !linea.material}
+                  <div class="flex flex-col items-end gap-1">
+                    {#if !linea.material || !rev || rev.estado === 'vacia'}
                       <span class="font-body-sm text-body-sm text-secondary">—</span>
-                    {:else if disp === null}
-                      <!-- Nunca tuvo movimientos acá: no es «cero», es «no hay registro». -->
-                      <span class="font-body-sm text-body-sm text-tertiary">
-                        sin movimientos en esta bodega
+                    {:else if rev.estado === 'alcanza'}
+                      <span class="font-body-sm text-body-sm text-primary font-semibold">{rev.texto}</span>
+                      <span class="font-body-sm text-body-sm text-secondary">
+                        en {nombreOrigen}: {cantidad(disp?.existencia, disp?.clase)} {unidadDe(disp?.existencia, disp?.unidad)}
                       </span>
-                    {:else}
-                      <span class="font-label-numeric text-body-md text-on-surface font-medium tabular-nums">
-                        {cantidad(disp.existencia, disp.clase)} {disp.unidad}
-                      </span>
-                      {#if Number(disp.existencia) > 0}
-                        <span class="font-body-sm text-body-sm text-primary flex items-center gap-0.5">
-                          <span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
-                          {nombreOrigen}
-                        </span>
-                      {:else}
-                        <span class="font-body-sm text-body-sm text-error flex items-center gap-0.5">
-                          <span class="w-1.5 h-1.5 rounded-full bg-error"></span>
-                          no queda en {nombreOrigen}
-                        </span>
+                    {:else if rev.estado === 'falta'}
+                      <span class="font-body-sm text-body-sm text-tertiary font-semibold">{rev.texto}</span>
+                      {#if rev.puedeLlevar}
+                        <button
+                          type="button"
+                          onclick={() => llevar(linea.n, rev.puedeLlevar)}
+                          class="h-7 px-2.5 rounded bg-surface-container-lowest shadow-sm font-body-sm text-body-sm font-semibold text-tertiary"
+                        >Llevar {cantidad(rev.puedeLlevar, disp?.clase)}</button>
                       {/if}
+                    {:else}
+                      <!-- no_queda / sin_registro: no se puede despachar de acá. -->
+                      <span class="font-body-sm text-body-sm text-error font-semibold">{rev.texto}</span>
+                      <a href="?ver=existencias" class="font-body-sm text-body-sm text-primary">¿Dónde hay?</a>
                     {/if}
                   </div>
                 </td>
@@ -872,11 +884,18 @@
 
     <!-- Acción principal -->
     <div class="flex flex-wrap items-center justify-between gap-space-md p-space-md bg-surface-container-lowest rounded-xl shadow-sm">
-      <div class="flex items-center gap-space-sm text-secondary">
-        <span class="material-symbols-outlined text-[18px] text-primary">info</span>
-        <span class="font-body-sm text-body-sm">
-          Es el único acto que el sistema puede negar: el material todavía no salió.
-        </span>
+      <div class="flex items-center gap-space-sm flex-1 min-w-[260px]">
+        {#if bloqueo}
+          <span class="material-symbols-outlined text-[18px] text-tertiary">pending_actions</span>
+          <span class="font-body-sm text-body-sm text-on-surface">
+            {bloqueo} Si acaba de entrar material, recargá la página.
+          </span>
+        {:else}
+          <span class="material-symbols-outlined text-[18px] text-primary">info</span>
+          <span class="font-body-sm text-body-sm text-secondary">
+            Nada sale de la bodega hasta despachar: el acta y los movimientos se escriben juntos.
+          </span>
+        {/if}
       </div>
       <!--
         GUARDAR NO ES DESPACHAR, y los dos botones tienen que verse distinto.
@@ -893,7 +912,8 @@
       </button>
       <button
         type="submit"
-        class="h-10 px-space-xl bg-primary-container hover:bg-primary text-on-primary font-headline-sm text-body-md font-medium rounded-lg shadow-sm transition-all flex items-center gap-space-xs"
+        disabled={Boolean(bloqueo)}
+        class="h-10 px-space-xl bg-primary-container hover:bg-primary text-on-primary font-headline-sm text-body-md font-medium rounded-lg shadow-sm transition-all flex items-center gap-space-xs disabled:opacity-40 disabled:cursor-not-allowed"
       >
         <span class="material-symbols-outlined text-[20px]">send_and_archive</span>
         <span>Despachar</span>
@@ -919,42 +939,47 @@
           <span class="font-headline-sm text-body-md text-on-surface font-semibold truncate">
             {persona?.nombre ?? 'Sin técnico elegido'}
           </span>
-          <!-- Legajo y vehículo: el diseño los pide, el sistema no los guarda. -->
-          <span class="font-label-code text-label-code text-secondary truncate" data-sin-dato="legajo-y-vehiculo">
-            Legajo — · vehículo —
+          <!-- 02/12/2026: «Legajo — · vehículo —» y «Último arqueo —» se fueron:
+               el sistema no los guarda y nunca tuvieron dato. Lo que sí sabe
+               es lo que tiene encima, y eso va abajo. -->
+          <span class="font-body-sm text-body-sm text-secondary">
+            {#if custodia}
+              {enPosesion.serializados.length} {enPosesion.serializados.length === 1 ? 'equipo' : 'equipos'} con serie ·
+              {loQueTiene.length} {loQueTiene.length === 1 ? 'material' : 'materiales'}
+            {:else}
+              Sin material encima
+            {/if}
           </span>
         </div>
       </div>
 
-      <div class="p-space-md bg-surface-container-low rounded-lg flex flex-col gap-space-xs">
-        <div class="flex justify-between items-center gap-space-sm text-body-sm">
-          <span class="text-secondary font-body-sm">Equipos con serie en su poder:</span>
-          <span class="font-label-numeric text-body-sm font-semibold text-on-surface">
-            {custodia ? enPosesion.serializados.length : '—'}
-          </span>
-        </div>
-        <div class="flex justify-between items-center gap-space-sm text-body-sm">
-          <span class="text-secondary font-body-sm">Bobinas asignadas:</span>
-          <span class="font-label-numeric text-body-sm font-semibold text-on-surface">
-            {#if !custodia}
-              —
-            {:else if enPosesion.bobinas.length === 0}
-              0
-            {:else}
-              {enPosesion.bobinas.length}
-              <span class="font-body-sm text-secondary font-normal">
-                ({enPosesion.bobinas
-                  .map((/** @type {any} */ b) => `${cantidad(b.existencia, b.clase)} ${b.unidad}`)
-                  .join(' · ')})
+      {#if loQueTiene.length}
+        <ul class="flex flex-col">
+          {#each loQueTiene.slice(0, 6) as m (m.material_id)}
+            <li class="flex items-center justify-between gap-space-sm py-1.5 border-t border-surface-container first:border-t-0">
+              <span class="font-body-sm text-body-sm text-on-surface truncate">{m.nombre}</span>
+              <span class="font-body-sm text-body-sm tabular-nums whitespace-nowrap {Number(m.existencia) < 0 ? 'text-error font-bold' : 'text-on-surface font-semibold'}">
+                {cantidad(m.existencia, m.clase)} <span class="font-normal text-secondary">{unidadDe(m.existencia, m.unidad)}</span>
               </span>
-            {/if}
+            </li>
+          {/each}
+        </ul>
+        {#if loQueTiene.length > 6}
+          <span class="font-body-sm text-body-sm text-secondary">y {loQueTiene.length - 6} más</span>
+        {/if}
+      {/if}
+
+      {#if yaLleva.length}
+        <!-- Lo que ya tiene de lo que se le está por dar: quizás no hace falta. -->
+        <div class="bg-tertiary-container/20 p-space-sm rounded flex items-start gap-1.5">
+          <span class="material-symbols-outlined text-tertiary text-[16px] shrink-0">info</span>
+          <span class="font-body-sm text-body-sm text-on-surface leading-tight">
+            Ya lleva
+            {#each yaLleva as m, i (m.material_id)}{i ? ', ' : ''}<b>{cantidad(m.existencia, m.clase)} {unidadDe(m.existencia, m.unidad)} de {m.nombre}</b>{/each}:
+            quizás no hace falta darle tanto.
           </span>
         </div>
-        <div class="flex justify-between items-center gap-space-sm text-body-sm" data-sin-dato="ultimo-arqueo">
-          <span class="text-secondary font-body-sm">Último arqueo verificado:</span>
-          <span class="font-label-numeric text-body-sm text-on-surface">—</span>
-        </div>
-      </div>
+      {/if}
 
       {#if custodia && custodia.materiales.some((/** @type {any} */ m) => Number(m.existencia) < 0)}
         <div class="bg-error-container/30 p-space-sm rounded flex items-start gap-1.5">
