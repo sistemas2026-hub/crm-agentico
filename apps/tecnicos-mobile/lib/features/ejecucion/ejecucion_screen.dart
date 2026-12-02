@@ -961,6 +961,22 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     return salida;
   }
 
+  /// Lo adicional de TV (01/12/2026): las claves `_tv_*`, JUNTAS, porque el
+  /// servidor las exige en un solo envío. Sin señal quedan en la cola, como
+  /// cualquier dato de la orden.
+  Future<void> _guardarCobroDeTv(Map<String, dynamic> valores) async {
+    if (_orgId == null || _profileId == null) return;
+    _valoresFormulario.addAll(valores);
+    await _fuente.guardarCampos(
+      orgId: _orgId!,
+      profileId: _profileId!,
+      ordenId: widget.ordenId,
+      valores: valores,
+    );
+    _fuente.refrescarResumen();
+    _triggerSavedBanner();
+  }
+
   /// Registra de una vez lo precargado: un consumo por material, cada uno con
   /// su clave, igual que si se hubieran agregado de a uno.
   Future<void> _registrarPrecargado(List<LineaDeConsumo> lineas) async {
@@ -1339,6 +1355,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
               config: _puntosDeTv!,
               kit: _kit,
               alRegistrar: _registrarPrecargado,
+              alCobrar: _guardarCobroDeTv,
             ),
           if (_materialesUsados.isEmpty && _precargadoPendiente.isEmpty)
             Text(

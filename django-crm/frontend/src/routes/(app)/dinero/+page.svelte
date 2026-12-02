@@ -128,6 +128,11 @@
                 <span class="ya">ya entregó {plata(o.entregado)} de {plata(o.cobrado)}</span>
               {/if}
             </div>
+            <!-- El técnico cambió lo adicional calculado (01/12/2026): cuánto
+                 era y por qué, para leerlo antes de recibir esa plata. -->
+            {#each o.conceptos.filter((/** @type {any} */ c) => c.nota) as c}
+              <p class="nota-cobro">{c.titulo}: {c.nota}</p>
+            {/each}
           </li>
         {/each}
       </ul>
@@ -224,6 +229,7 @@
   .conceptos { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .83rem; color: var(--v2-slate); }
   .conceptos b { color: var(--v2-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
   .ya { color: var(--v2-clay); }
+  .nota-cobro { margin: 2px 0 0; font-size: .83rem; color: var(--v2-clay); overflow-wrap: anywhere; }
   .de-mas { display: flex; gap: 7px; align-items: flex-start; margin: 0; font-size: .83rem; color: var(--v2-clay); }
 
   .confirmar {

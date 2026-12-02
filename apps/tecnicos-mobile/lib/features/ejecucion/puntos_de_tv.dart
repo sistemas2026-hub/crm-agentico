@@ -67,6 +67,96 @@ List<MaterialDeLaCuenta> spliteresDe(Map<String, dynamic> config) {
   return s;
 }
 
+// =============================================================================
+//  LO ADICIONAL QUE SE COBRA (01/12/2026)
+// =============================================================================
+//  El usuario: «que calcule automático los gastos adicionales como puntos de
+//  tv y metraje extra de cable coaxial»; «el sistema le muestra al técnico y
+//  él confirma si es correcto; si no, se pide el correcto con su
+//  explicación». La tarifa llega con la orden (`tipo.puntos_de_tv.cobro`), y
+//  es la MISMA cuenta que `calcular` en `campo/puntos_de_tv.py`.
+
+/// Las claves del cobro en los datos de la orden. Viajan juntas.
+const String claveTvPuntos = '_tv_puntos';
+const String claveTvMetros = '_tv_metros';
+const String claveTvCalculado = '_tv_calculado';
+const String claveTvAdicional = '_tv_adicional';
+const String claveTvExplicacion = '_tv_explicacion';
+
+/// Lo que el servidor exige para un valor distinto del calculado.
+const int minimoDeLaExplicacion = 5;
+const int maximoDeLaExplicacion = 300;
+
+class CobroDeTv {
+  const CobroDeTv({
+    required this.etiqueta,
+    required this.puntosAdicionales,
+    required this.precioPunto,
+    required this.metrosAdicionales,
+    required this.precioMetro,
+  });
+
+  final String etiqueta;
+  final int puntosAdicionales;
+  final double precioPunto;
+  final double metrosAdicionales;
+  final double precioMetro;
+
+  /// En pesos, redondeado a centavos (lo que guarda el servidor).
+  double get total =>
+      ((puntosAdicionales * precioPunto + metrosAdicionales * precioMetro) * 100).round() / 100;
+}
+
+double _real(dynamic v) => double.tryParse('${v ?? ''}') ?? 0;
+
+/// Lo adicional de [puntos] puntos y [metros] metros de cable de la empresa,
+/// o `null` si la empresa no cobra nada adicional en este trabajo.
+CobroDeTv? cobroDeTv({
+  required Map<String, dynamic> config,
+  required int puntos,
+  required double metros,
+}) {
+  final dynamic c = config['cobro'];
+  if (c is! Map) return null;
+  final double precioPunto = _real(c['precio_punto_adicional']);
+  final double precioMetro = _real(c['precio_metro_adicional']);
+  if (precioPunto <= 0 && precioMetro <= 0) return null;
+  final int extraPuntos = puntos - _entero(c['puntos_incluidos'], 1);
+  final double extraMetros = metros - _real(c['metros_incluidos']);
+  return CobroDeTv(
+    etiqueta: (c['etiqueta'] ?? '').toString().trim().isEmpty
+        ? 'Adicional'
+        : c['etiqueta'].toString().trim(),
+    puntosAdicionales: extraPuntos > 0 ? extraPuntos : 0,
+    precioPunto: precioPunto,
+    metrosAdicionales: extraMetros > 0 ? extraMetros : 0,
+    precioMetro: precioMetro,
+  );
+}
+
+/// Plata como se escribe acá: «50.000» es cincuenta mil, «1,5» uno y medio.
+/// `null` si no es un número positivo.
+double? leerPlata(String texto) {
+  String t = texto.trim().replaceAll(r'$', '').replaceAll(' ', '');
+  if (t.isEmpty) return null;
+  if (RegExp(r'^\d{1,3}(\.\d{3})+$').hasMatch(t)) t = t.replaceAll('.', '');
+  final double? v = double.tryParse(t.replaceAll(',', '.'));
+  return (v == null || v.isNaN || v.isInfinite || v < 0) ? null : v;
+}
+
+/// «$62.500», con punto de miles.
+String pesos(double v) {
+  final double redondo = (v * 100).round() / 100;
+  final int entero = redondo.truncate();
+  final String miles = entero.toString().replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'), (Match m) => '.');
+  final int centavos = ((redondo - entero) * 100).round();
+  return '\$$miles${centavos == 0 ? '' : ',${centavos.toString().padLeft(2, '0')}'}';
+}
+
+/// Un número para el JSON: entero si no tiene decimales.
+num paraEnviar(double v) => v == v.roundToDouble() ? v.toInt() : v;
+
 /// Cuánto lleva [puntos] puntos de TV, con el kit del técnico delante.
 CuentaDeTv cuentaDeTv({
   required Map<String, dynamic> config,

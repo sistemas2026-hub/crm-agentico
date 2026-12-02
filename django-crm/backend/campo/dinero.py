@@ -114,20 +114,53 @@ def _versiones_con_dinero(org) -> dict:
     return salida
 
 
+def _etiquetas_de_tv(org) -> dict:
+    """{work_type_id: etiqueta} de lo adicional de TV de cada tipo de trabajo."""
+    from campo.models import PuntosDeTv
+    from campo.puntos_de_tv import ETIQUETA_POR_DEFECTO
+
+    return {c["work_type_id"]: c["cobro_etiqueta"] or ETIQUETA_POR_DEFECTO
+            for c in PuntosDeTv.objects.filter(org=org).values("work_type_id", "cobro_etiqueta")}
+
+
+def _concepto_de_tv(datos: dict, etiqueta: str) -> dict | None:
+    """Lo adicional de TV de una orden, como concepto con SU etiqueta
+    (01/12/2026: «valor instalacion y adicional»). Si el tecnico cambio el
+    valor calculado, la nota dice cuanto era y por que se cambio: es lo que la
+    oficina tiene que poder leer al recibir esa plata."""
+    from campo import puntos_de_tv as TV
+
+    valor = _monto(datos.get(TV.ADICIONAL))
+    if valor <= 0:
+        return None
+    concepto = {"titulo": etiqueta, "valor": valor}
+    calculado = _monto(datos.get(TV.CALCULADO))
+    if TV.CALCULADO in datos and calculado != valor:
+        concepto["nota"] = (f"Calculado ${_numero(calculado):,}".replace(",", ".")
+                            + f": {str(datos.get(TV.EXPLICACION) or '').strip()}")
+    return concepto
+
+
 def _cuentas(org, ordenes=None) -> list[dict]:
     """Cada orden con dinero cobrado: sus conceptos, lo cobrado, lo entregado
     y lo pendiente. Si `ordenes` viene, solo esas (ya bloqueadas)."""
-    from django.db.models import Sum
+    from django.db.models import Q, Sum
 
+    from campo import puntos_de_tv as TV
     from campo.models import OrdenTrabajo
 
     versiones = _versiones_con_dinero(org)
-    if not versiones:
+    etiquetas_tv = _etiquetas_de_tv(org)
+    if not versiones and not etiquetas_tv:
         return []
     if ordenes is None:
+        #  Las de una plantilla con dinero, y las que cobraron lo adicional de
+        #  TV aunque su plantilla no tenga ningun campo de dinero.
         ordenes = (OrdenTrabajo.objects
-                   .filter(org=org, tipo_trabajo_version_id__in=list(versiones))
+                   .filter(Q(tipo_trabajo_version_id__in=list(versiones))
+                           | Q(datos__has_key=TV.ADICIONAL), org=org)
                    .exclude(estado_operativo=OrdenTrabajo.CANCELADA)
+                   .select_related("tipo_trabajo_version")
                    .prefetch_related("asignaciones__profile__user"))
     entregado = {f["orden_id"]: f["total"] or Decimal(0) for f in (
         EntregaDeDinero.objects.filter(org=org, orden__in=[o.id for o in ordenes])
@@ -138,6 +171,10 @@ def _cuentas(org, ordenes=None) -> list[dict]:
         datos = o.datos or {}
         conceptos = [{"titulo": c["titulo"], "valor": _monto(datos.get(c["id"]))} for c in campos]
         conceptos = [c for c in conceptos if c["valor"] > 0]
+        tv = _concepto_de_tv(datos, etiquetas_tv.get(
+            getattr(o.tipo_trabajo_version, "work_type_id", None), TV.ETIQUETA_POR_DEFECTO))
+        if tv is not None:
+            conceptos.append(tv)
         cobrado = sum((c["valor"] for c in conceptos), Decimal(0))
         ya = entregado.get(o.id, Decimal(0))
         if cobrado == 0 and ya == 0:
@@ -165,7 +202,9 @@ def por_tecnico(org) -> dict:
         g["pendiente"] += c["pendiente"]
         g["ordenes"].append({
             "orden_id": str(o.id), "numero": o.numero, "cliente": o.cliente_nombre or "",
-            "conceptos": [{"titulo": x["titulo"], "valor": _numero(x["valor"])} for x in c["conceptos"]],
+            "conceptos": [{"titulo": x["titulo"], "valor": _numero(x["valor"]),
+                           **({"nota": x["nota"]} if x.get("nota") else {})}
+                          for x in c["conceptos"]],
             "cobrado": _numero(c["cobrado"]), "entregado": _numero(c["entregado"]),
             "pendiente": _numero(c["pendiente"]),
             "actualizada_en": o.updated_at.isoformat() if o.updated_at else None,
@@ -181,8 +220,16 @@ def por_tecnico(org) -> dict:
         "recibido_en": e.recibido_en.isoformat(),
     } for e in (EntregaDeDinero.objects.filter(org=org)
                 .select_related("orden", "tecnico__user", "recibido_por__user")[:20])]
-    return {"configurado": bool(_versiones_con_dinero(org)), "tecnicos": tecnicos,
+    return {"configurado": bool(_versiones_con_dinero(org)) or _cobra_tv(org), "tecnicos": tecnicos,
             "ultimas": ultimas}
+
+
+def _cobra_tv(org) -> bool:
+    from campo.models import PuntosDeTv
+
+    return (PuntosDeTv.objects.filter(org=org)
+            .filter(models.Q(precio_punto_adicional__gt=0) | models.Q(precio_metro_adicional__gt=0))
+            .exists())
 
 
 def recibir(org, recibido_por, tecnico_id: str, ordenes: list) -> list[EntregaDeDinero]:

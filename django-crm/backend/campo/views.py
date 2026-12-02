@@ -881,7 +881,18 @@ class GuardarDatosTrabajoView(APIView):
 
             # Validar campos contra la plantilla inmutable
             esquema = orden_fresca.tipo_trabajo_version.esquema
-            valores_limpios, errores = validar_campos_tecnicos(esquema, nuevos_valores)
+            #  EL COBRO DE TV (01/12/2026) no es un dato de la plantilla: sus
+            #  claves `_tv_*` se validan con su propia regla (valor distinto
+            #  del calculado = con explicacion). Ver `campo/puntos_de_tv.py`.
+            from campo import puntos_de_tv
+            de_la_plantilla, del_cobro = puntos_de_tv.separar(nuevos_valores)
+            valores_limpios, errores = validar_campos_tecnicos(esquema, de_la_plantilla)
+            if del_cobro:
+                try:
+                    valores_limpios.update(puntos_de_tv.validar_cobro(
+                        orden_fresca.org, orden_fresca.tipo_trabajo_version.work_type, del_cobro))
+                except puntos_de_tv.CobroInvalido as e:
+                    errores[puntos_de_tv.ADICIONAL] = str(e)
             if errores:
                 return Response(
                     {"guardado": False, "errores": errores},

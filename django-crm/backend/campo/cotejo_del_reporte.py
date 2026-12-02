@@ -179,8 +179,16 @@ def cotejar(orden) -> dict:
     #  `solucion`: «que encontro» es a veces lo unico que contradice el
     #  ticket, y en el caso del 12/11 era exactamente ahi donde estaba
     #  («fibra partida» contra «el equipo esta en linea»).
+    #
+    #  MENOS LO QUE SE COBRO (01/12/2026): las claves `_tv_*` del cobro de TV
+    #  son plata y una explicacion en texto libre sobre lo que se negocio con
+    #  el cliente. No responden a «¿lo que hizo atiende al ticket?» --el
+    #  material de TV ya va como consumo-- y la explicacion iria al modelo sin
+    #  redactar (revisor de PII, 01/12/2026). Ver `campo/puntos_de_tv.py`.
+    from campo.puntos_de_tv import PREFIJO as COBRO_DE_TV
     que_hizo = "\n".join(f"{k}: {v}" for k, v in sorted(escrito.items())
-                         if isinstance(v, (str, int, float)) and str(v).strip())
+                         if not str(k).startswith(COBRO_DE_TV)
+                         and isinstance(v, (str, int, float)) and str(v).strip())
 
     base, cabeceras = _motor()
     try:

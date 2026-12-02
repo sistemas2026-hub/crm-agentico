@@ -1122,6 +1122,18 @@ class PuntosDeTv(BaseModel):
     #  `[{"codigo": "SPL2", "salidas": 2}, ...]`
     spliters = models.JSONField(default=list, blank=True)
 
+    #  LO QUE SE LE COBRA AL CLIENTE POR LO ADICIONAL (01/12/2026). El
+    #  usuario: «que calcule automatico los gastos adicionales como puntos de
+    #  tv y metraje extra de cable coaxial», que «el tecnico confirme si es
+    #  correcto y si no, se pide el correcto con su explicacion», y que «lleven
+    #  su etiqueta diferente: valor instalacion y adicional». Los dos precios
+    #  en 0 = no se cobra nada (asi queda todo tipo de trabajo existente).
+    cobro_etiqueta = models.CharField(max_length=40, blank=True, default="Adicional")
+    puntos_incluidos = models.PositiveSmallIntegerField(default=1)
+    precio_punto_adicional = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    metros_incluidos = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    precio_metro_adicional = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
     class Meta:
         db_table = "campo_puntos_de_tv"
 

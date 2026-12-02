@@ -19,12 +19,18 @@ class PuntosDeTvTarjeta extends StatefulWidget {
     required this.config,
     required this.kit,
     required this.alRegistrar,
+    this.alCobrar,
   });
 
   /// `tipo.puntos_de_tv` de la orden.
   final Map<String, dynamic> config;
   final List<Map<String, dynamic>> kit;
   final Future<void> Function(List<LineaDeConsumo> lineas) alRegistrar;
+
+  /// Lo adicional que se le cobra al cliente (01/12/2026): las claves
+  /// `_tv_*`, juntas. Se llama ANTES de registrar el material, porque al
+  /// registrarlo la tarjeta desaparece.
+  final Future<void> Function(Map<String, dynamic> valores)? alCobrar;
 
   @override
   State<PuntosDeTvTarjeta> createState() => _EstadoPuntosDeTv();
@@ -39,6 +45,34 @@ class _EstadoPuntosDeTv extends State<PuntosDeTvTarjeta> {
   bool _guardando = false;
   String? _error;
 
+  //  Lo adicional (01/12/2026): si el técnico dice que el cálculo es
+  //  correcto; si no, el valor que cobró y por qué.
+  bool? _cobroCorrecto;
+  final TextEditingController _valorCobrado = TextEditingController();
+  final TextEditingController _explicacion = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    //  El cobro cambia con los metros: se recalcula mientras escribe.
+    _metros.addListener(_alCambiarLosMetros);
+  }
+
+  void _alCambiarLosMetros() {
+    if (mounted) setState(() => _cobroCorrecto = null);
+  }
+
+  /// Los metros de cable de la empresa: 0 si no usó, o si no se pregunta.
+  double get _metrosUsados => _cable != null && _usoCable == true
+      ? (double.tryParse(_metros.text.trim().replaceAll(',', '.')) ?? 0)
+      : 0;
+
+  CobroDeTv? get _cobro {
+    final CuentaDeTv? c = _cuenta;
+    if (c == null || c.puntos <= 0) return null;
+    return cobroDeTv(config: widget.config, puntos: c.puntos, metros: _metrosUsados);
+  }
+
   int get _maximo => int.tryParse('${widget.config['maximo_de_puntos'] ?? ''}') ?? 5;
 
   Map<String, dynamic>? get _cable => widget.config['cable'] is Map
@@ -50,7 +84,10 @@ class _EstadoPuntosDeTv extends State<PuntosDeTvTarjeta> {
 
   @override
   void dispose() {
+    _metros.removeListener(_alCambiarLosMetros);
     _metros.dispose();
+    _valorCobrado.dispose();
+    _explicacion.dispose();
     super.dispose();
   }
 
@@ -114,13 +151,107 @@ class _EstadoPuntosDeTv extends State<PuntosDeTvTarjeta> {
             cantidad: _n(m)));
       }
     }
+
+    //  LO ADICIONAL (01/12/2026): con un valor que cobrar, el técnico dice si
+    //  es correcto; si no, el valor y por qué. La misma regla la exige el
+    //  servidor (`validar_cobro`). En $0 no hay nada que preguntar.
+    final CobroDeTv? cobro = _cobro;
+    Map<String, dynamic>? valoresDelCobro;
+    if (cobro != null && widget.alCobrar != null) {
+      double cobrado = cobro.total;
+      String explicacion = '';
+      if (cobro.total > 0) {
+        if (_cobroCorrecto == null) {
+          setState(() => _error = 'Di si el valor de «${cobro.etiqueta}» es correcto.');
+          return;
+        }
+        if (_cobroCorrecto == false) {
+          final double? v = leerPlata(_valorCobrado.text);
+          if (v == null) {
+            setState(() => _error = 'Escribe el valor que cobraste.');
+            return;
+          }
+          explicacion = _explicacion.text.trim();
+          if (v != cobro.total && explicacion.length < minimoDeLaExplicacion) {
+            setState(() => _error = 'Escribe por qué el valor no es el calculado.');
+            return;
+          }
+          cobrado = v;
+        }
+      }
+      valoresDelCobro = <String, dynamic>{
+        claveTvPuntos: _cuenta!.puntos,
+        claveTvMetros: paraEnviar(_metrosUsados),
+        claveTvCalculado: paraEnviar(cobro.total),
+        claveTvAdicional: paraEnviar(cobrado),
+        claveTvExplicacion: cobrado == cobro.total ? '' : explicacion,
+      };
+    }
+
     setState(() {
       _guardando = true;
       _error = null;
     });
+    if (valoresDelCobro != null) await widget.alCobrar!(valoresDelCobro);
     await widget.alRegistrar(lineas);
     if (mounted) setState(() => _guardando = false);
   }
+
+  /// La cuenta de lo adicional, para mostrársela al cliente, y la pregunta.
+  List<Widget> _seccionDelCobro(CobroDeTv cobro) => <Widget>[
+        const SizedBox(height: AppSpacing.md),
+        Text(cobro.etiqueta, style: AppTypography.etiquetaGrande),
+        if (cobro.precioPunto > 0)
+          _Fila(
+            nombre: '${cobro.puntosAdicionales} punto${cobro.puntosAdicionales == 1 ? '' : 's'} '
+                'adicional${cobro.puntosAdicionales == 1 ? '' : 'es'}',
+            cantidad: pesos(cobro.puntosAdicionales * cobro.precioPunto),
+            nota: '× ${pesos(cobro.precioPunto)}',
+          ),
+        if (cobro.precioMetro > 0 && _cable != null)
+          _Fila(
+            nombre: '${_n(cobro.metrosAdicionales)} m de cable adicionales',
+            cantidad: pesos(cobro.metrosAdicionales * cobro.precioMetro),
+            nota: '× ${pesos(cobro.precioMetro)} el metro',
+          ),
+        _Fila(nombre: 'Total ${cobro.etiqueta.toLowerCase()}', cantidad: pesos(cobro.total),
+            nota: cobro.total > 0 ? 'Muéstraselo al cliente' : 'No hay nada adicional que cobrar'),
+        if (cobro.total > 0) ...<Widget>[
+          const SizedBox(height: AppSpacing.xs),
+          Text('¿Es correcto?', style: AppTypography.etiquetaGrande),
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(spacing: AppSpacing.xs, runSpacing: AppSpacing.xs, children: <Widget>[
+            _Opcion(texto: 'Es correcto', elegida: _cobroCorrecto == true,
+                alTocar: () => setState(() {
+                      _cobroCorrecto = true;
+                      _error = null;
+                    })),
+            _Opcion(texto: 'No es correcto', elegida: _cobroCorrecto == false,
+                alTocar: () => setState(() {
+                      _cobroCorrecto = false;
+                      _error = null;
+                    })),
+          ]),
+          if (_cobroCorrecto == false) ...<Widget>[
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: _valorCobrado,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                  labelText: 'Valor que cobraste', prefixText: r'$ ', isDense: true),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            TextField(
+              controller: _explicacion,
+              maxLength: maximoDeLaExplicacion,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                  labelText: '¿Por qué es distinto?', isDense: true),
+            ),
+          ],
+        ],
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -156,6 +287,8 @@ class _EstadoPuntosDeTv extends State<PuntosDeTvTarjeta> {
                 alTocar: () => setState(() {
                   _puntos = n;
                   _spliterElegido = null;
+                  //  Otros puntos, otro cobro: lo confirmado ya no vale.
+                  _cobroCorrecto = null;
                   _error = null;
                 }),
               ),
@@ -201,10 +334,16 @@ class _EstadoPuntosDeTv extends State<PuntosDeTvTarjeta> {
               const SizedBox(height: AppSpacing.xs),
               Row(children: <Widget>[
                 _Opcion(texto: 'Sí', elegida: _usoCable == true,
-                    alTocar: () => setState(() => _usoCable = true)),
+                    alTocar: () => setState(() {
+                          _usoCable = true;
+                          _cobroCorrecto = null;
+                        })),
                 const SizedBox(width: AppSpacing.xs),
                 _Opcion(texto: 'No', elegida: _usoCable == false,
-                    alTocar: () => setState(() => _usoCable = false)),
+                    alTocar: () => setState(() {
+                          _usoCable = false;
+                          _cobroCorrecto = null;
+                        })),
                 if (_usoCable == true) ...<Widget>[
                   const SizedBox(width: AppSpacing.sm),
                   SizedBox(
@@ -219,6 +358,7 @@ class _EstadoPuntosDeTv extends State<PuntosDeTvTarjeta> {
                 ],
               ]),
             ],
+            if (_cobro != null && widget.alCobrar != null) ..._seccionDelCobro(_cobro!),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xs),

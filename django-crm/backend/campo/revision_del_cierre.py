@@ -641,14 +641,31 @@ def _de_la_instalacion(orden) -> list:
                 puntos.append(_punto("onu", None, "La ONU no aparece activada desde la app: "
                                                   "revísala en SmartOLT."))
         campos = dinero.campos_de_dinero(getattr(orden.tipo_trabajo_version, "esquema", None) or {})
-        if campos:
-            datos = orden.datos or {}
-            anotados = [(c["titulo"], datos.get(c["id"])) for c in campos
+        datos = orden.datos or {}
+        #  LO ADICIONAL DE TV (01/12/2026) se suma con SU etiqueta, aunque la
+        #  plantilla no tenga ningun campo de dinero.
+        from campo import puntos_de_tv as TV
+        tv = dinero._concepto_de_tv(datos, TV.etiqueta_de(
+            orden.org, getattr(orden.tipo_trabajo_version, "work_type", None)))
+        if campos or tv:
+            anotados = [(c["titulo"], dinero._monto(datos.get(c["id"]))) for c in campos
                         if datos.get(c["id"]) not in (None, "")]
+            if tv:
+                anotados.append((tv["titulo"], tv["valor"]))
             if anotados:
-                total = sum((dinero._monto(v) for _, v in anotados), dinero.Decimal(0))
-                puntos.append(_punto("dinero", True, f"Dinero anotado: ${dinero._numero(total):,}"
-                                     .replace(",", ".") + " en efectivo."))
+                total = sum((v for _, v in anotados), dinero.Decimal(0))
+                def plata(d):
+                    return f"${dinero._numero(d):,}".replace(",", ".")
+                detalle = (" (" + " · ".join(f"{t} {plata(v)}" for t, v in anotados) + ")"
+                           if len(anotados) > 1 else "")
+                #  Sin la explicacion: es texto libre, y este texto se copia a
+                #  la foto de Cerradas, a un evento y a la terminal de
+                #  `por_que_no_cerro` (revisor de PII, 01/12/2026). Se dice
+                #  que cambio y donde leer por que.
+                nota = (f" El técnico cambió {tv['titulo'].lower()} calculado: el motivo está "
+                        "en Dinero." if tv and tv.get("nota") else "")
+                puntos.append(_punto("dinero", True, f"Dinero anotado: {plata(total)} en efectivo"
+                                     + detalle + "." + nota))
             else:
                 puntos.append(_punto("dinero", None, "El técnico no anotó el dinero que cobró."))
         return puntos

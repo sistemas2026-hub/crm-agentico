@@ -273,6 +273,20 @@ class FuenteDeEjecucionFalsa implements FuenteDeEjecucion {
     valores[clave] = valor;
   }
 
+  /// Lo guardado JUNTO, de a un envío: así una prueba ve que viajó entero.
+  final List<Map<String, dynamic>> guardadosJuntos = <Map<String, dynamic>>[];
+
+  @override
+  Future<void> guardarCampos({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required Map<String, dynamic> valores,
+  }) async {
+    guardadosJuntos.add(Map<String, dynamic>.from(valores));
+    this.valores.addAll(valores);
+  }
+
   @override
   Future<void> encolarEvidencia({
     required String id,

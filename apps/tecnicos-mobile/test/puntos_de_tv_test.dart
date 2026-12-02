@@ -197,6 +197,22 @@ void main() {
           <String>['CONCOAX:12', 'SPL4:1']);
     });
 
+    testWidgets('SIN TARIFA no se pregunta nada de cobro ni se guarda', (WidgetTester t) async {
+      pantallaAlta(t);
+      final FuenteDeEjecucionFalsa f = fuente();
+      await t.pumpWidget(app(f));
+      await t.pumpAndSettle();
+      await t.tap(find.text('3'));
+      await t.pumpAndSettle();
+      expect(find.text('¿Es correcto?'), findsNothing);
+      await t.tap(find.text('No'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Registrar el material de TV'));
+      await t.pumpAndSettle();
+      expect(f.guardadosJuntos, isEmpty);
+      expect(f.consumos, isNotEmpty);
+    });
+
     testWidgets('máximo 5 puntos, y sin TV configurada no sale la tarjeta', (WidgetTester t) async {
       pantallaAlta(t);
       await t.pumpWidget(app(fuente()));
@@ -208,6 +224,168 @@ void main() {
       await t.pumpWidget(app(FuenteDeEjecucionFalsa(requisitos: const <Map<String, dynamic>>[])));
       await t.pumpAndSettle();
       expect(find.text('Puntos de TV'), findsNothing);
+    });
+  });
+
+  // ===========================================================================
+  //  LO ADICIONAL QUE SE COBRA (01/12/2026). Los mismos casos que
+  //  `campo/tests/test_cobro_de_tv.py::test_b1_la_cuenta`.
+  // ===========================================================================
+  final Map<String, dynamic> conTarifa = <String, dynamic>{
+    ..._rapilink,
+    'cobro': <String, dynamic>{
+      'etiqueta': 'Adicional', 'puntos_incluidos': 1, 'precio_punto_adicional': 20000,
+      'metros_incluidos': 20, 'precio_metro_adicional': 1500,
+    },
+  };
+
+  group('C · la cuenta del cobro', () {
+    for (final List<num> caso in <List<num>>[
+      <num>[3, 35, 62500],
+      <num>[1, 20, 0],
+      <num>[1, 10, 0],
+      <num>[0, 0, 0],
+      <num>[2, 20.5, 20750],
+    ]) {
+      test('${caso[0]} puntos y ${caso[1]} m = ${caso[2]}', () {
+        expect(
+            cobroDeTv(config: conTarifa, puntos: caso[0].toInt(), metros: caso[1].toDouble())!.total,
+            caso[2]);
+      });
+    }
+
+    test('sin tarifa, o con los dos precios en 0, no hay cobro', () {
+      expect(cobroDeTv(config: _rapilink, puntos: 3, metros: 35), isNull);
+      final Map<String, dynamic> enCero = <String, dynamic>{
+        ..._rapilink,
+        'cobro': <String, dynamic>{'precio_punto_adicional': 0, 'precio_metro_adicional': 0},
+      };
+      expect(cobroDeTv(config: enCero, puntos: 3, metros: 35), isNull);
+    });
+
+    test('la plata como se escribe acá', () {
+      expect(leerPlata('50.000'), 50000);
+      expect(leerPlata(r'$ 1.500.000'), 1500000);
+      expect(leerPlata('62500'), 62500);
+      expect(leerPlata('veinte'), isNull);
+      expect(leerPlata('-5'), isNull);
+      expect(pesos(62500), r'$62.500');
+      expect(pesos(750.5), r'$750,50');
+    });
+  });
+
+  group('D · el técnico confirma o corrige', () {
+    void pantallaAlta(WidgetTester t) {
+      t.view.physicalSize = const Size(1000, 5200);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+    }
+
+    FuenteDeEjecucionFalsa fuente() => FuenteDeEjecucionFalsa(
+          requisitos: const <Map<String, dynamic>>[],
+          puntosDeTv: jsonDecode(jsonEncode(conTarifa)) as Map<String, dynamic>,
+          kitDado: _kit(),
+        );
+
+    Widget app(FuenteDeEjecucionFalsa f) => MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: EjecucionScreen(
+            ordenId: 'ot-1',
+            fuente: f,
+            resumenDeSync: const SyncSummary(
+              status: SyncStatus.idle, isSyncing: false, hasConnectionError: false,
+              mutacionesPendientes: 0, mutacionesConflicto: 0, evidenciasPendientes: 0, datosDirty: 0,
+            ),
+          ),
+        );
+
+    Future<void> tresPuntosY35m(WidgetTester t, FuenteDeEjecucionFalsa f) async {
+      await t.pumpWidget(app(f));
+      await t.pumpAndSettle();
+      await t.tap(find.text('3'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Sí'));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextField, 'Metros'), '35');
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('VE EL CÁLCULO y lo confirma: viaja entero y JUNTO', (WidgetTester t) async {
+      pantallaAlta(t);
+      final FuenteDeEjecucionFalsa f = fuente();
+      await tresPuntosY35m(t, f);
+      expect(find.text(r'$40.000'), findsOneWidget, reason: '2 puntos adicionales');
+      expect(find.text(r'$22.500'), findsOneWidget, reason: '15 m adicionales');
+      expect(find.text(r'$62.500'), findsOneWidget, reason: 'el total');
+
+      await t.tap(find.text('Registrar el material de TV'));
+      await t.pumpAndSettle();
+      expect(find.text('Di si el valor de «Adicional» es correcto.'), findsOneWidget);
+      expect(f.guardadosJuntos, isEmpty);
+      expect(f.consumos, isEmpty, reason: 'sin confirmar no se registra nada');
+
+      await t.tap(find.text('Es correcto'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Registrar el material de TV'));
+      await t.pumpAndSettle();
+      expect(f.guardadosJuntos, <Map<String, dynamic>>[
+        <String, dynamic>{
+          claveTvPuntos: 3, claveTvMetros: 35, claveTvCalculado: 62500,
+          claveTvAdicional: 62500, claveTvExplicacion: '',
+        },
+      ]);
+      expect(f.consumos, isNotEmpty);
+    });
+
+    testWidgets('NO ES CORRECTO: pide el valor y POR QUÉ', (WidgetTester t) async {
+      pantallaAlta(t);
+      final FuenteDeEjecucionFalsa f = fuente();
+      await tresPuntosY35m(t, f);
+      await t.tap(find.text('No es correcto'));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextField, 'Valor que cobraste'), '50.000');
+      await t.tap(find.text('Registrar el material de TV'));
+      await t.pumpAndSettle();
+      expect(find.text('Escribe por qué el valor no es el calculado.'), findsOneWidget);
+      expect(f.guardadosJuntos, isEmpty);
+
+      await t.enterText(find.widgetWithText(TextField, '¿Por qué es distinto?'),
+          'Un punto lo dejó el cliente');
+      await t.tap(find.text('Registrar el material de TV'));
+      await t.pumpAndSettle();
+      expect(f.guardadosJuntos.single[claveTvAdicional], 50000);
+      expect(f.guardadosJuntos.single[claveTvCalculado], 62500);
+      expect(f.guardadosJuntos.single[claveTvExplicacion], 'Un punto lo dejó el cliente');
+    });
+
+    testWidgets('cambiar los puntos BORRA lo confirmado', (WidgetTester t) async {
+      pantallaAlta(t);
+      final FuenteDeEjecucionFalsa f = fuente();
+      await tresPuntosY35m(t, f);
+      await t.tap(find.text('Es correcto'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('4'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Registrar el material de TV'));
+      await t.pumpAndSettle();
+      expect(find.text('Di si el valor de «Adicional» es correcto.'), findsOneWidget);
+      expect(f.guardadosJuntos, isEmpty);
+    });
+
+    testWidgets('en \$0 no pregunta nada y guarda el cero', (WidgetTester t) async {
+      pantallaAlta(t);
+      final FuenteDeEjecucionFalsa f = fuente();
+      await t.pumpWidget(app(f));
+      await t.pumpAndSettle();
+      await t.tap(find.text('1'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('No'));
+      await t.pumpAndSettle();
+      expect(find.text('¿Es correcto?'), findsNothing);
+      await t.tap(find.text('Registrar el material de TV'));
+      await t.pumpAndSettle();
+      expect(f.guardadosJuntos.single[claveTvAdicional], 0);
     });
   });
 }

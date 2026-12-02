@@ -29,6 +29,7 @@
   import { untrack } from 'svelte';
   import '../supervisor-noc.css';
   import NivelesDeRespuesta from './NivelesDeRespuesta.svelte';
+  import { ejemploDeCobroTv } from './cobro-tv.js';
   import Pestanas from '$lib/supervisor/ui/Pestanas.svelte';
   import PanelLateral from '$lib/supervisor/ui/PanelLateral.svelte';
   import { avisar } from '$lib/supervisor/ui/avisos.svelte.js';
@@ -227,7 +228,13 @@
       activo: !!t.activo, conector: t.conector ?? '', por_punto: String(t.conectores_por_punto ?? 2),
       entrada: String(t.conectores_de_entrada ?? 2), maximo: String(t.maximo_de_puntos ?? 5),
       cable: t.cable ?? '',
-      spliters: (t.spliters ?? []).map((/** @type {any} */ s) => ({ codigo: s.codigo, salidas: String(s.salidas) }))
+      spliters: (t.spliters ?? []).map((/** @type {any} */ s) => ({ codigo: s.codigo, salidas: String(s.salidas) })),
+      //  Lo adicional que se cobra (01/12/2026).
+      etiqueta: t.cobro_etiqueta ?? 'Adicional',
+      incluidos: String(t.puntos_incluidos ?? 1),
+      precio_punto: String(t.precio_punto_adicional ?? 0),
+      metros_incluidos: String(t.metros_incluidos ?? 0),
+      precio_metro: String(t.precio_metro_adicional ?? 0)
     };
   };
   let tv = $state(tvDe(untrack(() => data.edicion)));
@@ -246,6 +253,9 @@
       return `${n}: ${pp * n + (n >= 2 ? en : 0)} conectores${n >= 2 ? (spl ? ` + spliter de ${spl}` : ' + spliter (ninguno alcanza)') : ''}`;
     });
   });
+  /** Un ejemplo del cobro con la tarifa que se está escribiendo, para que
+   *  quien edita vea la cuenta antes de guardar. «20.000» es veinte mil. */
+  let ejemploDelCobro = $derived(ejemploDeCobroTv(tv));
 
   /** @param {string} exito */
   const conAviso = (exito) => () => async (/** @type {any} */ { result, update }) => {
@@ -847,6 +857,41 @@
       {/each}
       {#if cuentaDeTv.length}
         <p class="snoc-body-sm snoc-secundario" style="margin:0;">Así queda: {cuentaDeTv.join(' · ')}</p>
+      {/if}
+
+      <!-- LO ADICIONAL QUE SE COBRA (01/12/2026). El técnico ve la cuenta y
+           confirma; si no es correcta, escribe el valor y por qué. -->
+      <h4 class="snoc-label" style="margin:8px 0 0;">Cobro al cliente por lo adicional</h4>
+      <p class="snoc-body-sm snoc-secundario" style="margin:0;">
+        Con los puntos y los metros que marque el técnico, la app calcula lo adicional. Él lo confirma; si no es
+        correcto, escribe el valor que cobró y por qué. En Dinero sale aparte del valor de la instalación, con
+        esta etiqueta. Con los dos precios en 0 no se cobra nada.
+      </p>
+      <div class="snoc-fila" style="gap:8px; flex-wrap:wrap; align-items:flex-end;">
+        <label class="snoc-campo-grupo" style="flex:2 1 180px;">
+          <span class="snoc-label">Etiqueta</span>
+          <input class="snoc-campo" name="tv_cobro_etiqueta" maxlength="40" bind:value={tv.etiqueta} />
+        </label>
+        <label class="snoc-campo-grupo" style="flex:1 1 110px;">
+          <span class="snoc-label">Puntos incluidos</span>
+          <input class="snoc-campo" name="tv_puntos_incluidos" inputmode="numeric" bind:value={tv.incluidos} />
+        </label>
+        <label class="snoc-campo-grupo" style="flex:1 1 140px;">
+          <span class="snoc-label">Precio por punto adicional</span>
+          <input class="snoc-campo" name="tv_precio_punto" inputmode="decimal" bind:value={tv.precio_punto} />
+        </label>
+        <label class="snoc-campo-grupo" style="flex:1 1 110px;">
+          <span class="snoc-label">Metros de cable incluidos</span>
+          <input class="snoc-campo" name="tv_metros_incluidos" inputmode="decimal" bind:value={tv.metros_incluidos} />
+        </label>
+        <label class="snoc-campo-grupo" style="flex:1 1 140px;">
+          <span class="snoc-label">Precio por metro adicional</span>
+          <input class="snoc-campo" name="tv_precio_metro" inputmode="decimal" bind:value={tv.precio_metro}
+                 disabled={!tv.cable} title={tv.cable ? '' : 'Elige el cable arriba para cobrar los metros'} />
+        </label>
+      </div>
+      {#if ejemploDelCobro}
+        <p class="snoc-body-sm snoc-secundario" style="margin:0;">{ejemploDelCobro}</p>
       {/if}
       <div class="snoc-fila" style="gap:8px;">
         <button class="snoc-btn" type="button" onclick={() => tv.spliters.push({ codigo: '', salidas: '' })}>+ Agregar spliter</button>

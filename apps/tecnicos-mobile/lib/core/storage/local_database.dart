@@ -1814,6 +1814,36 @@ class LocalDatabase {
     );
   }
 
+  /// Varias respuestas en UNA transacción (01/12/2026): la sincronización lee
+  /// todas o ninguna. Ver `FuenteDeEjecucion.guardarCampos`.
+  Future<void> saveDatosCampos({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required Map<String, dynamic> valores,
+  }) async {
+    if (valores.isEmpty) return;
+    final db = await database;
+    final int ahora = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((Transaction txn) async {
+      for (final MapEntry<String, dynamic> e in valores.entries) {
+        await txn.insert('local_datos_dirty', {
+          'orden_id': ordenId,
+          'org_id': orgId,
+          'profile_id': profileId,
+          'campo_clave': e.key,
+          'valor_json': jsonEncode(e.value),
+          'updated_at': ahora,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    });
+    _notifyChange(
+      orgId: orgId,
+      profileId: profileId,
+      tabla: 'local_datos_dirty',
+    );
+  }
+
   Future<Map<String, dynamic>> getMergedDatosOrden({
     required String orgId,
     required String profileId,

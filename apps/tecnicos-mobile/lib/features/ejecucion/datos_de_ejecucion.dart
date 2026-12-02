@@ -191,6 +191,16 @@ abstract class FuenteDeEjecucion {
     required dynamic valor,
   });
 
+  /// Guarda varias respuestas JUNTAS, en una sola escritura (01/12/2026).
+  /// Para lo que el servidor exige completo en un solo envío --el cobro de
+  /// TV--: guardadas de a una, la sincronización podría llevarse la mitad.
+  Future<void> guardarCampos({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required Map<String, dynamic> valores,
+  });
+
   /// Deja una foto o una firma esperando turno para subir.
   Future<void> encolarEvidencia({
     required String id,
@@ -370,6 +380,20 @@ class FuenteLocalDeEjecucion implements FuenteDeEjecucion {
         ordenId: ordenId,
         campoClave: clave,
         valor: valor,
+      );
+
+  @override
+  Future<void> guardarCampos({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required Map<String, dynamic> valores,
+  }) =>
+      _db.saveDatosCampos(
+        orgId: orgId,
+        profileId: profileId,
+        ordenId: ordenId,
+        valores: valores,
       );
 
   @override

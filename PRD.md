@@ -2388,3 +2388,29 @@ Y el revisor de PII: sin bloqueantes. El camino manda al modelo **menos** que el
   - `vite build` de producción: compila.
 
 **NO VERIFICADO:** que el modelo copie bien el valor en conversaciones reales (la comprobación en código solo garantiza que lo que queda está en el chat), y la franja en un navegador.
+
+### 8.55 DECISIÓN — Lo adicional de TV se calcula solo, el técnico lo confirma o lo corrige con su motivo, y va con su etiqueta (01/12/2026)
+
+**El origen.** El usuario: *«cómo se hace para que calcule automático los gastos adicionales como puntos de TV y metraje extra de cable coaxial»*. Hasta hoy la tarjeta de puntos de TV calculaba **material** (conectores, spliter, cable) y la plata la escribía el técnico a mano en un campo `dinero` de la plantilla. Decidió tres cosas: *«el sistema le muestra al técnico y él confirma si es correcto, y en caso de que no sea correcto se pide el correcto con su explicación»*; *«los adicionales se suman pero llevan su etiqueta diferente: valor instalación y adicional»*; y *«tiene que quedar configurable desde la plataforma»*.
+
+**Qué se decidió.**
+
+1. **La tarifa es de la empresa, por tipo de trabajo**, en el mismo editor de «Puntos de TV» de Plantillas (CLAUDE.md §3.3): etiqueta (de fábrica «Adicional»), puntos incluidos, precio por punto adicional, metros de cable incluidos y precio por metro adicional (`PuntosDeTv`, migración 0070). Con los dos precios en 0 no se cobra nada, y así nace todo tipo de trabajo existente. «20.000» se entiende como veinte mil.
+2. **La cuenta**: `max(0, puntos − incluidos) × precio por punto + max(0, metros de cable de la empresa − incluidos) × precio por metro`. La hace la app sin señal (`cobroDeTv`), y es la misma de `puntos_de_tv.calcular`: los dos lados se prueban con los mismos casos. El precio por metro exige el cable elegido, porque sin él la app no pregunta metros.
+3. **El técnico ve el desglose y confirma.** Si dice «No es correcto», escribe el valor que cobró y por qué. **El servidor exige esa regla**: un valor distinto del calculado sin una explicación de al menos 5 letras se rechaza (`validar_cobro`). En $0 no se pregunta nada.
+4. **Viaja en los datos de la orden con claves `_tv_*`**: puntos, metros, calculado, cobrado y explicación. No pueden chocar con un dato de la plantilla, porque esos ids empiezan siempre con una letra. Se guardan **juntas**, en una sola transacción local (`guardarCampos`), porque el servidor las exige en un solo envío.
+5. **En Dinero salen como un concepto aparte, con su etiqueta**, sumado al «Valor de la instalación». Si el técnico cambió lo calculado, debajo dice cuánto era y su motivo. Aparece también en una orden cuya plantilla no tiene ningún campo de dinero. La revisión del cierre lo suma con su etiqueta.
+6. **A WispHub sigue yendo solo el valor de la instalación.** Viaja al crear la instalación, al confirmar el contrato y antes de que se instalen los puntos, y el proveedor ignora el costo si se escribe después (medido con la OT-22, `test_contrato_del_proveedor::test_a6`). Mandarle la suma exigiría verificar en vivo otro camino de su API. Queda abierto como pregunta al usuario.
+
+**Revisor de PII, 01/12/2026: sin bloqueantes. Se corrigieron un IMPORTANTE y un MENOR.**
+- **IMPORTANTE:** la explicación llegaba al modelo por el cotejo del reporte contra el ticket (`cotejo_del_reporte.cotejar` manda todo `orden.datos`, y `nucleo/canales/cotejo.py` no la redacta). Ahora las `_tv_*` no entran al cotejo: no responden a «¿lo que hizo atiende al ticket?» y el material de TV ya va como consumo.
+- **MENOR:** la revisión del cierre copiaba la explicación a su texto, que se guarda en la foto de Cerradas, en un evento y en la terminal de `por_que_no_cerro`. Ahora dice «el técnico cambió lo calculado: el motivo está en Dinero».
+- **Queda abierto (previo a este bloque):** el cotejo manda sin redactar **todo** el texto libre de la plantilla («Qué encontró», etc.). Aplicar `redactar()` en `nucleo/canales/cotejo.py` lo cerraría para todos; toca `nucleo/` y es otro bloque.
+
+**VERIFICADO (01/12/2026):**
+  - backend contra PostgreSQL real: `test_cobro_de_tv` 33/33 (la tarifa y sus rechazos, la cuenta, la regla de la explicación por función y por HTTP, Dinero con dos etiquetas y la nota, la revisión del cierre, el cotejo sin `_tv_*`). Junto con `test_puntos_de_tv`, `test_dinero_de_los_tecnicos`, `test_revision_del_cierre` y las tres del cotejo: 136 en verde. `makemigrations --check`: sin cambios pendientes;
+  - siete mutaciones sobre COPIAS montadas encima del archivo, sin tocar el worktree, y las siete mueren: la regla de la explicación apagada (5 rojos), Dinero sin lo adicional (3), la vista sin separar el cobro (1), la tarifa sin punto de miles (3), el cotejo con las `_tv_*` (1); y en la app, saltar la confirmación y saltar la explicación;
+  - app: `puntos_de_tv_test.dart` 25/25 (la cuenta con los mismos casos que el servidor, confirmar, corregir con motivo, cambiar los puntos borra lo confirmado, $0 no pregunta, sin tarifa no pregunta);
+  - web: 33/33 (el ejemplo del editor da $62.500 igual que la app y el servidor, el formulario manda la tarifa, Dinero).
+
+**NO VERIFICADO:** la pantalla en un teléfono real y en un navegador, y la sincronización de las `_tv_*` contra el servidor real desde la app (la cola es la misma de todos los datos de la orden, probada con la fuente falsa).

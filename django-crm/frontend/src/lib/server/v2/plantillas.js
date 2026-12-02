@@ -141,6 +141,13 @@ export function puntosDeTvDel(f) {
     conectores_de_entrada: texto('tv_entrada'),
     maximo_de_puntos: texto('tv_maximo'),
     cable: texto('tv_cable'),
+    //  Lo adicional que se le cobra al cliente (01/12/2026). Van como texto:
+    //  el servidor entiende «20.000» como veinte mil y valida los rangos.
+    cobro_etiqueta: texto('tv_cobro_etiqueta'),
+    puntos_incluidos: texto('tv_puntos_incluidos'),
+    precio_punto_adicional: texto('tv_precio_punto'),
+    metros_incluidos: texto('tv_metros_incluidos'),
+    precio_metro_adicional: texto('tv_precio_metro'),
     spliters: indices
       .map((i) => ({ codigo: texto(`tv_spliter_codigo_${i}`), salidas: texto(`tv_spliter_salidas_${i}`) }))
       .filter((s) => s.codigo)
