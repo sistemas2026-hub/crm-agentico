@@ -2513,4 +2513,5 @@ Y el revisor de PII: sin bloqueantes. El camino manda al modelo **menos** que el
 **NO VERIFICADO:**
 - la cadena completa contra WispHub de verdad: el filtro está medido, pero un censo de punta a punta no se corrió;
 - la pantalla en un teléfono y en un navegador;
-- que la configuración nueva esté en la base de producción: la herramienta y `censo_de_caja` hay que cargarlas después del deploy.
+
+**EN PRODUCCIÓN (02/12/2026):** deploy `6d5b20a7` a las 13:35 de Bogotá, verificado en los archivos publicados. La configuración se cargó después con `cli/activar_censo_de_caja.py rapilink --aplicar`, que la deja en la **versión 361**: agrega solo la herramienta y la sección, por `editor._editar`, y antes hace un simulacro. `diferencias_config.py` ya no muestra ninguna de las dos. El primer intento lo frenó la guarda de alineación: otra sesión había subido 3 commits después del deploy. Se trajeron (eran de inventario y de la fuente de íconos, sin tocar el motor ni la configuración) y recién ahí se aplicó. La app que trae el censo es la **1.0.37**.
