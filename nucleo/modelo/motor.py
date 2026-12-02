@@ -574,8 +574,32 @@ def _recuperar_campos_de_sesion(sesion, herramienta, crudo) -> None:
                       campo=campo, herramienta=herramienta.nombre)
 
 
+def _el_numero_es_del_cliente(autenticacion, identificador_canal, fila: dict) -> bool:
+    """Si el numero desde el que escribe esta entre los telefonos que el ISP
+    tiene cargados para ESE cliente. Es el factor de POSESION que declara
+    `Autenticacion` (98,7 % de los clientes tiene un movil cargado; solo el
+    0,4 % de los numeros apunta a mas de un cliente).
+
+    Compara en la forma de WhatsApp (indicativo + movil), con la misma
+    extraccion que usan los avisos (`destino.numeros_whatsapp`): el campo del
+    ISP trae varios numeros en uno en el 55 % de los casos. Sin indicativo o
+    sin patron declarados no se puede comparar, y la respuesta es False: se
+    sigue por el camino de siempre."""
+    from types import SimpleNamespace
+
+    from nucleo.seguimiento import destino
+
+    propio = str(identificador_canal or "").strip().lstrip("+")
+    if not autenticacion or not propio.isdigit():
+        return False
+    campo = getattr(autenticacion, "campo_identidad", None) or "telefono"
+    del_isp = destino.numeros_whatsapp(SimpleNamespace(autenticacion=autenticacion),
+                                       (fila or {}).get(campo))
+    return propio in del_isp
+
+
 def _ejecutar_verificacion(herramienta, sesion, argumentos_modelo: dict,
-                           tenant: str | None = None) -> dict:
+                           tenant: str | None = None, autenticacion=None) -> dict:
     """
     Ejecuta una herramienta 'verifica_identidad=True'. Nunca deja pasar el
     registro crudo del cliente hacia el modelo: solo actualiza 'sesion' y
@@ -677,6 +701,35 @@ def _ejecutar_verificacion(herramienta, sesion, argumentos_modelo: dict,
         sesion.sn_onu_pendiente = filas[0].get("sn_onu") or None
         sesion.nombre_pendiente = filas[0].get("nombre") or None
         sesion.candidatos = []
+
+        #  LA CEDULA Y EL NUMERO DEL CLIENTE: VERIFICADO EN UN PASO (01/12/2026).
+        #  La cedula identifica pero NO autentica: es publica (factura,
+        #  contrato). Hasta hoy el segundo paso era que el cliente dijera «si»
+        #  al nombre que le leiamos -- una ida y vuelta mas, en 98 de cada 135
+        #  conversaciones de soporte, y que solo prueba que la persona conoce
+        #  el nombre del titular. Si el numero desde el que escribe es UNO DE
+        #  LOS SUYOS en el ISP, ya hay posesion (Autenticacion): se cierra la
+        #  verificacion sin preguntar. Si no coincide, sigue el camino de
+        #  siempre -- leerle el nombre y pedirle que confirme.
+        if _el_numero_es_del_cliente(autenticacion, sesion.identificador_canal, filas[0]):
+            _ejecutar_confirmacion(sesion, {"confirma": True})
+            registrar("identidad", "verificado con la cedula y el numero del cliente",
+                      herramienta=herramienta.nombre)
+            return {
+                "verificado": True,
+                "por_numero": True,
+                # El nombre ya es de alguien verificado: es para hablarle por
+                # su nombre, no para pedirle que lo confirme.
+                "nombre_del_cliente": sesion.nombre,
+                "instruccion_interna": "Verificacion CERRADA en este mismo paso: la "
+                    "cedula corresponde a un unico cliente y el numero desde el que "
+                    "escribe es uno de los suyos en el sistema. NO le leas el nombre "
+                    "para confirmar ni le pidas ningun otro dato de identidad. "
+                    "Saludalo por su nombre (nombre_del_cliente) en una frase breve, "
+                    "y en el MISMO mensaje sigue de inmediato con el problema que te "
+                    "habia contado, usando las herramientas que tengas para su rol. "
+                    "Nunca digas que falta un paso ni escales a un humano por esto.",
+            }
     return {
         "verificado": False,
         "nombre_a_confirmar": sesion.nombre_pendiente if sesion else None,
@@ -3018,6 +3071,11 @@ def evento_identidad(herramienta, salida, codigo_error: str | None, sesion) -> d
         return None
 
     if getattr(herramienta, "verifica_identidad", False):
+        #  Cerrada en un paso, con la cedula y el numero del cliente
+        #  (01/12/2026): es una confirmacion, aunque no la haya dicho el.
+        if salida.get("verificado") and salida.get("por_numero"):
+            return {"etapa": "confirmacion_ok", "motivo": "numero_del_cliente",
+                    "siguiente_paso": "ninguno", "intentos": intentos}
         if salida.get("nombre_a_confirmar") or (candidato and not salida.get("motivo")):
             return {"etapa": "verificacion_ok", "motivo": None,
                     "siguiente_paso": "espera_nombre", "intentos": intentos}
@@ -3927,7 +3985,8 @@ def responder(config, nombre_rol: str, mensaje: str, historial: list[dict],
                 # Se ofrece SIEMPRE, este o no verificada la sesion todavia --
                 # es justamente como se verifica. Nunca pasa por el gate.
                 salida = _ejecutar_verificacion(herramienta, sesion, llamada.argumentos,
-                                                config.identidad.slug)
+                                                config.identidad.slug,
+                                                getattr(config, "autenticacion", None))
             elif herramienta.confirma_identidad:
                 # Idem: tiene que poder llamarse ANTES de que la sesion este
                 # verificada -- es lo que la termina de verificar.
