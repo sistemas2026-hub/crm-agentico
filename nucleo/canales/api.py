@@ -6545,6 +6545,83 @@ def _cuerpo_de_la_onu(permitidos: set):
     return tenant, cuerpo, None
 
 
+@app.post("/interno/censo/precintos")
+def interno_censo_de_precintos():
+    """SOLO LEE: de quien es cada precinto de una caja llena, y si su puerto se
+    puede ocupar (02/12/2026). Cuerpo: {caja, precintos: [...]}. Decide el
+    codigo (`nucleo/seguimiento/censo_de_caja.py`); de cada cliente sale su id
+    y su estado, nunca su ficha."""
+    from nucleo.seguimiento import censo_de_caja
+
+    tenant, cuerpo, error = _cuerpo_de_la_onu({"caja", "precintos"})
+    if error:
+        return error
+    try:
+        config = _config_de(tenant)
+    except Exception as e:                                    # noqa: BLE001
+        return fallo(500, "config_no_cargada", "No se pudo cargar la configuracion.",
+                     componente="interno", e=e)
+    #  CON UNA CONFIG DEGRADADA NO HAY CENSO (auditoria de frontera,
+    #  02/12/2026). Si la oficina apago el censo vaciando los estados, un
+    #  motor sin base caeria al YAML de la imagen --que trae [Cancelado]-- y lo
+    #  reencenderia: un veredicto «libre» que manda a desconectar un cable no
+    #  sale de una copia de respaldo. Mismo marcador que `api.py` ya usa para
+    #  no omitir la banda.
+    if getattr(config, "_origen", "base") != "base":
+        registrar("censo_de_caja", "config degradada: el censo no corre", tenant=tenant,
+                  origen=getattr(config, "_origen", "?"))
+        return jsonify({"disponible": False, "precintos": []}), 200
+    try:
+        return jsonify(censo_de_caja.censar(config, tenant, cuerpo.get("caja"),
+                                            cuerpo.get("precintos"))), 200
+    except censo_de_caja.CensoInvalido as e:
+        return jsonify({"error": str(e)}), 400
+
+
+def _censo_json(config) -> dict:
+    from nucleo.seguimiento import censo_de_caja
+
+    c = config.censo_de_caja
+    return {"estados_que_liberan": list(c.estados_que_liberan),
+            "cajas_sin_dato": list(c.cajas_sin_dato),
+            #  Si la empresa tiene como buscar un precinto: sin eso, la lista
+            #  de estados no alcanza y la app no ofrece el censo.
+            "tiene_la_busqueda": censo_de_caja.herramienta(config) is not None,
+            "disponible": censo_de_caja.disponible(config)}
+
+
+@app.route("/interno/censo/configuracion", methods=["GET", "PUT"])
+def interno_censo_configuracion():
+    """La configuracion del censo de caja, para la pantalla de la oficina
+    (02/12/2026). La empresa la pone el backend desde la org del usuario, no
+    el navegador. PUT: {estados_que_liberan?: [...], cajas_sin_dato?: [...]}."""
+    from nucleo.config.editor import CENSO_DE_CAJA
+
+    tenant = request.args.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta el parametro 'tenant'."}), 400
+    if request.method == "GET":
+        try:
+            return jsonify(_censo_json(_config_de(tenant))), 200
+        except Exception as e:                                # noqa: BLE001
+            return fallo(500, "config_no_cargada", "No se pudo cargar la configuracion.",
+                         componente="interno", e=e)
+    cuerpo = request.get_json(silent=True) or {}
+    if not isinstance(cuerpo, dict):
+        return jsonify({"error": "El cuerpo tiene que ser un objeto JSON."}), 400
+    valores = {k: cuerpo[k] for k in CENSO_DE_CAJA if k in cuerpo}
+    if not valores:
+        return jsonify({"error": "No llegó nada que guardar."}), 400
+    try:
+        config = editor.guardar_censo_de_caja(tenant, valores)
+    except editor.ErrorEdicion as e:
+        return jsonify({"error": mensaje_publico(e, "No se pudo guardar.")}), 400
+    except Exception as e:
+        return _error_al_guardar(e)
+    olvidar_config(tenant)
+    return jsonify(_censo_json(config)), 200
+
+
 @app.post("/interno/onu/buscar")
 def interno_buscar_onu():
     """SOLO LEE: si la ONU de ese serial espera autorizacion, en que puerto, y

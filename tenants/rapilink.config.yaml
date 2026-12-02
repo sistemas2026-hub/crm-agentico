@@ -6563,6 +6563,36 @@ herramientas:
       # confirmar» sin que nadie supiera por que.
       documento: cedula
 
+  - nombre: buscar_cliente_por_precinto
+    tipo: http
+    descripcion: >
+      Dice que cliente de WispHub tiene un precinto («Usuario Antena»), con su
+      estado y su caja («Password Antena»). La usa el censo de una caja llena
+      (02/12/2026) para ver si algun puerto es de un cliente cancelado. No la
+      llama el modelo.
+    solo_lectura: true
+    # SIN 'invocable_por_servicio' ni 'filtros_verificados', por lo mismo que la
+    # de IP: por la ruta generica devolveria la ficha cruda (contraseñas,
+    # cedula, GPS) del dueño de cualquier precinto.
+    roles_permitidos: [administracion]
+    base_url: https://api.wisphub.io
+    endpoint: /api/clientes/
+    metodo: GET
+    auth_ref: WISPHUB_API_KEY
+    auth_esquema: Api-Key
+    auth_header: Authorization
+    busca_cliente_por_precinto: true
+    parametros_de_busqueda_por_precinto:
+      # VERIFICADO el 02/12/2026 con el valor imposible: `usuario_cpe=ZZZ_NO_
+      # EXISTE_987654` da 0 de 7.749, y un precinto real trae solo sus
+      # clientes. Compara EXACTO: «94» da 0 y no trae «9429». El listado NO
+      # devuelve `usuario_cpe`, pero el filtro si lo aplica; `estado` y
+      # `password_cpe` si vienen en cada fila. No hay filtro por caja.
+      filtro: usuario_cpe
+      campo_id: id_servicio
+      campo_estado: estado
+      campo_caja: password_cpe
+
   - nombre: buscar_instalacion_por_ip
     tipo: http
     descripcion: >
@@ -8589,3 +8619,14 @@ aviso_de_suspension:
   # Los festivos de Colombia los calcula el motor (nucleo/seguimiento/festivos.py):
   # no dependen de que alguien cargue cada año en el calendario del CRM.
   festivos_pais: CO
+
+# El censo de una caja llena (02/12/2026). Ver nucleo/seguimiento/censo_de_caja.py.
+# Solo un cliente 'Cancelado' libera su puerto (el usuario: «confirmar que entre
+# esos precintos haya un usuario cancelado»); un suspendido sigue siendo
+# cliente. 'Cancelado' es el texto que devuelve WispHub en 'estado' (medido el
+# 02/12/2026: Activo, Cancelado, Suspendido, Gratis). «CAJA NO MARCADA» es el
+# texto que se escribe cuando la caja no tiene marca (parametros_de_completar):
+# cuenta como caja desconocida, no como otra caja. Editable en la plataforma.
+censo_de_caja:
+  estados_que_liberan: [Cancelado]
+  cajas_sin_dato: [CAJA NO MARCADA]

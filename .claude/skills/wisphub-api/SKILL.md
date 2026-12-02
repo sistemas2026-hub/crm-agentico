@@ -112,6 +112,7 @@ cancelados**. No son errores. Al principio se los tomo por IP mal escritas y se
 construyo una proteccion (`contar_ip_mal_escritas`) que quedo APAGADA al
 saberlo. Para contar ocupacion o sugerir rangos, esas IP no son de ningun
 pool.
+| clientes | `usuario_cpe` | Verificado 02/12/2026: coincidencia EXACTA de texto (imposible -> 0; real -> sus ids exactos). `__contains` tambien filtra. OJO: el LISTADO no trae la clave `usuario_cpe`, solo el detalle. Ver seccion `usuario_cpe` mas abajo |
 | facturas | `estado` | 1 pendiente, 2 pagada, 3 cancelada, 4 en revision, 5 transferida |
 | facturas | `zona` | Las 5 zonas suman exacto el total |
 | tickets | `estado` | 1 nuevo, 2 en progreso, 4 cerrado |
@@ -856,6 +857,55 @@ ssid_router_wifi, sn_onu, comentarios, estado, forma_contratacion, tecnico,
 asesor, sectorial, plan_internet, router, `limit` y `offset`. **Ninguno** por
 coordenadas, ni de existencia ("los que tienen cargado"), ni geografico. Para
 medir cobertura hay que paginar todo y contar del lado de aca.
+
+### `usuario_cpe` (precinto en Rapilink): filtro EXACTO, verificado 02/12/2026
+
+Medido contra produccion, solo GET (7.750 clientes; listado + barrido de los
+7.750 detalles). En Rapilink «Usuario Antena» = `usuario_cpe` = PRECINTO y
+«Password Antena» = `password_cpe` = la CAJA/CTO.
+
+| Prueba | Resultado |
+|---|---|
+| `?usuario_cpe=ZZZ_NO_EXISTE_987654` / `=999999999999999` | `count: 0` / `0` (control con parametro inventado: 7.749 = total) |
+| `?usuario_cpe=<precinto real unico>` (5 distintos) | `count: 1`, y es el id esperado |
+| `?usuario_cpe=<precinto repetido>` (x4, x2, x2) | `count` 4/2/2, ids identicos a los del barrido |
+| prefijo/sufijo de 2-3 digitos de un precinto real | NO lo trae: 0, o el cliente cuyo precinto ES exactamente ese valor |
+| `?usuario_cpe=94` | 0 (exacto); `?usuario_cpe__contains=94` -> 159 (= barrido) |
+| precinto + espacio al final | lo encuentra (recorta espacios) |
+| `0` + precinto | 0: compara TEXTO, no numero |
+
+**Es coincidencia EXACTA de cadena.** `__contains` tambien existe (imposible ->
+0, conteos = barrido); `__icontains`, `__exact`, `__startswith`, `__isnull` y
+`usuario_cpe=` (vacio) se IGNORAN (devuelven los 7.750).
+
+**Trampa: el LISTADO no trae `usuario_cpe`.** La clave no existe en las 7.750
+filas de `/api/clientes/?...`; solo viene en el DETALLE `/api/clientes/{id}/`.
+`password_cpe` y `estado` (texto) SI vienen en el listado. Buscarlo en el
+listado lleva a concluir «100% vacio», falso. Para resolver un precinto basta
+el filtro: las filas que devuelve traen `estado` y `password_cpe`.
+
+**Formas reales (barrido de 7.750 detalles):** 4 digitos 5.338 · vacio 1.658
+(21,4%; 176 de 4.521 Activos, 1.350 de 2.501 Cancelados) · 3 digitos 470 ·
+4 digitos con cero inicial 249 · 2 digitos 27 · otros 9. El cero inicial
+importa: como el match es de texto, «0123» y «123» son precintos distintos.
+
+**Hay precintos repetidos:** 194 valores en 393 clientes (190 x2, 3 x3, 1 x4).
+Combinaciones: Activo+Cancelado 105, Activo+Activo 32, Activo+Suspendido 22,
+Cancelado+Cancelado 15, Cancelado+Suspendido 13, otras 7. **59 se repiten
+entre clientes NO cancelados.** La caja no siempre desempata: misma caja 11,
+caja distinta 65, alguno sin caja 118. Un censo NO puede tomar «el» cliente
+de un precinto: debe mostrar todos los que devuelva el filtro.
+
+**No hay filtro por caja.** `password_cpe`, `password_cpe__contains`,
+`password_cpe__icontains`, `caja`, `cto`, `nap`, `q`, `search` con valor
+imposible -> 7.750 (IGNORADOS). Agrupar por caja exige paginar el listado y
+agrupar `password_cpe` de este lado. `password_cpe`: vacio 3.401/7.750,
+empieza «CTO» 4.336, «CAJA/NAP» 4, solo digitos 4, otro 5 -- esos ultimos
+pueden ser contrasenas reales: sigue siendo campo sensible.
+
+**`estado` en el listado es TEXTO:** Activo 4.520 · Cancelado 2.502 ·
+Suspendido 639 · Gratis 89 (= 7.750). Ninguna fila «Instalacion»: esas
+viven en `/api/instalaciones/`.
 
 **Un endpoint puede existir y estar vacio.** `/api/gastos/` responde 200 con 0
 registros. "Existe" no significa "tiene datos".

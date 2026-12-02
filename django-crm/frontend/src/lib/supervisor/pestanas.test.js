@@ -23,6 +23,7 @@ const PANTALLAS = [
   'programacion/+page.svelte',
   'planes-semanales/+page.svelte',
   'plantillas/+page.svelte',
+  'censos/+page.svelte',
   'ajustes/+page.svelte',
   'fallas/+page.svelte'
 ];
@@ -41,6 +42,7 @@ describe('las subpantallas de Supervisor NOC', () => {
       'despacho',
       'programacion',
       'plantillas',
+      'censos',
       'ajustes'
     ]);
   });

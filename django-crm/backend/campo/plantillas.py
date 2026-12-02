@@ -121,7 +121,9 @@ MAX_FOTOS_POR_REPORTE = 5
 #: no el codigo: otra empresa los llamara distinto. Un paso sin botones no
 #: los muestra; una plantilla donde NINGUN paso los declara, los muestra al
 #: final de todos, como hasta hoy.
-BOTONES_DE_PASO = ("contrato", "reportar", "ip", "onu")
+BOTONES_DE_PASO = ("contrato", "reportar", "ip", "onu", "censo")
+#  `censo` (02/12/2026): «La caja está llena», el censo de los precintos de la
+#  caja para ocupar el puerto de un cliente cancelado (campo/censo_de_caja.py).
 #  `onu` (26/11/2026): «Activar ONU» en la red, con el serial del paso.
 #  `ip` (26/11/2026): el usuario, «en el paso 4 debe salir la IP que asigno el
 #  sistema, y que deje copiar pero no modificar». No es un boton sino un

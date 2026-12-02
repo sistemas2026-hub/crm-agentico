@@ -2437,3 +2437,80 @@ Y el revisor de PII: sin bloqueantes. El camino manda al modelo **menos** que el
 - web: la carga pide el registro con el rango de la dirección, y si el registro falla lo dice sin tapar lo que se debe; el nombre del día no se corre por la zona del navegador.
 
 **NO VERIFICADO:** la pantalla en un navegador.
+
+### 8.57 DECISIÓN — El censo de una caja llena: el código dice qué puerto es de un cliente cancelado (02/12/2026)
+
+**El origen.** El usuario: *«en el proceso de instalación, en algunos casos se realiza un censo en caso de que la caja a la que se conectará el cliente esté llena; toca validar los precintos de esa caja y confirmar que entre esos precintos haya un usuario cancelado, y ocupar ese puerto para la instalación»*. En WispHub, «Usuario Antena» (`usuario_cpe`) es el precinto y «Password Antena» (`password_cpe`) es la caja. Aprobó las cuatro recomendaciones: solo «Cancelado» libera y es configurable; Dexter no escribe en la ficha del cancelado; un precinto sin cliente no libera; sin señal se anota y se consulta al volver.
+
+**Medido antes de construir (02/12/2026, solo lecturas sobre los 7.750 clientes, `verificador-de-api`; detalle en la skill de WispHub).**
+- `usuario_cpe` **filtra de verdad y compara exacto**: un valor imposible da 0, «94» no trae «9429». No hay ningún filtro por caja.
+- El listado **no devuelve** `usuario_cpe`, pero sí `estado` y `password_cpe`.
+- El 21 % de los clientes no tiene precinto, y entre los cancelados el **54 %**: muchos cancelados no van a aparecer, y esos puertos los decide la oficina.
+- El **44 %** no tiene la caja cargada.
+- **194 precintos** están repetidos, 59 de ellos entre clientes que no están cancelados.
+- 249 precintos empiezan con cero: «0123» y «123» son distintos.
+
+**Qué se decidió.**
+1. **La regla vive en el código del motor** (`nucleo/seguimiento/censo_de_caja.py`), no en el modelo. Por cada precinto:
+   - sin cliente → revisar;
+   - todos sus clientes en un estado que libera → libre, salvo que alguno tenga **otra caja cargada** → revisar;
+   - ninguno → ocupado;
+   - unos sí y otros no → revisar;
+   - una respuesta que no es la de un precinto (más filas o un `count` distinto) → no se pudo.
+
+   **Una caja vacía no contradice**, por el 44 % medido: el precinto físico en esa caja ya es la prueba. «CAJA NO MARCADA» cuenta como vacía.
+2. **Configurable por empresa, sin valor por defecto**: `censo_de_caja.estados_que_liberan` y `cajas_sin_dato`. Si la lista está vacía, ningún puerto se libera. Se editan en Supervisor NOC → Censos de caja, a través de Django, que deduce la empresa del usuario (sin sumar una aparición más a la deuda D5). La herramienta `buscar_cliente_por_precinto` se encuentra por su marca, es de solo lectura y el esquema le prohíbe ser invocable por un servicio o estar en el catálogo del modelo, como la de IP.
+3. **El teléfono ve el veredicto y un motivo de texto fijo**; nunca el cliente. De la ficha, el motor saca solo el id y el estado, y la caja ni eso: solo si coincidió, porque en otro proveedor ese campo puede ser una contraseña.
+4. **El técnico usa UN puerto libre por orden**. Esa línea queda «por limpiar» y se avisa a gestión. **La ficha del cancelado la limpia una persona a mano**: escribir en la ficha de otro cliente la reemplaza entera en WispHub. Lo por limpiar se busca en todos los censos, no solo en los últimos.
+5. **La empresa decide en qué paso aparece**: es un botón de paso más de la plantilla (`censo`), como `onu` e `ip`.
+
+**Límites que quedan.**
+- Sin señal no hay veredicto. Lo anotado sigue en pantalla mientras esté abierta: **si se cierra la app sin señal, se pierde** (no se guarda en la cola local).
+- No se comprueba en SmartOLT si la ONU del cancelado sigue en línea. Es una mejora propuesta y no está construida.
+- No se guarda foto de la caja.
+
+**Auditorías del 02/12/2026, antes de integrar.**
+- **`auditor-de-frontera`: sin bloqueantes. Se corrigieron sus cuatro hallazgos IMPORTANTES:**
+  - **Un estado que se normaliza a vacío** («-», «?», un texto sin letras latinas) **liberaba toda fila sin estado** (medido con una sonda). Ahora el esquema los rechaza, y la regla nunca libera un estado vacío aunque se cuele.
+  - **Dos técnicos de la misma orden podían ocupar dos puertos a la vez.** Ahora la orden se bloquea antes de comprobar.
+  - **Se aceptaba el «libre» de un censo viejo.** Ahora solo vale el último censo listo de la orden, y de menos de 4 horas.
+  - **La configuración la escribían supervisor y operaciones, y sin autor.** Ahora la escribe **solo ADMIN**, como el otro lugar de Django que escribe la config (`solicitudes/gestion.py`), y la versión lleva quién la cambió.
+- **También se cerró:**
+  - con una configuración degradada (el motor sin base cae al YAML de la imagen), el censo no corre: el YAML trae `[Cancelado]` y lo reencendería;
+  - un campo de caja que **falta** en la fila ya no cuenta como caja vacía: da `no_se_pudo`;
+  - la herramienta tiene que ser GET;
+  - hay pruebas de una línea real de otra orden y de un rol del modelo que la pida.
+- **`revisor-de-pii`: sin bloqueantes ni importantes.**
+  - Del cliente solo salen el id y el estado, y solo hacia la oficina; al teléfono, el veredicto y un texto fijo.
+  - Los logs nuevos registran el tipo, sin valores.
+  - **MENOR, documentado y no cerrado:** comparar la caja deja salir un dato (si coincidió). En otro proveedor ese campo puede ser una contraseña: ahí `campo_caja` va vacío (comentario en el esquema).
+  - **MENOR, anotados:** un técnico de una orden puede preguntar por cualquier precinto (queda el rastro); y el anonimizador de copias locales no toca `campo_linea_de_censo`.
+
+**VERIFICADO (02/12/2026):**
+- **motor:** `tests/test_censo_de_caja.py` en verde, sin red. Cubre:
+  - los cinco veredictos;
+  - la caja normalizada pero completa;
+  - el cero adelante;
+  - el filtro ignorado y el proveedor caído;
+  - que no salen cédula, nombre, contraseña ni caja;
+  - que falla cerrado sin estados ni herramienta;
+  - el esquema contra invocable, escritura, POST y un rol del modelo;
+  - un estado vacío que no libera y la caja ausente.
+
+  Junto con `test_nucleo_sin_tenants`, `test_editor_config` y `test_registro_sin_pii`, en verde.
+- **backend contra PostgreSQL real:** `campo/tests/test_censo_de_caja.py` 23/23, junto con puntos de TV y las ocho suites de plantillas: 182 en verde. `makemigrations --check` sin cambios pendientes.
+- **mutaciones sobre copias, las ocho mueren:**
+  - mezcla activo + cancelado que sale libre;
+  - sin comparar la caja;
+  - un veredicto desconocido aceptado;
+  - usar un puerto que no es libre;
+  - aceptar un censo que no es el último;
+  - quitar «solo ADMIN»;
+  - más las dos del motor ya contadas.
+- **web:** `censos/page-server.test.js` y el menú, 20/20.
+- **app:** `censo_de_caja_test.dart` 5/5. Cubre: anotar, consultar y mostrar; usar un puerto y no ofrecer otro; sin señal no se borra lo anotado; sin caja o sin precinto no consulta; apagado contra «no se pudo saber».
+
+**NO VERIFICADO:**
+- la cadena completa contra WispHub de verdad: el filtro está medido, pero un censo de punta a punta no se corrió;
+- la pantalla en un teléfono y en un navegador;
+- que la configuración nueva esté en la base de producción: la herramienta y `censo_de_caja` hay que cargarlas después del deploy.

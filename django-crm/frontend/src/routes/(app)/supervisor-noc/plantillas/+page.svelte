@@ -120,7 +120,9 @@
     //  El recuadro con la IP que asignó el sistema, para copiarla (26/11/2026).
     { id: 'ip', texto: 'IP asignada (para copiar)' },
     //  Activar la ONU en la red con el serial del paso (26/11/2026).
-    { id: 'onu', texto: 'Activar la ONU' }
+    { id: 'onu', texto: 'Activar la ONU' },
+    //  «La caja está llena»: el censo de los precintos (02/12/2026).
+    { id: 'censo', texto: 'Censo de caja llena' }
   ];
   /** Los pasos que tiene la plantilla, en el orden en que aparecen. */
   let pasosDeLaPlantilla = $derived.by(() => {

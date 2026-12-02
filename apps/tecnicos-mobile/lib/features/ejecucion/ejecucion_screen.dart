@@ -26,6 +26,7 @@ import 'resumen_para_finalizar.dart';
 import 'widgets/consumo_de_material.dart';
 import 'widgets/activar_onu.dart';
 import 'widgets/ip_asignada.dart';
+import '../censo_de_caja/censo_de_caja.dart';
 import 'widgets/material_precargado.dart';
 import 'widgets/puntos_de_tv_tarjeta.dart';
 import 'widgets/firma_del_cliente.dart';
@@ -73,11 +74,15 @@ class EjecucionScreen extends StatefulWidget {
     this.acciones,
     this.apiDelContrato = const ApiDelContrato(),
     this.apiDeLaOnu = const ApiDeLaOnu(),
+    this.apiDelCenso = const ApiDelCenso(),
     this.soloMaterialYCierre = false,
   });
 
   /// De dónde se busca y se activa la ONU (26/11/2026). Reemplazable en pruebas.
   final ApiDeLaOnu apiDeLaOnu;
+
+  /// El censo de una caja llena (02/12/2026). Reemplazable en pruebas.
+  final ApiDelCenso apiDelCenso;
 
   /// «MATERIAL Y CIERRE» (27/11/2026): la instalación que valida una persona,
   /// ya aprobada. Solo el material y el reporte de cierre: los datos y las
@@ -1818,6 +1823,12 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                       if (botonesDelPaso.contains('ip')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
                         IpAsignada(ordenId: widget.ordenId, api: widget.apiDelContrato),
+                      ],
+                      //  «La caja está llena»: el censo de los precintos, en
+                      //  el paso que diga la plantilla (el usuario, 02/12/2026).
+                      if (botonesDelPaso.contains('censo')) ...<Widget>[
+                        const SizedBox(height: AppSpacing.md),
+                        CensoDeCaja(ordenId: widget.ordenId, api: widget.apiDelCenso),
                       ],
                       const SizedBox(height: AppSpacing.lg),
                     ] else ...<Widget>[

@@ -40,5 +40,7 @@ export const PESTANAS_NOC = [
     incluye: ['/supervisor-noc/planes-semanales']
   },
   { id: 'plantillas', href: '/supervisor-noc/plantillas', texto: 'Plantillas' },
+  //  02/12/2026: los censos de cajas llenas y las fichas que hay que limpiar.
+  { id: 'censos', href: '/supervisor-noc/censos', texto: 'Censos de caja', menu: 'Censos' },
   { id: 'ajustes', href: '/supervisor-noc/ajustes', texto: 'Ajustes' }
 ];

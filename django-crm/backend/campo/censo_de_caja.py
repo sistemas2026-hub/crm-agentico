@@ -1,0 +1,339 @@
+# -*- coding: utf-8 -*-
+"""
+================================================================================
+ EL CENSO DE UNA CAJA LLENA, DEL LADO DE LA ORDEN  --  02/12/2026
+================================================================================
+El usuario: «en algunos casos se realiza un censo en caso de que la caja a la
+que se conectara el cliente este llena; toca validar los precintos de esa caja
+y confirmar que entre ellos haya un usuario cancelado, y ocupar ese puerto».
+
+    el tecnico anota caja y precintos  ->  CensoDeCaja «consultando»
+    una tarea le pregunta al motor     ->  una LineaDeCenso por precinto
+    el tecnico usa un puerto libre     ->  la linea queda «por limpiar»
+    la oficina limpia la ficha vieja   ->  «limpiada», con quien y cuando
+
+QUIEN DECIDE. El veredicto de cada precinto lo calcula el MOTOR, que es donde
+estan el vocabulario del proveedor y la regla de la empresa
+(`nucleo/seguimiento/censo_de_caja.py`). Aca se guarda, no se recalcula.
+
+POR QUE LA OFICINA LIMPIA Y NO DEXTER. El cliente cancelado sigue con ese
+precinto y esa caja en su ficha del proveedor; el proximo censo lo volveria a
+encontrar. Escribir en la ficha de OTRO cliente reemplaza la ficha entera en
+el proveedor (ver la skill de WispHub), y no hay una persona que lo haya
+pedido para ese cliente: lo hace la oficina, a mano, con el aviso.
+
+LO QUE VE EL TECNICO: el veredicto y un motivo por precinto. Nunca el
+cliente: ni nombre, ni servicio, ni estado.
+================================================================================
+"""
+from __future__ import annotations
+
+import datetime as dt
+import logging
+
+import requests
+from django.db import models
+from django.utils import timezone
+
+from common.base import BaseModel
+from common.models import Org, Profile
+
+logger = logging.getLogger(__name__)
+
+ESPERA_DEL_MOTOR = 150
+#: Cuanto vale un «libre»: lo que tarda una instalacion. Despues, el estado del
+#: cliente pudo cambiar y hay que volver a consultar.
+VIGENCIA_DEL_CENSO = dt.timedelta(hours=4)
+#: Cuantos censos admite una orden: uno mal anotado se rehace, pero un bucle no.
+MAXIMO_POR_ORDEN = 10
+
+
+class CensoDeCaja(BaseModel):
+    CONSULTANDO = "consultando"
+    LISTO = "listo"
+    NO_SE_PUDO = "no_se_pudo"
+    NO_DISPONIBLE = "no_disponible"
+    ESTADOS = ((CONSULTANDO, "Consultando"), (LISTO, "Listo"),
+               (NO_SE_PUDO, "No se pudo consultar"),
+               (NO_DISPONIBLE, "La empresa no tiene el censo encendido"))
+
+    org = models.ForeignKey(Org, on_delete=models.CASCADE, related_name="censos_de_caja")
+    orden = models.ForeignKey("campo.OrdenTrabajo", on_delete=models.CASCADE,
+                              related_name="censos_de_caja")
+    caja = models.CharField(max_length=120)
+    estado = models.CharField(max_length=20, choices=ESTADOS, default=CONSULTANDO)
+    hecho_por = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL,
+                                  related_name="censos_de_caja")
+
+    class Meta:
+        db_table = "campo_censo_de_caja"
+        ordering = ("-created_at",)
+
+    def para_el_tecnico(self) -> dict:
+        return {"id": str(self.id), "caja": self.caja, "estado": self.estado,
+                "estado_etiqueta": self.get_estado_display(),
+                "hecho_en": self.created_at.isoformat() if self.created_at else None,
+                "precintos": [l.para_el_tecnico() for l in self.lineas.all()]}
+
+    def para_la_oficina(self) -> dict:
+        from campo.services.inventario import nombre_de
+
+        return {**self.para_el_tecnico(),
+                "orden_id": str(self.orden_id), "orden_numero": self.orden.numero,
+                "tecnico": nombre_de(self.hecho_por) if self.hecho_por else "",
+                "precintos": [l.para_la_oficina() for l in self.lineas.all()]}
+
+
+class LineaDeCenso(BaseModel):
+    LIBRE, OCUPADO, REVISAR, NO_SE_PUDO = "libre", "ocupado", "revisar", "no_se_pudo"
+    VEREDICTOS = ((LIBRE, "Libre"), (OCUPADO, "Ocupado"), (REVISAR, "Lo revisa la oficina"),
+                  (NO_SE_PUDO, "No se pudo consultar"))
+    #: Lo que el tecnico lee al lado de cada precinto. Texto fijo: el motivo
+    #: que manda el motor es una clave, nunca un texto del proveedor.
+    MOTIVOS = {
+        "cancelado": "Es de un cliente cancelado: puedes usar este puerto.",
+        "en_uso": "Es de un cliente con servicio: no lo toques.",
+        "sin_cliente": "Ningún cliente tiene ese precinto: lo revisa la oficina.",
+        "otra_caja": "Es de un cliente cancelado, pero registrado en otra caja: lo revisa la oficina.",
+        "varios": "Ese precinto lo tienen varios clientes, y no todos están cancelados: "
+                  "lo revisa la oficina.",
+        "no_se_pudo_leer": "No se pudo consultar. Vuelve a intentar.",
+    }
+    POR_LIMPIAR, LIMPIADA = "por_limpiar", "limpiada"
+
+    censo = models.ForeignKey(CensoDeCaja, on_delete=models.CASCADE, related_name="lineas")
+    orden_en_el_censo = models.PositiveSmallIntegerField(default=0)
+    precinto = models.CharField(max_length=32)
+    veredicto = models.CharField(max_length=12, choices=VEREDICTOS)
+    motivo = models.CharField(max_length=24, blank=True, default="")
+    #  Para la OFICINA: el id del cliente en el proveedor y su estado. Nunca
+    #  viajan al telefono.
+    servicios = models.JSONField(default=list, blank=True)
+    estados = models.JSONField(default=list, blank=True)
+    #  El tecnico uso ESTE puerto para la instalacion.
+    usada = models.BooleanField(default=False)
+    usada_en = models.DateTimeField(null=True, blank=True)
+    limpieza = models.CharField(max_length=12, blank=True, default="")
+    limpiada_por = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL,
+                                     related_name="lineas_de_censo_limpiadas")
+    limpiada_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "campo_linea_de_censo"
+        ordering = ("orden_en_el_censo",)
+
+    def para_el_tecnico(self) -> dict:
+        return {"id": str(self.id), "precinto": self.precinto, "veredicto": self.veredicto,
+                "veredicto_etiqueta": self.get_veredicto_display(),
+                "motivo": self.MOTIVOS.get(self.motivo, ""), "usada": self.usada}
+
+    def para_la_oficina(self) -> dict:
+        from campo.services.inventario import nombre_de
+
+        return {**self.para_el_tecnico(), "motivo_clave": self.motivo,
+                "servicios": list(self.servicios or []), "estados": list(self.estados or []),
+                "limpieza": self.limpieza,
+                "limpiada_por": nombre_de(self.limpiada_por) if self.limpiada_por else "",
+                "limpiada_en": self.limpiada_en.isoformat() if self.limpiada_en else None}
+
+
+class CensoInvalido(ValueError):
+    """El censo no se hace. El texto es para quien lo pidio."""
+
+
+# =============================================================================
+#  EL MOTOR
+# =============================================================================
+def _llamar(org_id, ruta: str, *, metodo: str = "POST", cuerpo: dict | None = None,
+            espera: int = ESPERA_DEL_MOTOR) -> tuple[int, dict] | None:
+    """`(codigo, cuerpo)` de lo que contesto el motor, o None si no contesto."""
+    from campo.activacion_onu import _motor
+    from operaciones import areas_del_tenant
+
+    tenant = areas_del_tenant.tenant_de(org_id)
+    if not tenant:
+        return None
+    base, cabeceras = _motor()
+    try:
+        r = requests.request(metodo, f"{base}{ruta}", params={"tenant": tenant}, json=cuerpo,
+                             headers=cabeceras, timeout=espera)
+        datos = r.json() if r.content else {}
+    except Exception as e:                                       # noqa: BLE001
+        #  POR TIPO Y SIN `str(e)`: el mensaje de un cliente HTTP trae la URL.
+        logger.warning("censo_de_caja: el motor no contesto (%s)", type(e).__name__)
+        return None
+    if not isinstance(datos, dict):
+        return None
+    return r.status_code, datos
+
+
+def configuracion(org) -> dict | None:
+    """Lo que la empresa tiene configurado, o None si el motor no contesto."""
+    r = _llamar(org.id, "/interno/censo/configuracion", metodo="GET", espera=20)
+    return r[1] if r and r[0] == 200 else None
+
+
+def guardar_configuracion(org, valores: dict, autor: str = "") -> dict:
+    #  QUIEN, para el historial de la config (auditoria de frontera,
+    #  02/12/2026): sin esto la version quedaba sin autor.
+    cuerpo = {**valores, **({"autor": autor[:120]} if autor else {})}
+    r = _llamar(org.id, "/interno/censo/configuracion", metodo="PUT", cuerpo=cuerpo, espera=30)
+    if r is None:
+        raise CensoInvalido("No se pudo hablar con el motor. Intenta de nuevo.")
+    codigo, datos = r
+    if codigo != 200:
+        raise CensoInvalido(str(datos.get("error") or "No se pudo guardar."))
+    return datos
+
+
+# =============================================================================
+#  EL CENSO
+# =============================================================================
+def pedir(orden, profile, *, caja, precintos) -> CensoDeCaja:
+    """Guarda lo anotado y deja la consulta encolada. Lo que se puede validar
+    sin red se valida aca; lo demas, el motor."""
+    caja_t = " ".join(str(caja or "").split())[:120]
+    if not caja_t:
+        raise CensoInvalido("Anota la caja.")
+    if not isinstance(precintos, list) or not any(str(p or "").strip() for p in precintos):
+        raise CensoInvalido("Anota al menos un precinto.")
+    if CensoDeCaja.objects.filter(orden=orden).count() >= MAXIMO_POR_ORDEN:
+        raise CensoInvalido("Esta orden ya hizo demasiados censos. Que la oficina la mire.")
+    c = CensoDeCaja.objects.create(org=orden.org, orden=orden, caja=caja_t, hecho_por=profile)
+    #  Lo anotado viaja tal cual a la tarea: no se guarda aparte de las
+    #  lineas, que nacen con el veredicto.
+    from campo.tasks import consultar_censo_de_caja
+
+    try:
+        consultar_censo_de_caja.delay(str(orden.org_id), str(c.id),
+                                      [str(p) for p in precintos if p is not None][:64])
+    except Exception as e:                                       # noqa: BLE001
+        logger.warning("censo_de_caja: no se pudo encolar (%s)", type(e).__name__)
+        c.estado = CensoDeCaja.NO_SE_PUDO
+        c.save(update_fields=["estado", "updated_at"])
+    return c
+
+
+def consultar(c: CensoDeCaja, precintos: list) -> None:
+    """Le pregunta al motor y guarda una linea por precinto. Nunca levanta."""
+    r = _llamar(c.org_id, "/interno/censo/precintos", cuerpo={"caja": c.caja, "precintos": precintos})
+    if r is None or r[0] != 200:
+        c.estado = CensoDeCaja.NO_SE_PUDO
+        c.save(update_fields=["estado", "updated_at"])
+        return
+    datos = r[1]
+    if not datos.get("disponible"):
+        c.estado = CensoDeCaja.NO_DISPONIBLE
+        c.save(update_fields=["estado", "updated_at"])
+        return
+    validos = dict(LineaDeCenso.VEREDICTOS)
+    lineas = []
+    for i, p in enumerate(datos.get("precintos") or []):
+        if not isinstance(p, dict):
+            continue
+        veredicto = p.get("veredicto")
+        #  UN VEREDICTO QUE NO RECONOZCO NO ES UN «LIBRE»: el motor y esto se
+        #  despliegan por separado.
+        if veredicto not in validos:
+            veredicto, p = LineaDeCenso.NO_SE_PUDO, {**p, "motivo": "no_se_pudo_leer"}
+        lineas.append(LineaDeCenso(
+            censo=c, orden_en_el_censo=i, precinto=str(p.get("precinto") or "")[:32],
+            veredicto=veredicto, motivo=str(p.get("motivo") or "")[:24],
+            servicios=[str(s)[:32] for s in (p.get("servicios") or [])][:10],
+            estados=[str(s)[:40] for s in (p.get("estados") or [])][:10]))
+    LineaDeCenso.objects.filter(censo=c).delete()
+    LineaDeCenso.objects.bulk_create(lineas)
+    c.estado = CensoDeCaja.LISTO
+    c.save(update_fields=["estado", "updated_at"])
+
+
+def ultimo(orden) -> CensoDeCaja | None:
+    return CensoDeCaja.objects.filter(orden=orden).prefetch_related("lineas").first()
+
+
+def usar(orden, profile, linea_id) -> LineaDeCenso:
+    """El tecnico ocupa ESE puerto. Solo uno libre, y uno por orden: el cliente
+    nuevo va en un puerto. Queda por limpiar y se avisa a la oficina."""
+    import uuid
+
+    from django.db import transaction
+
+    from campo.models import OrdenTrabajo
+
+    try:
+        uuid.UUID(str(linea_id))
+    except ValueError:
+        raise CensoInvalido("Ese precinto no es de un censo de esta orden.") from None
+    with transaction.atomic():
+        #  LA ORDEN BLOQUEADA ANTES DE MIRAR (auditoria de frontera, 02/12/2026):
+        #  dos tecnicos de la misma orden, cada uno en su telefono, pasaban
+        #  los dos el «ya usaste otro» y salian dos cables para una casa.
+        OrdenTrabajo.objects.select_for_update().filter(pk=orden.pk).first()
+        linea = (LineaDeCenso.objects.select_related("censo")
+                 .filter(pk=linea_id, censo__orden=orden).first())
+        if linea is None:
+            raise CensoInvalido("Ese precinto no es de un censo de esta orden.")
+        if linea.usada:
+            return linea
+        if linea.veredicto != LineaDeCenso.LIBRE:
+            raise CensoInvalido("Solo se puede usar un puerto que salió libre.")
+        #  SOLO EL ULTIMO CENSO, Y RECIENTE (misma auditoria): el «libre» de
+        #  ayer no dice nada de hoy -- el cancelado pudo pagar y volver.
+        ultimo_listo = (CensoDeCaja.objects.filter(orden=orden, estado=CensoDeCaja.LISTO)
+                        .order_by("-created_at").first())
+        if ultimo_listo is None or ultimo_listo.pk != linea.censo_id:
+            raise CensoInvalido("Ese censo ya no es el último de esta orden. Usa el más reciente.")
+        if timezone.now() - linea.censo.created_at > VIGENCIA_DEL_CENSO:
+            raise CensoInvalido("Ese censo tiene más de "
+                                f"{int(VIGENCIA_DEL_CENSO.total_seconds() // 3600)} horas: "
+                                "vuelve a consultar los precintos.")
+        if LineaDeCenso.objects.filter(censo__orden=orden, usada=True).exists():
+            raise CensoInvalido("Ya usaste otro puerto en esta orden.")
+        linea.usada, linea.usada_en, linea.limpieza = True, timezone.now(), LineaDeCenso.POR_LIMPIAR
+        linea.save(update_fields=["usada", "usada_en", "limpieza", "updated_at"])
+    _avisar_a_la_oficina(linea, profile)
+    return linea
+
+
+def _avisar_a_la_oficina(linea, profile) -> None:
+    """La campanita de quienes gestionan. Nunca rompe lo del tecnico."""
+    from campo.permissions import ROLES_GESTION
+    from common import notifications
+
+    try:
+        orden = linea.censo.orden
+        for p in Profile.objects.filter(org=orden.org, is_active=True, role__in=ROLES_GESTION):
+            notifications.create(
+                p, "censo_de_caja_puerto_usado", actor=profile, entity=linea.censo,
+                entity_name=f"OT-{orden.numero} · {linea.censo.caja}"[:255],
+                link="/supervisor-noc/censos",
+                data={"orden_numero": orden.numero})
+    except Exception as e:                                       # noqa: BLE001
+        logger.warning("censo_de_caja: no se pudo avisar a la oficina (%s)", type(e).__name__)
+
+
+def limpiada(org, profile, linea_id) -> LineaDeCenso:
+    linea = (LineaDeCenso.objects.select_related("censo")
+             .filter(pk=linea_id, censo__org=org).first())
+    if linea is None:
+        raise CensoInvalido("Esa línea no es de tu empresa.")
+    if linea.limpieza != LineaDeCenso.POR_LIMPIAR:
+        raise CensoInvalido("Esa línea no está por limpiar.")
+    linea.limpieza, linea.limpiada_por, linea.limpiada_en = (
+        LineaDeCenso.LIMPIADA, profile, timezone.now())
+    linea.save(update_fields=["limpieza", "limpiada_por", "limpiada_en", "updated_at"])
+    return linea
+
+
+def para_la_oficina(org, limite: int = 50) -> dict:
+    censos = (CensoDeCaja.objects.filter(org=org).select_related("orden", "hecho_por__user")
+              .prefetch_related("lineas")[:limite])
+    #  LO POR LIMPIAR SE BUSCA APARTE, en todos: uno de hace dos meses que
+    #  nadie limpio no puede desaparecer porque ya no esta entre los ultimos.
+    pendientes = (LineaDeCenso.objects.filter(censo__org=org, limpieza=LineaDeCenso.POR_LIMPIAR)
+                  .select_related("censo__orden").order_by("usada_en"))
+    return {"censos": [c.para_la_oficina() for c in censos],
+            "por_limpiar": [{**l.para_la_oficina(), "caja": l.censo.caja,
+                             "orden_numero": l.censo.orden.numero,
+                             "usada_en": l.usada_en.isoformat() if l.usada_en else None}
+                            for l in pendientes]}

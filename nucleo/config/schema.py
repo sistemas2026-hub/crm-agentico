@@ -1361,6 +1361,42 @@ class ParametrosDeBusquedaPorIp(Base):
         return self
 
 
+class ParametrosDeBusquedaPorPrecinto(Base):
+    """Como se le pregunta a ESTE proveedor de quien es un precinto (02/12/2026).
+
+    El censo de una caja llena (`nucleo/seguimiento/censo_de_caja.py`): el
+    tecnico anota los precintos de los puertos y se busca el cliente de cada
+    uno, con su estado y su caja, para ver si alguno esta cancelado y su
+    puerto se puede ocupar.
+
+    Los nombres son del proveedor, no del motor: en la primera empresa el
+    precinto se guarda en el campo que el proveedor llama de la antena, y el
+    filtro que lo busca compara EXACTO (medido el 02/12/2026: «94» no trae
+    «9429»). Un filtro que compare «contiene» no sirve para esto.
+    """
+
+    #: El nombre del filtro (coincidencia exacta).
+    filtro: str
+    #: En cada fila de la respuesta, donde viene el id del cliente.
+    campo_id: str
+    #: Donde viene el estado del cliente, como texto.
+    campo_estado: str
+    #: Donde viene la caja a la que esta conectado. Vacio = no se compara.
+    #: Su VALOR no sale del motor, pero SI sale un bit: si coincidio con la
+    #: caja que escribio el tecnico (`otra_caja` contra `cancelado`, y solo de
+    #: clientes que ya estan en un estado que libera). En la primera empresa
+    #: es la caja; en otro proveedor ese campo puede ser una contraseña, y
+    #: entonces esta comparacion es un oraculo de igualdad: dejalo vacio
+    #: (revisor de PII, 02/12/2026).
+    campo_caja: str = ""
+
+    @model_validator(mode="after")
+    def _con_nombres(self):
+        if not self.filtro.strip() or not self.campo_id.strip() or not self.campo_estado.strip():
+            raise ValueError("faltan 'filtro', 'campo_id' o 'campo_estado'")
+        return self
+
+
 class ParametrosDeTarea(Base):
     """Como se lee el estado de un trabajo que ESTE proveedor hace en segundo
     plano. Sirve para saber por que NO se creo algo; que SI se creo lo dice la
@@ -1938,6 +1974,10 @@ class Herramienta(Base):
     parametros_de_alta: ParametrosDeAlta | None = None
     busca_cliente_por_ip: bool = False
     parametros_de_busqueda_por_ip: ParametrosDeBusquedaPorIp | None = None
+    #: EL CENSO DE UNA CAJA LLENA (02/12/2026): de quien es un precinto. La
+    #: dispara el backend cuando el tecnico manda el censo; no el modelo.
+    busca_cliente_por_precinto: bool = False
+    parametros_de_busqueda_por_precinto: ParametrosDeBusquedaPorPrecinto | None = None
     lee_tarea: bool = False
     parametros_de_tarea: ParametrosDeTarea | None = None
     #: Pasa a cliente una instalacion (26/11/2026). La escritura que da
@@ -2839,6 +2879,8 @@ class Herramienta(Base):
                 ("crea_cliente", "parametros_de_alta", "crea un cliente"),
                 ("busca_cliente_por_ip", "parametros_de_busqueda_por_ip",
                  "busca un cliente por su IP"),
+                ("busca_cliente_por_precinto", "parametros_de_busqueda_por_precinto",
+                 "busca el cliente de un precinto"),
                 ("lee_tarea", "parametros_de_tarea", "lee una tarea"),
                 ("activa_servicio", "parametros_de_activacion",
                  "pasa una instalacion a cliente"),
@@ -2862,14 +2904,24 @@ class Herramienta(Base):
         #  por IP devolveria la ficha cruda de un cliente a cualquier
         #  servicio. El alta no la necesita: llama al ejecutor directo, desde
         #  su propia ruta.
+        #  Y LA DEL CENSO (02/12/2026), por lo mismo que la de IP: por la ruta
+        #  generica devolveria la ficha cruda --contraseñas, cedula, GPS-- del
+        #  dueño de cualquier precinto a quien tenga el token.
         if ((self.crea_cliente or self.busca_cliente_por_ip or self.lee_tarea
-             or self.activa_servicio or self.completa_cliente_activado)
+             or self.activa_servicio or self.completa_cliente_activado
+             or self.busca_cliente_por_precinto)
                 and self.invocable_por_servicio):
             raise ValueError(
                 f"'{self.nombre}' es una herramienta del alta y no puede ser "
                 f"'invocable_por_servicio': por la ruta generica saldria sin "
                 f"la persona que el alta exige.")
-        if (self.busca_cliente_por_ip or self.lee_tarea) and not self.solo_lectura:
+        #  Y LA DEL CENSO, POR GET (auditoria de frontera, 02/12/2026): la
+        #  frontera la trata como lectura por `solo_lectura`, y nada impedia
+        #  declararla con otro metodo.
+        if self.busca_cliente_por_precinto and (self.metodo or "GET").upper() != "GET":
+            raise ValueError(f"'{self.nombre}' busca por precinto y no es GET: solo lee.")
+        if (self.busca_cliente_por_ip or self.lee_tarea
+                or self.busca_cliente_por_precinto) and not self.solo_lectura:
             raise ValueError(
                 f"'{self.nombre}' es una lectura del alta y no se declara de "
                 f"solo lectura.")
@@ -4925,6 +4977,48 @@ class PoolDeIp(Base):
     prefijos: list[str] = Field(default_factory=list)
 
 
+class CensoDeCaja(Base):
+    """EL CENSO DE UNA CAJA LLENA (02/12/2026). El usuario: «en algunos casos
+    se realiza un censo en caso de que la caja este llena; toca validar los
+    precintos de esa caja y confirmar que entre ellos haya un usuario
+    cancelado, y ocupar ese puerto». Ver `nucleo/seguimiento/censo_de_caja.py`.
+
+    QUE ESTADOS LIBERAN UN PUERTO es vocabulario y regla de cada empresa, y
+    no tiene valor por defecto, como `AvisoDeSuspension.estados`: vacio =
+    NINGUN puerto se libera (falla cerrado). Un «suspendido» sigue siendo
+    cliente, y la primera empresa decidio que solo «Cancelado» libera.
+    """
+
+    estados_que_liberan: list[str] = Field(default_factory=list)
+    #: Los textos de caja que dicen que NO se sabe la caja --en la primera
+    #: empresa, «CAJA NO MARCADA»--: cuentan como caja vacia, no como otra.
+    cajas_sin_dato: list[str] = Field(default_factory=list)
+
+    @field_validator("estados_que_liberan", "cajas_sin_dato")
+    @classmethod
+    def _sin_vacios(cls, v):
+        import re
+        import unicodedata
+
+        def llano(t: str) -> str:
+            #  La MISMA normalizacion con que se compara (alta_de_cliente._llano).
+            t = unicodedata.normalize("NFKD", t)
+            t = "".join(ch for ch in t if not unicodedata.combining(ch))
+            return " ".join(re.sub(r"[^a-z0-9]+", " ", t.lower()).split())
+
+        limpios = [str(x).strip() for x in (v or []) if str(x).strip()]
+        #  UN VALOR QUE AL COMPARAR QUEDA VACIO NO SE ACEPTA (auditoria de
+        #  frontera, 02/12/2026): «-», «?» o un texto sin letras latinas se
+        #  comparan como «», y entonces toda fila SIN estado contaba como
+        #  liberada. Un renglon suelto en el formulario liberaba puertos.
+        raros = [x for x in limpios if not llano(x)]
+        if raros:
+            raise ValueError(f"censo_de_caja: {raros} no tiene letras ni numeros")
+        if len({llano(x) for x in limpios}) != len(limpios):
+            raise ValueError("censo_de_caja: hay valores repetidos")
+        return limpios
+
+
 class TenantConfig(Base):
     # Campos que NO son configuracion sino la SALIDA de un proceso: los
     # produce el sistema, no los escribe una persona, y se reemplazan enteros
@@ -5261,6 +5355,8 @@ class TenantConfig(Base):
     aviso_de_caida: AvisoDeCaida = Field(default_factory=AvisoDeCaida)
     #: El recordatorio de pago a los suspendidos (01/12/2026).
     aviso_de_suspension: AvisoDeSuspension = Field(default_factory=AvisoDeSuspension)
+    #: El censo de una caja llena (02/12/2026).
+    censo_de_caja: CensoDeCaja = Field(default_factory=lambda: CensoDeCaja())
     autonomia_ganada: AutonomiaGanada = Field(default_factory=AutonomiaGanada)
 
     @field_validator("mensajes_automaticos")
@@ -5694,6 +5790,7 @@ class TenantConfig(Base):
             # identidad verificada, a quien elija la IP.
             del_alta = sorted(h.nombre for h in self.herramientas
                               if (h.crea_cliente or h.busca_cliente_por_ip or h.lee_tarea
+                                  or h.busca_cliente_por_precinto
                                   or h.activa_servicio or h.completa_cliente_activado
                                   or h.busca_onu_sin_autorizar or h.autoriza_onu
                                   or h.lee_onu or h.lista_zonas_de_red

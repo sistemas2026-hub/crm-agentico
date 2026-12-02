@@ -710,6 +710,8 @@ _BANDERAS_DE_SISTEMA = ("invocable_por_servicio", "responde_ticket_operativo",
                         #  por su ruta, y el esquema les PROHIBE ser
                         #  invocables por un servicio.
                         "crea_cliente", "busca_cliente_por_ip", "lee_tarea",
+                        #  La del censo de caja (02/12/2026), por lo mismo.
+                        "busca_cliente_por_precinto",
                         #  Las de autorizar una ONU (26/11/2026), por lo mismo.
                         "busca_onu_sin_autorizar", "autoriza_onu", "lee_onu",
                         "lista_zonas_de_red", "lista_perfiles_de_velocidad",
@@ -1950,6 +1952,28 @@ def _mutar_limites_suspension(doc: dict, valores: dict) -> None:
 
 def guardar_limites_suspension(tenant: str, valores: dict) -> TenantConfig:
     return _editar(tenant, lambda doc: _mutar_limites_suspension(doc, valores))
+
+
+#: Lo que la pantalla del censo de caja puede cambiar (02/12/2026).
+CENSO_DE_CAJA = ("estados_que_liberan", "cajas_sin_dato")
+
+
+def _mutar_censo_de_caja(doc: dict, valores: dict) -> None:
+    """Solo las listas del censo. Que no haya repetidos lo valida CensoDeCaja;
+    una lista que no es lista no llega al esquema."""
+    fuera = sorted(set(valores) - set(CENSO_DE_CAJA))
+    if fuera:
+        raise ErrorEdicion("no se pueden cambiar desde aca: " + ", ".join(fuera))
+    for k, v in valores.items():
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise ErrorEdicion(f"'{k}' va como una lista de textos.")
+    seccion = dict(doc.get("censo_de_caja") or {})
+    seccion.update(valores)
+    doc["censo_de_caja"] = seccion
+
+
+def guardar_censo_de_caja(tenant: str, valores: dict) -> TenantConfig:
+    return _editar(tenant, lambda doc: _mutar_censo_de_caja(doc, valores))
 
 
 def _mutar_uso_de_plantilla(doc: dict, nombre: str, en_uso: bool) -> None:

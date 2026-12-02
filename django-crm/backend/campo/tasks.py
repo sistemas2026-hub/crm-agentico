@@ -1278,6 +1278,34 @@ def activar_onu_en_la_red(org_id: str, activacion_id: str, vuelta: int = 0) -> d
         clear_rls_context()
 
 
+@shared_task(name="campo.tasks.consultar_censo_de_caja")
+def consultar_censo_de_caja(org_id: str, censo_id: str, precintos: list) -> dict:
+    """El censo de una caja llena (02/12/2026): le pregunta al motor de quien es
+    cada precinto. Fuera de la peticion porque le habla a un tercero, una
+    consulta por precinto. NUNCA LEVANTA: lo que falle deja el censo en
+    «no se pudo», y el tecnico lo vuelve a pedir. Ver campo/censo_de_caja.py."""
+    from campo import censo_de_caja as C
+    from common.tasks import clear_rls_context, set_rls_context
+
+    try:
+        set_rls_context(org_id)
+        c = C.CensoDeCaja.objects.filter(pk=censo_id, org_id=org_id).first()
+        if c is None or c.estado != C.CensoDeCaja.CONSULTANDO:
+            return {"resultado": getattr(c, "estado", ""), "por_que": "no hay nada que consultar"}
+        C.consultar(c, list(precintos or []))
+        return {"resultado": c.estado}
+    except Exception as e:                                       # noqa: BLE001
+        logger.warning("censo de caja: fallo (%s)", type(e).__name__)
+        try:
+            C.CensoDeCaja.objects.filter(pk=censo_id, estado=C.CensoDeCaja.CONSULTANDO).update(
+                estado=C.CensoDeCaja.NO_SE_PUDO)
+        except Exception:                                        # noqa: BLE001
+            pass
+        return {"resultado": "", "por_que": type(e).__name__}
+    finally:
+        clear_rls_context()
+
+
 @shared_task(name="campo.tasks.crear_cliente_en_el_isp")
 def crear_cliente_en_el_isp(org_id: str, contrato_id: str, vuelta: int = 0) -> dict:
     """Crea en el ISP al cliente de un contrato firmado, y sigue hasta saber.
