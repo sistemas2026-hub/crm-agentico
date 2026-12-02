@@ -152,6 +152,9 @@
       existe. */
   const MOTIVO = {
     sin_equipo: 'Todavía no se identificó el equipo de este cliente.',
+    /* 01/12/2026: sin serial en el ISP, el motor busca la ONU por la MAC del
+       router, en segundo plano. La primera consulta solo la deja pedida. */
+    buscando_por_mac: 'Buscando el equipo por la MAC del router. Volvé a consultar en unos segundos.',
     sin_herramienta: 'Esta empresa no tiene conectado su sistema de red.',
     sin_conexion: 'El sistema de red no respondió.',
     no_consultada: 'Sin consultar.',

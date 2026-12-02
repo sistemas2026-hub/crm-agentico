@@ -11416,6 +11416,56 @@ def _serial_de(identidad: dict) -> str:
     return str((datos or {}).get("sn_onu") or "").strip()
 
 
+SERIAL_DE_LA_CONVERSACION = "conversacion"
+SERIAL_DEL_ISP = "isp"
+
+
+def _serial_del_equipo(config, tenant: str, identidad: dict) -> tuple:
+    """(serial, origen, como_por_mac) del equipo del cliente de una conversacion.
+
+    LA PESTANA EQUIPO BUSCA COMO LA FICHA (01/12/2026). Hasta ese dia usaba
+    SOLO el serial guardado al verificar la identidad. Visto en produccion con
+    el servicio 1283: conversacion del 13/08 --dos dias antes de que el serial
+    empezara a guardarse-- y la pestana decia «no se identifico el equipo»
+    mientras la ficha completa del mismo cliente lo leia de WispHub y mostraba
+    la senal fuera de rango que explicaba el reclamo. Y no es solo lo viejo:
+    1.299 de 4.163 clientes activos no tenian serial en WispHub al verificar
+    (14/08/2026), y la conversacion nunca volvia a mirar.
+
+    En orden:
+      1. lo guardado en la conversacion al verificar;
+      2. si falta, el serial de la ficha del ISP AHORA (alguien pudo cargarlo
+         despues): una lectura, la misma que hace la ficha;
+      3. si tampoco, la ONU detras de la MAC del router (`_serial_por_mac`, la
+         misma busqueda en segundo plano que usa `contexto_tecnico`).
+
+    SOLO CON EL CLIENTE IDENTIFICADO. `id_cliente` lo escribe unicamente la
+    verificacion de identidad (`identificar_cliente`): sin el no se le
+    pregunta nada a nadie. No se guarda lo encontrado, por lo mismo que
+    `contexto_tecnico` no lo guarda: el dato es del ISP y se relee.
+
+    `como_por_mac` es el resultado de la busqueda por MAC si se llego a ella
+    ('' si no): 'pendiente' quiere decir que la proxima consulta ya lo trae.
+    """
+    guardado = _serial_de(identidad)
+    if guardado:
+        return guardado, SERIAL_DE_LA_CONVERSACION, ""
+    id_cliente = str(identidad.get("id_cliente") or "").strip()
+    if not id_cliente or config is None:
+        return "", "", ""
+    ficha = _ficha_cliente(config, id_cliente, tenant)
+    vivo = str((ficha or {}).get("sn_onu") or "").strip()
+    if vivo:
+        return vivo, SERIAL_DEL_ISP, ""
+    olt = ((getattr(config, "variables_tenant", None) or {}).get("SMARTOLT_SUBDOMINIO") or "")
+    if not olt or not ficha:
+        return "", "", ""
+    por_mac = _serial_por_mac(config, tenant, ficha)
+    if por_mac.get("sn"):
+        return str(por_mac["sn"]).strip(), ORIGEN_SERIAL_MAC, por_mac.get("como") or ""
+    return "", "", por_mac.get("como") or ""
+
+
 # Las rutas EXACTAS de lo que puede salir de la lectura profunda.
 #
 # POR QUE UNA LISTA BLANCA Y NO UN FILTRO DE LO MALO: la misma respuesta trae
@@ -11517,10 +11567,18 @@ def conversaciones_optica(id_conversacion):
     if not identidad:
         return jsonify({"error": "No existe esa conversacion."}), 404
 
-    serial = _serial_de(identidad)
+    try:
+        config_equipo = _config_de(tenant)
+    except Exception:
+        config_equipo = None
+    serial, serial_origen, por_mac = _serial_del_equipo(config_equipo, tenant, identidad)
     if not serial:
-        # El asistente todavia no identifico el equipo. No es una falla.
-        return jsonify({"disponible": False, "motivo": "sin_equipo", "optica": None})
+        # No se pudo identificar el equipo. No es una falla del sistema: el
+        # cliente puede no estar verificado, o el ISP no tener serial ni MAC.
+        # Si la busqueda por MAC quedo pedida, se dice: la proxima consulta
+        # ya trae el serial, y «no se identifico» mandaria a buscar otra cosa.
+        motivo = "buscando_por_mac" if por_mac == onu_por_mac.PENDIENTE else "sin_equipo"
+        return jsonify({"disponible": False, "motivo": motivo, "optica": None})
 
     clave = (tenant, serial)
     if not forzar:
@@ -11529,7 +11587,7 @@ def conversaciones_optica(id_conversacion):
         if guardado and (time.monotonic() - guardado[0]) < SEGUNDOS_CACHE_OPTICA:
             return jsonify(guardado[1])
 
-    config = _config_de(tenant)
+    config = config_equipo if config_equipo is not None else _config_de(tenant)
     por_nombre = {h.nombre: h for h in config.herramientas}
     estado_h = por_nombre.get("consultar_estado_ont")
     senal_h = por_nombre.get("consultar_senal_ont")
@@ -11611,6 +11669,10 @@ def conversaciones_optica(id_conversacion):
         "umbral_rx_dbm": umbral,
         "optica": {"serial": serial, "estado": estado, "senal": senal,
                    "topologia": topologia, "profundidad": profundidad},
+        # De donde salio el serial: 'conversacion' (lo guardado al
+        # verificar), 'isp' (la ficha del ISP, ahora) o 'mac' (la OLT vio la
+        # MAC del router detras de esa ONU). Ver _serial_del_equipo.
+        "serial_origen": serial_origen,
     }
 
     # UNA LECTURA LIVIANA NO BORRA LA PROFUNDA. Si alguien ya pago los diez
