@@ -15,6 +15,7 @@ import {
   leerReservas,
   reservar,
   liberarReserva,
+  ponerPlazoReservas,
   trasladar,
   leerConteos,
   abrirConteo,
@@ -400,6 +401,29 @@ export const actions = {
         { cookies }, String(f.get('reserva')), String(f.get('motivo') ?? '')
       );
       return { hecho: `Reserva liberada. Quedan ${r?.libre_ahora} libres.` };
+    } catch (e) {
+      return fail(400, { error: mensajeDe(e) });
+    }
+  },
+
+  /** Las reservas sin plazo de una ubicación pasan a vencer (02/12/2026). */
+  plazoReservas: async ({ request, cookies }) => {
+    const f = await request.formData();
+    const horas = Number.parseInt(String(f.get('horas') ?? ''), 10);
+    if (!Number.isFinite(horas)) {
+      return fail(400, { error: 'Falta cuántas horas de plazo.' });
+    }
+    try {
+      const r = await ponerPlazoReservas({ cookies }, String(f.get('ubicacion') ?? ''), horas);
+      const n = r?.con_plazo ?? 0;
+      return {
+        //  Para que la pantalla lo diga donde estaba el aviso, no en el panel
+        //  de «Nueva reserva».
+        de: 'plazo',
+        hecho: n
+          ? `${n === 1 ? 'La reserva vence' : `Las ${n} reservas vencen`} en ${horas} h. Al vencer se liberan solas.`
+          : 'No había reservas sin plazo en esta ubicación.'
+      };
     } catch (e) {
       return fail(400, { error: mensajeDe(e) });
     }

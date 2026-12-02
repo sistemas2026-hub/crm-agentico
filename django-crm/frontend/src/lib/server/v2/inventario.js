@@ -243,6 +243,16 @@ export async function reservar(ctx, cuerpo) {
   return apiRequest('/campo/inventario/reservas/', { method: 'POST', body: cuerpo }, ctx);
 }
 
+/**
+ * A las reservas activas SIN plazo de una ubicación se les pone uno: vencen en
+ * `horas` (02/12/2026). Lo decide quien aprieta el botón.
+ * @param {{cookies: any}} ctx @param {string} ubicacion @param {number} horas
+ */
+export async function ponerPlazoReservas(ctx, ubicacion, horas) {
+  return apiRequest('/campo/inventario/reservas/plazo/',
+    { method: 'POST', body: { ubicacion, horas } }, ctx);
+}
+
 /** @param {{cookies: any}} ctx @param {string} id @param {string} motivo */
 export async function liberarReserva(ctx, id, motivo) {
   return apiRequest(`/campo/inventario/reservas/${id}/liberar/`,

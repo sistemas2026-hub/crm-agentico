@@ -262,6 +262,32 @@ def recordar_reportes() -> dict:
     return salida
 
 
+@shared_task(name="campo.tasks.vencer_reservas")
+def vencer_reservas() -> dict:
+    """Cada 15 minutos: las reservas de material pasadas de plazo dejan de
+    bloquearlo (`inventario_operacion.vencer_reservas`).
+
+    LA FUNCION EXISTIA Y NADIE LA LLAMABA (02/12/2026). Una reserva con plazo
+    vencido seguia apartando material igual que una sin plazo: el plazo se
+    guardaba y no hacia nada. Cada empresa con su contexto y en su propio
+    try/except, como `recordar_reportes`."""
+    from campo.services.inventario_operacion import vencer_reservas as vencer
+    from common.tasks import clear_rls_context, set_rls_context
+
+    salida = {"vencidas": 0, "errores": []}
+    try:
+        for org in Org.objects.filter(is_active=True):
+            set_rls_context(org.id)
+            try:
+                salida["vencidas"] += len(vencer(org))
+            except Exception as e:                               # noqa: BLE001
+                salida["errores"].append({"org": str(org.id),
+                                          "error": type(e).__name__})
+    finally:
+        clear_rls_context()
+    return salida
+
+
 #  `max_retries=None` VA EN EL DECORADOR, no en la llamada a `retry` (21/11/2026,
 #  medido por el auditor con un worker real): pasarlo a `self.retry(...)` NO
 #  significa «sin tope», significa «usa el de la tarea», y el de la tarea es 3.

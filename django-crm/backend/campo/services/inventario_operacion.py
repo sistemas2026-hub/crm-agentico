@@ -30,6 +30,7 @@ importa porque los tres dan numeros distintos sobre los mismos datos.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 
 from django.db import transaction
@@ -326,6 +327,38 @@ def vencer_reservas(org) -> list:
             motivo=f"Vencio el plazo ({r.vence_en.isoformat()}) sin despacharse.",
         ))
     return vencidas
+
+
+#: Cuantas horas se le dan, como maximo, a una reserva que no tenia plazo.
+HORAS_MAXIMAS_DE_PLAZO = 24 * 30
+
+
+def poner_plazo(ubicacion, horas: int, *, por=None) -> list:
+    """A las reservas ACTIVAS de esta ubicacion que no tienen plazo, se les pone
+    uno: vencen dentro de `horas`. Devuelve las que cambiaron (02/12/2026).
+
+    POR QUE: una reserva sin plazo no vence nunca (`vencer_reservas` solo toca
+    las que tienen, a proposito: el plazo lo decide una persona). Medido en
+    produccion: 13 reservas activas en una bodega, todas sin plazo, tenian
+    TODAS sus ONU apartadas. Esto no vence ninguna por su cuenta: lo decide
+    quien aprieta el boton, que es la misma persona que podria liberarlas una
+    por una. Queda escrito en cada una quien se lo puso y cuando vence.
+    """
+    horas = int(horas)
+    if horas < 1 or horas > HORAS_MAXIMAS_DE_PLAZO:
+        raise ReservaInvalida(
+            f"El plazo va de 1 hora a {HORAS_MAXIMAS_DE_PLAZO // 24} dias.")
+    vence = timezone.now() + timedelta(hours=horas)
+    quien = (getattr(getattr(por, "user", None), "name", "") or "").strip() or "alguien de bodega"
+    cambiadas = []
+    with transaction.atomic():
+        for r in ReservaDeMaterial.objects.select_for_update().filter(
+                ubicacion=ubicacion, resuelta_en__isnull=True, vence_en__isnull=True):
+            r.vence_en = vence
+            r.motivo = (r.motivo + f"\n{quien} le puso plazo: vence en {horas} h.").strip()
+            r.save(update_fields=["vence_en", "motivo", "updated_at"])
+            cambiadas.append(r)
+    return cambiadas
 
 
 def reservas_de(ubicacion, *, solo_activas: bool = True) -> list[dict]:

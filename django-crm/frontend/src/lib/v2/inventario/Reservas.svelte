@@ -22,6 +22,7 @@
 
   /** @type {{ libre: any[], reservas: any[], materiales: any[], internas: any[], ubicacionElegida: string, form: any }} */
   let { libre, reservas, materiales, internas, ubicacionElegida, form } = $props();
+  import { onMount } from 'svelte';
 
   let material = $state('');
   let filtro = $state('todas');
@@ -52,6 +53,34 @@
   function vencida(iso) {
     return iso ? new Date(iso).getTime() < Date.now() : false;
   }
+
+  /* LAS RESERVAS SIN PLAZO, A LA VISTA (02/12/2026). Medido en producción: las
+     13 activas de una bodega no tenían plazo y apartaban TODAS sus ONU. Una
+     reserva sin plazo no vence nunca; el botón les pone uno a todas las de
+     esta ubicación (lo decide quien aprieta, como liberarlas de a una). */
+  const HORAS_DE_PLAZO = 48;
+  let sinPlazo = $derived(activas.filter((/** @type {any} */ r) => !r.vence_en));
+  let bloquean = $derived.by(() => {
+    /** @type {Map<string, number>} */
+    const por = new Map();
+    for (const r of sinPlazo) por.set(r.nombre || r.material, (por.get(r.nombre || r.material) ?? 0) + Number(r.cantidad || 0));
+    return [...por.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
+  });
+
+  /* EL VENCIMIENTO VIAJA CON SU ZONA (02/12/2026). Un `datetime-local` no
+     tiene zona: «18:00» llegaba sin decir de dónde, el backend lo tomaba como
+     UTC y la reserva vencía a las 13:00 de Bogotá. Ahora el navegador --que sí
+     sabe la hora de quien escribe-- lo convierte y manda el instante exacto. Y
+     arranca en 48 h: sin plazo sigue pudiéndose, borrando el campo, pero es
+     una decisión y no el valor de fábrica. */
+  let venceLocal = $state('');
+  let venceIso = $derived(venceLocal ? new Date(venceLocal).toISOString() : '');
+  onMount(() => {
+    const d = new Date(Date.now() + HORAS_DE_PLAZO * 3600 * 1000);
+    d.setMinutes(0, 0, 0);
+    const dos = (/** @type {number} */ n) => String(n).padStart(2, '0');
+    venceLocal = `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}T${dos(d.getHours())}:00`;
+  });
 </script>
 
 <!-- ============ BARRA DE UBICACIÓN Y LA FÓRMULA ============ -->
@@ -105,6 +134,37 @@
     <span class="px-2 py-0.5 rounded bg-primary-fixed text-on-primary-fixed font-bold">LIBRE</span>
   </div>
 </div>
+
+{#if sinPlazo.length}
+  <!-- LAS RESERVAS SIN PLAZO: lo que bloquean, y cómo ponerles uno -->
+  <div class="w-full bg-tertiary-container/20 px-space-lg py-space-md rounded-lg flex flex-wrap items-center gap-space-md" role="status">
+    <div class="flex-1 min-w-[320px] flex flex-col gap-space-xs">
+      <p class="font-body-md text-body-md text-on-surface">
+        <span class="font-semibold text-tertiary">
+          {sinPlazo.length === 1 ? 'Una reserva activa no tiene' : `${sinPlazo.length} reservas activas no tienen`} vencimiento.
+        </span>
+        No se liberan nunca solas: si la orden se cayó, el material sigue apartado.
+      </p>
+      <p class="font-body-sm text-body-sm text-secondary">
+        Apartan:
+        {#each bloquean as [nombre, n], i (nombre)}{i ? ' · ' : ''}<span class="text-on-surface font-medium">{cantidad(String(n))} {nombre}</span>{/each}
+      </p>
+    </div>
+    <form method="POST" action="?/plazoReservas" use:enhance>
+      <input type="hidden" name="ubicacion" value={ubicacionElegida} />
+      <input type="hidden" name="horas" value={HORAS_DE_PLAZO} />
+      <button type="submit" class="h-10 px-space-md rounded bg-tertiary text-on-tertiary font-body-md text-body-md font-semibold">
+        Que venzan en {HORAS_DE_PLAZO} h
+      </button>
+    </form>
+  </div>
+{/if}
+{#if form?.de === 'plazo' && form?.hecho}
+  <div class="w-full bg-primary-fixed/40 px-space-lg py-space-md rounded-lg flex items-start gap-space-sm" role="status">
+    <span class="material-symbols-outlined text-primary text-[18px] shrink-0 mt-0.5">check_circle</span>
+    <p class="font-body-md text-body-md text-on-surface">{form.hecho}</p>
+  </div>
+{/if}
 
 <div class="grid grid-cols-1 xl:grid-cols-12 gap-space-lg">
   <!-- ============ LO DISPONIBLE ============ -->
@@ -212,7 +272,7 @@
           <p class="font-body-sm text-body-sm text-on-surface">{form.error}</p>
         </div>
       {/if}
-      {#if form?.hecho}
+      {#if form?.hecho && form?.de !== 'plazo'}
         <div class="bg-primary-fixed/40 p-space-md rounded flex items-start gap-space-sm">
           <span class="material-symbols-outlined text-primary text-[18px] shrink-0 mt-0.5">check_circle</span>
           <p class="font-body-sm text-body-sm text-on-surface">{form.hecho}</p>
@@ -323,13 +383,15 @@
           </label>
           <input
             id="res-vence"
-            name="vence_en"
             type="datetime-local"
+            bind:value={venceLocal}
             class="w-full h-10 px-3 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary"
           />
+          <!-- El instante exacto, con zona: ver `venceIso` arriba. -->
+          <input type="hidden" name="vence_en" value={venceIso} />
           <span class="font-body-sm text-body-sm text-secondary">
-            Sin plazo, una orden que se cae deja el material comprometido para siempre y
-            quien lo reservó ya se fue a su casa.
+            Arranca en {HORAS_DE_PLAZO} h. Vencida, se libera sola. Borrándolo queda sin
+            plazo: una orden que se cae deja el material comprometido para siempre.
           </span>
         </div>
 
@@ -462,17 +524,14 @@
   </div>
 
   <!--
-    Las reservas con plazo vencido no se liberan solas todavía: hace falta un
-    proceso que las barra, y eso es una decisión de operación. Mientras no exista,
-    la tabla las marca para que alguien las libere a mano.
+    Las vencidas se liberan solas desde el 02/12/2026 (campo.tasks.vencer_reservas,
+    cada 15 minutos). Entre una vuelta y otra puede verse alguna pasada de plazo.
   -->
   {#if activas.some((/** @type {any} */ r) => vencida(r.vence_en))}
-    <div class="px-space-lg py-space-md bg-tertiary-container/20 flex items-start gap-space-sm" data-sin-dato="vencimiento-automatico">
+    <div class="px-space-lg py-space-md bg-tertiary-container/20 flex items-start gap-space-sm">
       <span class="material-symbols-outlined text-tertiary text-[18px] shrink-0">schedule</span>
       <p class="font-body-sm text-body-sm text-on-surface">
-        Hay reservas que pasaron su plazo. Todavía no se liberan solas —falta el proceso
-        que las barra— así que siguen comprometiendo material hasta que alguien las libere
-        acá.
+        Hay reservas que pasaron su plazo: se liberan solas en los próximos 15 minutos.
       </p>
     </div>
   {/if}

@@ -186,6 +186,32 @@ class LiberarReservaView(APIView):
         })
 
 
+class PlazoDeReservasView(APIView):
+    """``POST`` {ubicacion, horas}: las reservas activas SIN plazo de esa
+    ubicacion pasan a vencer dentro de `horas` (02/12/2026). Ver
+    `op.poner_plazo`: lo decide quien aprieta, no una regla por su cuenta."""
+
+    permission_classes = [IsCampoAuthenticated]
+
+    def post(self, request):
+        _exigir_inventario(request)
+        org = request.profile.org
+        u = _ubicacion(org, request.data.get("ubicacion"))
+        if u is None:
+            return Response({"detail": "Hace falta la ubicacion."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        try:
+            horas = int(str(request.data.get("horas") or "").strip())
+        except ValueError:
+            return Response({"detail": "Las horas tienen que ser un numero entero."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        try:
+            cambiadas = op.poner_plazo(u, horas, por=request.profile)
+        except op.ReservaInvalida as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"con_plazo": len(cambiadas), "horas": horas})
+
+
 class LibreView(APIView):
     """``GET`` existencia, reservado y libre de una ubicacion.
 

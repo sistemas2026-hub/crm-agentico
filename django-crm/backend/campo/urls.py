@@ -216,6 +216,7 @@ urlpatterns = [
     path("inventario/libre/", inventario_operacion_views.LibreView.as_view(), name="inv_libre"),
     path("inventario/reservas/", inventario_operacion_views.ReservasView.as_view(), name="inv_reservas"),
     path("inventario/reservas/<uid:pk>/liberar/", inventario_operacion_views.LiberarReservaView.as_view(), name="inv_reserva_liberar"),
+    path("inventario/reservas/plazo/", inventario_operacion_views.PlazoDeReservasView.as_view(), name="inv_reservas_plazo"),
     path("inventario/traslados/", inventario_operacion_views.TrasladosView.as_view(), name="inv_traslados"),
     path("inventario/conteos/", inventario_operacion_views.ConteosView.as_view(), name="inv_conteos"),
     path("inventario/conteos/<uid:pk>/anotar/", inventario_operacion_views.AnotarConteoView.as_view(), name="inv_conteo_anotar"),

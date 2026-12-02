@@ -144,6 +144,14 @@ app.conf.beat_schedule = {
     # en 15, el segundo aviso sale entre el minuto 45 y el 50, no a los 45
     # exactos. Bajar la repeticion por debajo de 5 minutos no la haria mas
     # fina; habria que acelerar esta tarea tambien.
+    # Las reservas de material vencidas dejan de bloquearlo (02/12/2026). La
+    # funcion existia y nadie la llamaba: el plazo se guardaba y no hacia nada.
+    # Cada 15 minutos: una ONU que vencio vuelve a estar libre al rato, no al
+    # dia siguiente.
+    "vencer-reservas-de-material": {
+        "task": "campo.tasks.vencer_reservas",
+        "schedule": crontab(minute="*/15"),
+    },
     "recordar-reportes-de-campo": {
         "task": "campo.tasks.recordar_reportes",
         "schedule": crontab(minute="*/5"),

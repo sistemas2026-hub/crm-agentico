@@ -94,8 +94,20 @@ def _que_cargar(fila) -> tuple:
 
 def _cargar_una(org, hoy, fila, comunes, con_serie) -> int:
     """Carga UNA jornada, todo o nada. Devuelve cuantas reservas dejo."""
+    from datetime import datetime, time, timedelta
+
+    from campo.reparto import _zona_de
     from campo.services import inventario as inv
     from campo.services.inventario_operacion import reservar
+
+    #  LOS EQUIPOS DEL DIA VENCEN CON EL DIA (02/12/2026). Se reservaban sin
+    #  plazo: si el tecnico no los escaneaba, la reserva quedaba para siempre,
+    #  y al dia siguiente el Supervisor apartaba otra tanda. Medido en
+    #  produccion: las 13 reservas activas de una bodega, todas sin plazo,
+    #  tenian apartadas TODAS sus ONU -- 0 libres para despachar --. A la
+    #  medianoche de la empresa se liberan solas (`vencer_reservas`), y el
+    #  plan del dia siguiente vuelve a apartar lo que haga falta.
+    vence = datetime.combine(hoy + timedelta(days=1), time.min, tzinfo=_zona_de(org))
 
     with transaction.atomic():
         if comunes:
@@ -110,7 +122,7 @@ def _cargar_una(org, hoy, fila, comunes, con_serie) -> int:
             #  (`campo/recepcion_del_kit.py`), y lo que hace que el despacho de
             #  esa ONT cierre SU reserva y no la de otra cuadrilla.
             reservar(org=org, ubicacion=fila["_bodega"], material=material,
-                     cantidad=cantidad, reservada_por=fila["_lider"],
+                     cantidad=cantidad, reservada_por=fila["_lider"], vence_en=vence,
                      motivo=(f"{fila['acta']} · equipos del día para "
                              f"{fila['cuadrilla']}: se entregan al escanearlos"))
     return len(con_serie)
