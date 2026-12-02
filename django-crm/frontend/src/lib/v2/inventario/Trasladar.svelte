@@ -11,7 +11,8 @@
    *
    * LO QUE EL DISEÑO PIDE Y NO EXISTE
    * «Capacidad de tránsito», un número de protocolo de custodia, el tipo de
-   * transporte y el validador de carga. Quedan con `—`. El botón de escaneo
+   * transporte y el validador de carga. Mostraban `—` y desde el 02/12/2026 no
+   * se muestran: un campo que nunca tiene dato es ruido. El botón de escaneo
    * rápido tampoco: el campo de serie ya acepta un lector, así que la tarjeta
    * queda como la nota que lo dice y no como un botón que no hace nada.
    */
@@ -68,11 +69,21 @@
   const NOMBRE_CLASE = { consumible: 'Consumible', bobina: 'Bobina', serializado: 'Serializado' };
 
   //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
-  import { cantidad } from './cantidad.js';
+  import { cantidad, unidadDe } from './cantidad.js';
+  import { porQueNoSePuede, revisarLineas } from './despacho.js';
+
+  /* SI ALCANZA, LÍNEA POR LÍNEA (02/12/2026), con la misma cuenta que
+     Despachar: un traslado tampoco puede sacar lo que el origen no tiene. */
+  let revision = $derived(revisarLineas(lineas, materialDe, (c) => disponible(c, origen)));
+  let bloqueo = $derived(porQueNoSePuede(revision, lineas, 'trasladar'));
+
+  function llevar(/** @type {number} */ n, /** @type {number} */ cuanto) {
+    lineas = lineas.map((l) => (l.n === n ? { ...l, cantidad: String(cuanto) } : l));
+  }
 </script>
 
 <!-- ============ TIRA DE CONTEXTO ============ -->
-<div class="grid grid-cols-1 md:grid-cols-4 gap-space-md w-full">
+<div class="grid grid-cols-1 md:grid-cols-3 gap-space-md w-full">
   <div class="bg-surface-container-lowest p-space-md rounded flex items-center justify-between shadow-sm">
     <div class="flex flex-col min-w-0">
       <span class="font-table-header text-table-header text-secondary uppercase tracking-wider">Sale de</span>
@@ -106,17 +117,6 @@
     </div>
     <div class="w-9 h-9 rounded bg-surface-container flex items-center justify-center shrink-0">
       <span class="material-symbols-outlined text-secondary text-[20px]">format_list_bulleted</span>
-    </div>
-  </div>
-
-  <!-- Capacidad de tránsito: el sistema no modela capacidad de ningún vehículo. -->
-  <div class="bg-surface-container-lowest p-space-md rounded flex items-center justify-between shadow-sm" data-sin-dato="capacidad-de-transito">
-    <div class="flex flex-col min-w-0">
-      <span class="font-table-header text-table-header text-secondary uppercase tracking-wider">Capacidad de tránsito</span>
-      <span class="font-headline-sm text-headline-sm text-on-surface truncate">—</span>
-    </div>
-    <div class="w-9 h-9 rounded bg-surface-container flex items-center justify-center shrink-0">
-      <span class="material-symbols-outlined text-secondary text-[20px]">verified_user</span>
     </div>
   </div>
 </div>
@@ -266,24 +266,6 @@
         </div>
       </div>
 
-      <!--
-        Los metadatos de la orden que pide el diseño. La fecha es real; el
-        validador de carga y el tipo de transporte no existen en el sistema.
-      -->
-      <div class="bg-surface-container-low p-space-md rounded flex flex-col gap-space-xs font-body-sm text-body-sm text-secondary">
-        <div class="flex justify-between items-center gap-space-sm">
-          <span>Se registra al enviar:</span>
-          <span class="font-label-numeric text-on-surface">ahora</span>
-        </div>
-        <div class="flex justify-between items-center gap-space-sm" data-sin-dato="validador-de-carga">
-          <span>Validador de carga:</span>
-          <span class="font-body-sm text-on-surface">—</span>
-        </div>
-        <div class="flex justify-between items-center gap-space-sm" data-sin-dato="tipo-de-transporte">
-          <span>Tipo de transporte:</span>
-          <span class="font-body-sm text-on-surface">—</span>
-        </div>
-      </div>
     </div>
 
     <div class="bg-surface-container-lowest p-space-lg rounded shadow-sm max-w-[540px] w-full flex flex-col gap-space-sm">
@@ -335,12 +317,13 @@
             {#each lineas as linea (linea.n)}
               {@const m = materialDe(linea.material)}
               {@const disp = linea.material ? disponible(linea.material, origen) : null}
+              {@const rev = revision.get(linea.n)}
               <tr class="hover:bg-surface-container-low/60 transition-colors">
                 <td class="py-3 px-space-md">
                   <select
                     name="material"
                     bind:value={linea.material}
-                    class="w-full h-9 px-2.5 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer"
+                    class="w-full min-w-[220px] h-9 px-2.5 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer"
                   >
                     <option value="">Elegí un material…</option>
                     {#each materiales as mm (mm.id)}
@@ -380,6 +363,7 @@
                         type="number"
                         step={m?.clase === 'bobina' ? '0.001' : '1'}
                         min={m?.clase === 'bobina' ? '0.001' : '1'}
+                        bind:value={linea.cantidad}
                         class="w-28 h-9 px-2.5 text-right font-label-numeric text-body-md bg-surface-container-lowest text-on-surface rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary"
                       />
                       <span class="font-body-sm text-body-sm text-secondary">{m?.unidad ?? ''}</span>
@@ -389,21 +373,27 @@
                 </td>
 
                 <td class="py-3 px-space-md text-right">
-                  {#if !linea.material}
-                    <span class="font-body-sm text-body-sm text-secondary">—</span>
-                  {:else if disp === null}
-                    <span class="font-body-sm text-body-sm text-tertiary">
-                      sin movimientos en el origen
-                    </span>
-                  {:else}
-                    <span
-                      class="font-label-numeric text-body-md font-medium tabular-nums {Number(disp.existencia) <= 0
-                        ? 'text-error'
-                        : 'text-on-surface'}"
-                    >
-                      {cantidad(disp.existencia, disp.clase)} {disp.unidad}
-                    </span>
-                  {/if}
+                  <div class="flex flex-col items-end gap-1">
+                    {#if !linea.material || !rev || rev.estado === 'vacia'}
+                      <span class="font-body-sm text-body-sm text-secondary">—</span>
+                    {:else if rev.estado === 'alcanza'}
+                      <span class="font-body-sm text-body-sm text-primary font-semibold">{rev.texto}</span>
+                      <span class="font-body-sm text-body-sm text-secondary">
+                        hay {cantidad(disp?.existencia, disp?.clase)} {unidadDe(disp?.existencia, disp?.unidad)}
+                      </span>
+                    {:else if rev.estado === 'falta'}
+                      <span class="font-body-sm text-body-sm text-tertiary font-semibold">{rev.texto}</span>
+                      {#if rev.puedeLlevar}
+                        <button
+                          type="button"
+                          onclick={() => llevar(linea.n, rev.puedeLlevar)}
+                          class="h-7 px-2.5 rounded bg-surface-container-lowest shadow-sm font-body-sm text-body-sm font-semibold text-tertiary"
+                        >Llevar {cantidad(rev.puedeLlevar, disp?.clase)}</button>
+                      {/if}
+                    {:else}
+                      <span class="font-body-sm text-body-sm text-error font-semibold">{rev.texto}</span>
+                    {/if}
+                  </div>
                 </td>
 
                 <td class="py-3 px-space-md text-center">
@@ -425,17 +415,24 @@
 
     <!-- Pie de acción -->
     <div class="flex flex-wrap items-center justify-between gap-space-md p-space-md bg-surface-container-lowest rounded shadow-sm">
-      <div class="flex items-start gap-space-sm text-secondary max-w-xl">
-        <span class="material-symbols-outlined text-[18px] text-primary shrink-0">info</span>
-        <span class="font-body-sm text-body-sm">
-          Un traslado no cambia cuánto hay en la empresa: cambia dónde está. La existencia
-          del origen baja y la del destino sube por el mismo movimiento.
-        </span>
+      <div class="flex items-start gap-space-sm max-w-xl">
+        {#if bloqueo && !mismoSitio}
+          <span class="material-symbols-outlined text-[18px] text-tertiary shrink-0">pending_actions</span>
+          <span class="font-body-sm text-body-sm text-on-surface">
+            {bloqueo} Si acaba de entrar material, recargá la página.
+          </span>
+        {:else}
+          <span class="material-symbols-outlined text-[18px] text-primary shrink-0">info</span>
+          <span class="font-body-sm text-body-sm text-secondary">
+            Un traslado no cambia cuánto hay en la empresa: cambia dónde está. La existencia
+            del origen baja y la del destino sube por el mismo movimiento.
+          </span>
+        {/if}
       </div>
       <button
         type="submit"
-        disabled={mismoSitio}
-        class="h-10 px-space-xl font-headline-sm text-body-md font-medium rounded-lg shadow-sm transition-colors flex items-center gap-space-xs {mismoSitio
+        disabled={mismoSitio || Boolean(bloqueo)}
+        class="h-10 px-space-xl font-headline-sm text-body-md font-medium rounded-lg shadow-sm transition-colors flex items-center gap-space-xs {mismoSitio || bloqueo
           ? 'bg-surface-container text-outline'
           : 'bg-primary-container hover:bg-primary text-on-primary'}"
       >

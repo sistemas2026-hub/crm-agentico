@@ -21,11 +21,29 @@
   /** @type {{ materiales: any[], personas: any[], internas: any[], existencias: any[], ubicaciones: any[], form: any }} */
   let { materiales, personas, internas, existencias, ubicaciones, form } = $props();
 
+  /** Lo que una persona tiene encima, sin los ceros. */
+  function loQueTiene(/** @type {string} */ profileId) {
+    return (custodiaDe(profileId)?.materiales ?? []).filter(
+      (/** @type {any} */ m) => Number(m.existencia) > 0
+    );
+  }
+
+  /* QUIEN TIENE MATERIAL, PRIMERO (02/12/2026). La lista arrancaba con la
+     primera persona por nombre, que casi nunca tiene nada encima: la pantalla
+     abría diciendo «no hay nada que devolver». */
+  let ordenadas = $derived(
+    personas
+      .map((p) => ({ ...p, cuantos: loQueTiene(p.id).length }))
+      .sort((a, b) => Number(b.cuantos > 0) - Number(a.cuantos > 0))
+  );
+
   // svelte-ignore state_referenced_locally
   // Es a propósito: se quiere el valor INICIAL. Los props de esta pantalla no
   // cambian sin una recarga --vienen del load-- y lo que sigue es una elección
   // del usuario, que no debe volver al primer elemento cuando el padre repinta.
-  let tecnico = $state(personas[0]?.id ?? '');
+  let tecnico = $state(
+    (personas.find((p) => loQueTiene(p.id).length > 0) ?? personas[0])?.id ?? ''
+  );
   let lineas = $state([{ n: 1, material: '', cantidad: '', serie: '', esperado: '' }]);
   let siguiente = 2;
 
@@ -52,6 +70,27 @@
   }
 
   let custodia = $derived(custodiaDe(tecnico));
+
+  /**
+   * «Devuelve todo lo que tiene»: arma las líneas con su custodia. Lo que se
+   * cuenta en mano sigue mandando: quien recibe corrige lo que no llegó. Un
+   * equipo con serie es una línea por aparato, con la serie para leer.
+   */
+  function cargarLoQueTiene() {
+    /** @type {any[]} */
+    const nuevas = [];
+    for (const m of loQueTiene(tecnico)) {
+      if (m.clase === 'serializado') {
+        const cuantos = Math.min(50, Math.round(Number(m.existencia)));
+        for (let i = 0; i < cuantos; i += 1) {
+          nuevas.push({ n: siguiente++, material: m.codigo, cantidad: '1', serie: '', esperado: '' });
+        }
+      } else {
+        nuevas.push({ n: siguiente++, material: m.codigo, cantidad: String(Number(m.existencia)), serie: '', esperado: '' });
+      }
+    }
+    if (nuevas.length) lineas = nuevas;
+  }
 
   /** @param {string} codigo */
   function enCustodia(codigo) {
@@ -159,10 +198,10 @@
             name="profile_origen"
             bind:value={tecnico}
             required
-            class="w-full h-10 px-3 pr-9 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+            class="w-full h-10 px-3 pr-9 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm appearance-none focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
           >
-            {#each personas as p (p.id)}
-              <option value={p.id}>{p.nombre}</option>
+            {#each ordenadas as p (p.id)}
+              <option value={p.id}>{p.nombre}{p.cuantos ? ` · tiene ${p.cuantos}` : ''}</option>
             {/each}
           </select>
           <span class="material-symbols-outlined absolute right-2.5 top-2.5 pointer-events-none text-secondary text-[20px]">
@@ -170,9 +209,14 @@
           </span>
         </div>
         <span class="font-body-sm text-body-sm text-secondary">
-          {#if custodia}
-            Tiene {custodia.materiales.filter((/** @type {any} */ m) => Number(m.existencia) !== 0).length}
-            material(es) en su custodia.
+          {#if custodia && loQueTiene(tecnico).length}
+            Tiene {loQueTiene(tecnico).length}
+            {loQueTiene(tecnico).length === 1 ? 'material' : 'materiales'} en su custodia.
+            <button type="button" onclick={cargarLoQueTiene} class="text-primary font-semibold hover:underline">
+              Devuelve todo lo que tiene
+            </button>
+          {:else if custodia}
+            Su custodia está en cero: no hay nada que devolver.
           {:else}
             No tiene custodia abierta: no hay nada que devolver.
           {/if}
@@ -188,7 +232,7 @@
             id="dev-bodega"
             name="ubicacion_destino"
             required
-            class="w-full h-10 px-3 pr-9 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+            class="w-full h-10 px-3 pr-9 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm appearance-none focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
           >
             {#each internas as u (u.id)}
               <option value={u.id}>{u.nombre}</option>
@@ -261,7 +305,7 @@
               <select
                 name="material"
                 bind:value={linea.material}
-                class="w-full h-9 px-2.5 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer"
+                class="w-full min-w-[220px] h-9 px-2.5 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer"
               >
                 <option value="">Elegí un material…</option>
                 {#each materiales as mm (mm.id)}

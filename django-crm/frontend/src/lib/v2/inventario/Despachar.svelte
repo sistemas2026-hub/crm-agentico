@@ -730,7 +730,7 @@
                     name="material"
                     bind:value={linea.material}
                     onchange={() => traerSeries(linea.material)}
-                    class="w-full h-9 px-2.5 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer"
+                    class="w-full min-w-[220px] h-9 px-2.5 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer"
                   >
                     <option value="">Elegí un material…</option>
                     {#each materiales as mm (mm.id)}

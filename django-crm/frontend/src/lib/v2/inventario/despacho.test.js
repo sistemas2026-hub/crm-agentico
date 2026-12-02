@@ -49,7 +49,10 @@ describe('si alcanza, línea por línea', () => {
     expect(porQueNoSePuede(revisarLineas(ok, materialDe, disponibleDe), ok)).toBe('');
     const mal = [linea(1, 'CON-UPC', '20'), linea(2, 'ONU-WIFI', '1')];
     expect(porQueNoSePuede(revisarLineas(mal, materialDe, disponibleDe), mal)).toBe(
-      '2 líneas no se pueden despachar desde esta bodega: resolvelas para despachar.'
+      '2 líneas no se pueden despachar desde esta ubicación: resolvelas para despachar.'
+    );
+    expect(porQueNoSePuede(revisarLineas(mal, materialDe, disponibleDe), mal, 'trasladar')).toBe(
+      '2 líneas no se pueden trasladar desde esta ubicación: resolvelas para trasladar.'
     );
     expect(porQueNoSePuede(new Map(), [linea(1, '')])).toBe('Agregá al menos un material.');
   });

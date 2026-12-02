@@ -16,13 +16,34 @@
    * LO QUE EL DISEÑO PIDE Y NO EXISTE
    * Las tres métricas de la derecha (entradas de hoy, entradas sin factura,
    * porcentaje a bodega), el gráfico de la semana y el historial de entradas: no
-   * hay endpoint para ninguno. Quedan puestos, vacíos y marcados. Un gráfico con
-   * barras inventadas es peor que uno vacío: parece información.
+   * hay endpoint para ninguno. Estuvieron puestos con `—` hasta el 02/12/2026;
+   * en su lugar va lo que SÍ se sabe y sirve para decidir qué entra: cuánto hay
+   * hoy en el destino elegido, lo que está en cero primero.
    */
   import { enhance } from '$app/forms';
+  import { cantidad, unidadDe } from './cantidad.js';
 
-  /** @type {{ materiales: any[], internas: any[], form: any }} */
-  let { materiales, internas, form } = $props();
+  /** @type {{ materiales: any[], internas: any[], existencias?: any[], form: any }} */
+  let { materiales, internas, existencias = [], form } = $props();
+
+  // svelte-ignore state_referenced_locally
+  // Es a propósito: el valor INICIAL; después manda lo que elige el usuario.
+  let destino = $state(internas[0]?.id ?? '');
+  let nombreDestino = $derived(internas.find((u) => u.id === destino)?.nombre ?? '');
+
+  /** Cada material del catálogo con lo que hay en el destino: los ceros primero. */
+  let enDestino = $derived.by(() => {
+    const bloque = existencias.find((b) => b.ubicacion.id === destino);
+    return materiales
+      .filter((m) => m.activo !== false)
+      .map((m) => {
+        const fila = bloque?.materiales.find((/** @type {any} */ x) => x.codigo === m.codigo);
+        const hay = fila ? Number(fila.existencia) : null;
+        return { m, hay, clase: fila?.clase ?? m.clase, unidad: fila?.unidad ?? m.unidad };
+      })
+      .sort((a, b) => Number((b.hay ?? 0) <= 0) - Number((a.hay ?? 0) <= 0) || String(a.m.nombre).localeCompare(String(b.m.nombre), 'es'));
+  });
+  let sinExistencia = $derived(enDestino.filter((x) => (x.hay ?? 0) <= 0).length);
 
   let busqueda = $state('');
   let abierto = $state(false);
@@ -365,6 +386,7 @@
             </div>
             <select
               name="ubicacion_destino"
+              bind:value={destino}
               required
               class="w-full h-10 pl-9 pr-9 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm appearance-none focus:outline-none cursor-pointer"
             >
@@ -545,105 +567,48 @@
       </div>
     </div>
 
-    <!--
-      TRES INDICADORES QUE EL DISEÑO PIDE Y LA API NO TIENE.
-      Harían falta entradas filtradas por fecha y por presencia de compra; ese
-      endpoint no existe. Quedan con `—`: un número inventado acá se leería como
-      actividad real del día.
-    -->
-    <div class="grid grid-cols-3 gap-space-md" data-sin-dato="metricas-de-entrada">
-      <div class="h-[72px] bg-surface-container-lowest p-space-sm rounded-xl shadow-sm flex flex-col justify-between">
-        <span class="font-table-header text-table-header text-secondary uppercase truncate">Entradas hoy</span>
-        <span class="font-headline-md text-headline-md text-on-surface tabular-nums">—</span>
-      </div>
-      <div class="h-[72px] bg-surface-container-lowest p-space-sm rounded-xl shadow-sm flex flex-col justify-between">
-        <span class="font-table-header text-table-header text-secondary uppercase truncate">Sin factura</span>
-        <span class="font-headline-md text-headline-md text-tertiary tabular-nums">—</span>
-      </div>
-      <div class="h-[72px] bg-surface-container-lowest p-space-sm rounded-xl shadow-sm flex flex-col justify-between">
-        <span class="font-table-header text-table-header text-secondary uppercase truncate">A bodega</span>
-        <span class="font-headline-md text-headline-md text-primary tabular-nums">—</span>
-      </div>
-    </div>
-
-    <!--
-      El gráfico del diseño, con su marco y sin barras. Las del diseño eran
-      dibujadas: no hay serie temporal de entradas en la API. Un gráfico vacío se
-      lee como «falta el dato»; uno con barras inventadas, como información.
-    -->
-    <div class="bg-surface-container-lowest p-space-lg rounded-xl shadow-sm flex flex-col gap-space-md" data-sin-dato="flujo-de-entrada-semanal">
-      <div class="flex items-start justify-between gap-space-sm">
-        <div class="flex flex-col">
-          <span class="font-table-header text-table-header text-secondary uppercase tracking-wider">
-            Flujo de entrada por depósito
-          </span>
-          <span class="font-body-sm text-body-sm text-secondary">Semana actual</span>
-        </div>
-        <span class="px-2 py-0.5 rounded bg-surface-container text-body-sm font-label-code text-secondary">
-          sin dato
-        </span>
-      </div>
-      <div class="w-full pt-2">
-        <svg class="w-full h-24 overflow-visible text-secondary" viewBox="0 0 420 90" role="img" aria-label="Sin datos para graficar">
-          <line stroke="currentColor" stroke-dasharray="2 2" stroke-opacity="0.1" x1="0" x2="420" y1="20" y2="20" />
-          <line stroke="currentColor" stroke-dasharray="2 2" stroke-opacity="0.1" x1="0" x2="420" y1="50" y2="50" />
-          <line stroke="currentColor" stroke-opacity="0.15" x1="0" x2="420" y1="80" y2="80" />
-          <text x="210" y="48" text-anchor="middle" class="fill-secondary" style="font-size:11px">
-            todavía no hay serie de entradas para graficar
-          </text>
-        </svg>
-        <div class="flex items-center justify-between text-body-sm font-label-code text-secondary pt-1 px-1">
-          <span>LUN</span><span>MAR</span><span>MIÉ</span><span>JUE</span>
-          <span>VIE</span><span>SÁB</span><span>DOM</span>
-        </div>
-      </div>
-      <div class="flex items-center gap-space-lg pt-1 text-body-sm text-secondary">
-        <div class="flex items-center gap-1.5">
-          <span class="w-2.5 h-2.5 rounded-full bg-primary"></span>
-          <span>Bodegas</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-2.5 h-2.5 rounded-full bg-secondary-container"></span>
-          <span>Vehículos</span>
-        </div>
-      </div>
-    </div>
-
-    <!--
-      El historial de entradas del diseño. La API no expone «las últimas
-      entradas»: los movimientos se consultan por ubicación o por serie. Queda la
-      tabla con su encabezado y el estado vacío diciendo qué falta.
-    -->
-    <div class="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden" data-sin-dato="historial-de-entradas">
+    <!-- LO QUE HAY HOY EN EL DESTINO (02/12/2026): reemplaza los indicadores,
+         el gráfico y el historial que nunca tuvieron dato. -->
+    <div class="bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
       <div class="p-space-md flex items-center justify-between gap-space-sm">
-        <div class="flex items-center gap-2">
-          <span class="material-symbols-outlined text-secondary text-[18px]">history</span>
-          <span class="font-headline-sm text-body-md font-semibold text-on-surface">
-            Últimas entradas
+        <div class="flex flex-col min-w-0">
+          <span class="font-headline-sm text-body-md font-semibold text-on-surface truncate">
+            Lo que hay hoy en {nombreDestino}
+          </span>
+          <span class="font-body-sm text-body-sm text-secondary">
+            {sinExistencia === 0
+              ? 'Todos los materiales tienen existencia.'
+              : `${sinExistencia} ${sinExistencia === 1 ? 'material está' : 'materiales están'} en cero: tocá uno para cargarlo.`}
           </span>
         </div>
       </div>
-      <div class="overflow-x-auto">
-        <table class="w-full text-left text-body-sm">
-          <thead class="bg-surface-container-low text-secondary font-table-header uppercase text-table-header tracking-wider">
-            <tr>
-              <th class="py-2 px-space-md font-semibold">Código</th>
-              <th class="py-2 px-space-md font-semibold">Destino</th>
-              <th class="py-2 px-space-md font-semibold text-right">Cantidad</th>
-              <th class="py-2 px-space-md font-semibold">Referencia</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td colspan="4" class="py-space-md px-space-md font-body-sm text-body-sm text-secondary">
-                Todavía no se puede listar: la API consulta movimientos por ubicación o por
-                serie, no las últimas entradas. Mientras tanto, la pestaña Existencias
-                muestra el resultado de cada una.
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <ul class="flex flex-col max-h-[420px] overflow-y-auto">
+        {#each enDestino as x (x.m.id)}
+          <li>
+            <button
+              type="button"
+              onclick={() => elegir(x.m)}
+              class="w-full flex items-center justify-between gap-space-sm px-space-md py-2 border-t border-surface-container text-left hover:bg-surface-container-low"
+            >
+              <span class="flex flex-col min-w-0">
+                <span class="font-body-sm text-body-sm text-on-surface truncate">{x.m.nombre}</span>
+                <span class="font-label-code text-label-code text-secondary">{x.m.codigo}</span>
+              </span>
+              {#if x.hay === null}
+                <span class="font-body-sm text-body-sm text-secondary whitespace-nowrap">nunca tuvo</span>
+              {:else if x.hay <= 0}
+                <span class="font-body-sm text-body-sm font-semibold whitespace-nowrap {x.hay < 0 ? 'text-error' : 'text-tertiary'}">
+                  {cantidad(x.hay, x.clase)} {unidadDe(x.hay, x.unidad)}
+                </span>
+              {:else}
+                <span class="font-body-sm text-body-sm text-on-surface tabular-nums whitespace-nowrap">
+                  {cantidad(x.hay, x.clase)} <span class="text-secondary">{unidadDe(x.hay, x.unidad)}</span>
+                </span>
+              {/if}
+            </button>
+          </li>
+        {/each}
+      </ul>
     </div>
   </div>
 </div>

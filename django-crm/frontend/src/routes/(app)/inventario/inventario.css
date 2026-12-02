@@ -171,6 +171,7 @@
 /* tertiary-container con opacidad: Conteo físico, Compras y Despachar los usaban sin que existieran (02/12/2026). */
 .inv .bg-tertiary-container\/10 { background-color: color-mix(in srgb, var(--inv-tertiary-container) 10%, transparent); }
 .inv .bg-tertiary-container\/20 { background-color: color-mix(in srgb, var(--inv-tertiary-container) 20%, transparent); }
+.inv .bg-tertiary-container\/30 { background-color: color-mix(in srgb, var(--inv-tertiary-container) 30%, transparent); }
 .inv .bg-tertiary-container\/40 { background-color: color-mix(in srgb, var(--inv-tertiary-container) 40%, transparent); }
 .inv .bg-secondary { background-color: var(--inv-secondary); }
 .inv .bg-secondary-container { background-color: var(--inv-secondary-container); }
@@ -279,6 +280,7 @@
 .inv .pt-space-xs { padding-top: 0.25rem; }
 .inv .px-gutter { padding-left: 1rem; padding-right: 1rem; }
 .inv .px-space-lg { padding-left: 1rem; padding-right: 1rem; }
+.inv .mx-space-lg { margin-left: 1rem; margin-right: 1rem; }
 .inv .px-space-md { padding-left: 0.75rem; padding-right: 0.75rem; }
 .inv .px-space-sm { padding-left: 0.5rem; padding-right: 0.5rem; }
 .inv .px-space-xl { padding-left: 1.5rem; padding-right: 1.5rem; }

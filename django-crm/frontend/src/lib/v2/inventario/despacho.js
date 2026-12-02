@@ -81,8 +81,9 @@ export function revisarLineas(lineas, materialDe, disponibleDe) {
  * Lo que impide despachar, en palabras. Vacío = se puede.
  * @param {Map<number, Revision>} revision
  * @param {Linea[]} lineas
+ * @param {string} [verbo]  «despachar» o «trasladar»: lo que el botón hace
  */
-export function porQueNoSePuede(revision, lineas) {
+export function porQueNoSePuede(revision, lineas, verbo = 'despachar') {
   const con = lineas.filter((l) => l.material);
   if (con.length === 0) return 'Agregá al menos un material.';
   const malas = con.filter((l) => {
@@ -91,6 +92,6 @@ export function porQueNoSePuede(revision, lineas) {
   });
   if (malas.length === 0) return '';
   return malas.length === 1
-    ? 'Una línea no se puede despachar desde esta bodega: resolvela para despachar.'
-    : `${malas.length} líneas no se pueden despachar desde esta bodega: resolvelas para despachar.`;
+    ? `Una línea no se puede ${verbo} desde esta ubicación: resolvela para ${verbo}.`
+    : `${malas.length} líneas no se pueden ${verbo} desde esta ubicación: resolvelas para ${verbo}.`;
 }

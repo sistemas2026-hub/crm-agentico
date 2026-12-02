@@ -41,6 +41,13 @@ import {
   quitarImagenMaterial,
 } from '$lib/server/v2/inventario.js';
 
+/** Las pestañas de la pantalla (las mismas que PESTANAS en +page.svelte).
+ *  Sin `export`: un +page.server.js no puede exportar otros nombres. */
+const PESTANAS_VALIDAS = new Set([
+  'existencias', 'entrada', 'despacho', 'devolucion', 'traslado', 'reservas',
+  'conteo', 'compras', 'reportes', 'serie', 'materiales', 'ubicaciones',
+]);
+
 /**
  * El inventario de la empresa.
  *
@@ -59,7 +66,10 @@ export async function load({ url, cookies }) {
   // `apiRequest` lee el token de aca. `locals` no tiene cookies en un load.
   const ctx = { cookies };
   const serie = (url.searchParams.get('serie') ?? '').trim();
-  const ver = (url.searchParams.get('ver') ?? 'existencias').trim();
+  // Una pestaña que no existe abre Existencias: antes dejaba la pantalla en
+  // blanco, sin ninguna pestaña marcada (02/12/2026, `?ver=despachar`).
+  const pedida = (url.searchParams.get('ver') ?? '').trim();
+  const ver = PESTANAS_VALIDAS.has(pedida) ? pedida : 'existencias';
   const ubicacionPedida = (url.searchParams.get('ubicacion') ?? '').trim();
 
   const [existencias, catalogo, ubicaciones, personas] = await Promise.all([

@@ -255,7 +255,7 @@
         {#if pestana === 'existencias'}
           <Existencias {existencias} {metricas} {enlace} />
         {:else if pestana === 'entrada'}
-          <RegistrarEntrada {materiales} {internas} {form} />
+          <RegistrarEntrada {materiales} {internas} {existencias} {form} />
         {:else if pestana === 'despacho'}
           <Despachar
             {materiales}
