@@ -40,12 +40,8 @@
         : activas
   );
 
-  /** @param {string} valor @param {string} clase */
-  function cantidad(valor, clase) {
-    const n = Number(valor);
-    if (!Number.isFinite(n)) return valor;
-    return clase === 'bobina' ? n.toFixed(3) : String(Math.round(n * 1000) / 1000);
-  }
+  //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
+  import { cantidad } from './cantidad.js';
 
   /** @param {string|null} iso */
   function fecha(iso) {
@@ -423,7 +419,7 @@
               <span class="font-body-sm text-body-sm text-secondary block">{r.nombre}</span>
             </td>
             <td class="py-space-md px-space-lg text-right font-label-numeric text-body-md tabular-nums text-on-surface">
-              {r.cantidad}
+              {cantidad(r.cantidad, r.clase)}
             </td>
             <td class="py-space-md px-space-lg font-label-code text-label-code text-secondary">
               {r.serie || '—'}

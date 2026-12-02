@@ -20,6 +20,9 @@
    * existe todavía y queda marcado.
    */
 
+  //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
+  import { cantidad } from './cantidad.js';
+
   /** @type {{ reporte: any, internas: any[] }} */
   let { reporte, internas } = $props();
 
@@ -212,7 +215,7 @@
               </td>
               <td class="py-space-md px-space-lg font-body-md text-body-md text-on-surface">{f.nombre}</td>
               <td class="py-space-md px-space-lg text-right font-label-numeric text-body-md tabular-nums font-semibold text-on-surface">
-                {f.consumido}
+                {cantidad(f.consumido, f.clase)}
               </td>
               <td class="py-space-md px-space-lg font-body-sm text-body-sm text-secondary">{f.unidad}</td>
             </tr>
@@ -244,7 +247,7 @@
               <li class="flex items-center justify-between gap-space-sm py-1">
                 <span class="font-label-code text-label-code text-secondary">{m.codigo}</span>
                 <span class="font-label-numeric text-body-sm tabular-nums text-on-surface font-semibold">
-                  {m.consumido}
+                  {cantidad(m.consumido, m.clase)}
                 </span>
               </li>
             {/each}
@@ -303,7 +306,7 @@
                 <span class="font-label-code text-label-code text-secondary">{f.material}</span>
               </td>
               <td class="py-space-md px-space-lg text-right font-label-numeric text-body-md tabular-nums text-on-surface">
-                {f.cantidad} {f.unidad}
+                {cantidad(f.cantidad, f.clase)} {f.unidad}
               </td>
               <td class="py-space-md px-space-lg font-body-md text-body-md text-on-surface">{f.persona ?? '—'}</td>
               <td class="py-space-md px-space-lg font-label-numeric text-body-sm text-secondary">
@@ -384,7 +387,7 @@
                 {#if f.serie}<span class="font-label-code text-label-code text-secondary">· {f.serie}</span>{/if}
               </td>
               <td class="py-space-md px-space-lg text-right font-label-numeric text-body-md tabular-nums text-on-surface">
-                {f.cantidad} {f.unidad}
+                {cantidad(f.cantidad, f.clase)} {f.unidad}
               </td>
               <td class="py-space-md px-space-lg font-body-sm text-body-sm text-on-surface">{f.tipo_texto}</td>
               <td class="py-space-md px-space-lg font-body-sm text-body-sm text-secondary">
@@ -437,7 +440,7 @@
               {#each f.lineas as l, j (j)}
                 <tr>
                   <td class="py-2 px-space-md font-body-sm text-body-sm text-on-surface">{l.material}</td>
-                  <td class="py-2 px-space-md text-right font-label-numeric text-body-sm tabular-nums">{l.cantidad} {l.unidad}</td>
+                  <td class="py-2 px-space-md text-right font-label-numeric text-body-sm tabular-nums">{cantidad(l.cantidad, l.clase)} {l.unidad}</td>
                   <td class="py-2 px-space-md font-label-code text-label-code text-secondary">{l.serie || '—'}</td>
                 </tr>
               {/each}
@@ -491,9 +494,9 @@
                 {#each f.materiales as m, j (j)}
                   <tr>
                     <td class="py-2 px-space-md font-body-sm text-body-sm text-on-surface">{m.nombre}</td>
-                    <td class="py-2 px-space-md text-right font-label-numeric text-body-sm tabular-nums">{m.entregado} {m.unidad}</td>
-                    <td class="py-2 px-space-md text-right font-label-numeric text-body-sm tabular-nums">{m.consumido} {m.unidad}</td>
-                    <td class="py-2 px-space-md text-right font-label-numeric text-body-sm tabular-nums">{m.esperado_devolver} {m.unidad}</td>
+                    <td class="py-2 px-space-md text-right font-label-numeric text-body-sm tabular-nums">{cantidad(m.entregado, m.clase)} {m.unidad}</td>
+                    <td class="py-2 px-space-md text-right font-label-numeric text-body-sm tabular-nums">{cantidad(m.consumido, m.clase)} {m.unidad}</td>
+                    <td class="py-2 px-space-md text-right font-label-numeric text-body-sm tabular-nums">{cantidad(m.esperado_devolver, m.clase)} {m.unidad}</td>
                     <td class="py-2 px-space-md text-right font-label-numeric text-body-sm tabular-nums">{m.devuelto} {m.unidad}</td>
                     <td class="py-2 px-space-md text-right font-label-numeric text-body-sm tabular-nums {m.diferencia && m.diferencia !== '0' ? 'text-error font-semibold' : 'text-secondary'}">
                       {m.diferencia}
@@ -554,7 +557,7 @@
                   {f.material}
                 </td>
                 <td class="py-space-md px-space-lg text-right font-label-numeric text-body-md tabular-nums text-on-surface">
-                  {f.cantidad}
+                  {cantidad(f.cantidad, f.clase)}
                 </td>
                 <td class="py-space-md px-space-lg font-body-md text-body-md text-on-surface">
                   {f.persona ?? '—'}

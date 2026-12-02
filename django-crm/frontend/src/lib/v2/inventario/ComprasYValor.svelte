@@ -23,6 +23,8 @@
    * marca como pendiente.
    */
   import { enhance } from '$app/forms';
+  //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
+  import { cantidad } from './cantidad.js';
 
   /** @type {{ proveedores: any[], valorizacion: any, materiales: any[], internas: any[], ubicacionElegida: string, form: any }} */
   let { proveedores, valorizacion, materiales, internas, ubicacionElegida, form } = $props();
@@ -427,7 +429,7 @@
               {#each valorizacion.sin_costo_conocido ?? [] as m (m.material_id)}
                 <li class="font-body-sm text-body-sm text-on-surface">
                   <span class="font-label-code text-label-code">{m.codigo}</span>
-                  {m.nombre} · {m.existencia} {m.unidad}
+                  {m.nombre} · {cantidad(m.existencia, m.clase)} {m.unidad}
                 </li>
               {/each}
             </ul>
@@ -452,7 +454,7 @@
                       {m.codigo}
                     </td>
                     <td class="py-2.5 px-space-md text-right font-label-numeric text-body-sm tabular-nums text-secondary">
-                      {m.existencia}
+                      {cantidad(m.existencia, m.clase)}
                     </td>
                     <td class="py-2.5 px-space-md text-right font-label-numeric text-body-sm tabular-nums text-secondary">
                       {m.costo_unitario}

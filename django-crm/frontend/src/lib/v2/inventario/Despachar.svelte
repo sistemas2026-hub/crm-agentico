@@ -355,12 +355,8 @@
     )
   });
 
-  /** @param {string} valor @param {string} clase */
-  function cantidad(valor, clase) {
-    const n = Number(valor);
-    if (!Number.isFinite(n)) return valor;
-    return clase === 'bobina' ? n.toFixed(3) : String(Math.round(n * 1000) / 1000);
-  }
+  //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
+  import { cantidad } from './cantidad.js';
 
   const ICONO_CLASE = { consumible: 'join_inner', bobina: 'cable', serializado: 'router' };
 </script>

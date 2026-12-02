@@ -65,12 +65,8 @@
     return Number.isFinite(d) ? d : null;
   }
 
-  /** @param {string} valor @param {string} clase */
-  function cantidad(valor, clase) {
-    const n = Number(valor);
-    if (!Number.isFinite(n)) return valor;
-    return clase === 'bobina' ? n.toFixed(3) : String(Math.round(n * 1000) / 1000);
-  }
+  //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
+  import { cantidad } from './cantidad.js';
 </script>
 
 <!-- ============ EL AVISO DE DIFERENCIA, cuando la hubo ============ -->
@@ -114,7 +110,7 @@
           <div class="flex flex-col pl-space-md">
             <span class="font-table-header text-table-header text-tertiary uppercase font-bold">Falta explicar</span>
             <span class="font-label-numeric text-label-numeric text-tertiary tabular-nums font-bold">
-              {i.cantidad}
+              {cantidad(i.cantidad, i.clase)}
             </span>
           </div>
         </div>

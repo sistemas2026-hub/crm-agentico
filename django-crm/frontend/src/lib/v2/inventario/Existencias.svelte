@@ -21,18 +21,8 @@
   const ICONO = { bodega: 'home_work', vehiculo: 'directions_car', tecnico: 'person_pin' };
   const NOMBRE_TIPO = { bodega: 'Bodega', vehiculo: 'Vehículo', tecnico: 'Técnico' };
 
-  /**
-   * Un número con tres decimales se lee mal cuando el material se cuenta en
-   * unidades. La API manda un solo formato a propósito y acá se decide cómo
-   * mostrarlo, que es donde se sabe la unidad.
-   * @param {string} valor
-   * @param {string} clase
-   */
-  function cantidad(valor, clase) {
-    const n = Number(valor);
-    if (!Number.isFinite(n)) return valor;
-    return clase === 'bobina' ? n.toFixed(2) : String(Math.round(n * 1000) / 1000);
-  }
+  //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
+  import { cantidad } from './cantidad.js';
 
   /** @param {any} m */
   function esNegativo(m) {
