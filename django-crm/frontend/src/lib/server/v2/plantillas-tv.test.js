@@ -24,7 +24,7 @@ describe('puntosDeTvDel', () => {
       activo: true, conector: 'CONCOAX', conectores_por_punto: '2', conectores_de_entrada: '2',
       maximo_de_puntos: '5', cable: 'RG6',
       cobro_etiqueta: '', puntos_incluidos: '', precio_punto_adicional: '',
-      metros_incluidos: '', precio_metro_adicional: '',
+      tramos_de_metros: [],
       spliters: [{ codigo: 'SPL2', salidas: '2' }, { codigo: 'SPL4', salidas: '4' }]
     });
   });
@@ -34,12 +34,14 @@ describe('puntosDeTvDel', () => {
   it('la tarifa de lo adicional viaja tal cual', () => {
     const d = puntosDeTvDel(formulario({
       tv_conector: 'CONCOAX', tv_cable: 'RG6', tv_cobro_etiqueta: ' Adicional ',
-      tv_puntos_incluidos: '1', tv_precio_punto: '20.000', tv_metros_incluidos: '20',
-      tv_precio_metro: '1500'
+      tv_puntos_incluidos: '1', tv_precio_punto: '20.000',
+      tv_tramo_desde_2: '50', tv_tramo_precio_2: '2.000',
+      tv_tramo_desde_0: '30', tv_tramo_precio_0: '1500',
+      tv_tramo_desde_1: '', tv_tramo_precio_1: ''
     }));
     expect(d).toMatchObject({
       cobro_etiqueta: 'Adicional', puntos_incluidos: '1', precio_punto_adicional: '20.000',
-      metros_incluidos: '20', precio_metro_adicional: '1500'
+      tramos_de_metros: [{ desde: '30', precio: '1500' }, { desde: '50', precio: '2.000' }]
     });
   });
 

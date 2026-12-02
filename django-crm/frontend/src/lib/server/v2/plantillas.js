@@ -129,11 +129,13 @@ export async function guardarPuntosDeTv(ctx, id, datos) {
  */
 export function puntosDeTvDel(f) {
   const texto = (/** @type {string} */ k) => String(f.get(k) ?? '').trim();
-  const indices = [...f.keys()]
-    .map((k) => /^tv_spliter_codigo_(\d+)$/.exec(k)?.[1])
+  /** Los índices de las filas repetibles de un prefijo, en orden. @param {RegExp} re */
+  const filas = (re) => [...f.keys()]
+    .map((k) => re.exec(k)?.[1])
     .filter((i) => i !== undefined)
     .map(Number)
     .sort((a, b) => a - b);
+  const indices = filas(/^tv_spliter_codigo_(\d+)$/);
   return {
     activo: f.get('tv_activo') === 'on',
     conector: texto('tv_conector'),
@@ -146,8 +148,11 @@ export function puntosDeTvDel(f) {
     cobro_etiqueta: texto('tv_cobro_etiqueta'),
     puntos_incluidos: texto('tv_puntos_incluidos'),
     precio_punto_adicional: texto('tv_precio_punto'),
-    metros_incluidos: texto('tv_metros_incluidos'),
-    precio_metro_adicional: texto('tv_precio_metro'),
+    //  Los metros, por tramos: «desde X m, tanto el metro». Una fila vacía
+    //  no viaja; el servidor los ordena y valida.
+    tramos_de_metros: filas(/^tv_tramo_desde_(\d+)$/)
+      .map((i) => ({ desde: texto(`tv_tramo_desde_${i}`), precio: texto(`tv_tramo_precio_${i}`) }))
+      .filter((t) => t.desde || t.precio),
     spliters: indices
       .map((i) => ({ codigo: texto(`tv_spliter_codigo_${i}`), salidas: texto(`tv_spliter_salidas_${i}`) }))
       .filter((s) => s.codigo)

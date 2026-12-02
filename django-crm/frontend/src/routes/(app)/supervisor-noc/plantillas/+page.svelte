@@ -233,8 +233,7 @@
       etiqueta: t.cobro_etiqueta ?? 'Adicional',
       incluidos: String(t.puntos_incluidos ?? 1),
       precio_punto: String(t.precio_punto_adicional ?? 0),
-      metros_incluidos: String(t.metros_incluidos ?? 0),
-      precio_metro: String(t.precio_metro_adicional ?? 0)
+      tramos: (t.tramos_de_metros ?? []).map((/** @type {any} */ x) => ({ desde: String(x.desde), precio: String(x.precio) }))
     };
   };
   let tv = $state(tvDe(untrack(() => data.edicion)));
@@ -880,16 +879,31 @@
           <span class="snoc-label">Precio por punto adicional</span>
           <input class="snoc-campo" name="tv_precio_punto" inputmode="decimal" bind:value={tv.precio_punto} />
         </label>
-        <label class="snoc-campo-grupo" style="flex:1 1 110px;">
-          <span class="snoc-label">Metros de cable incluidos</span>
-          <input class="snoc-campo" name="tv_metros_incluidos" inputmode="decimal" bind:value={tv.metros_incluidos} />
-        </label>
-        <label class="snoc-campo-grupo" style="flex:1 1 140px;">
-          <span class="snoc-label">Precio por metro adicional</span>
-          <input class="snoc-campo" name="tv_precio_metro" inputmode="decimal" bind:value={tv.precio_metro}
-                 disabled={!tv.cable} title={tv.cable ? '' : 'Elige el cable arriba para cobrar los metros'} />
-        </label>
       </div>
+      <!-- LOS METROS POR TRAMOS (01/12/2026): cada tramo rige desde su metro
+           hasta donde empieza el siguiente; antes del primero es lo incluido. -->
+      <span class="snoc-label">Metros de cable adicionales, por tramos</span>
+      {#if !tv.cable}
+        <p class="snoc-body-sm snoc-secundario" style="margin:0;">Elige el cable arriba para cobrar los metros.</p>
+      {:else}
+        {#each tv.tramos as tr, i (i)}
+          <div class="snoc-fila" style="gap:8px; align-items:flex-end; flex-wrap:wrap;">
+            <label class="snoc-campo-grupo" style="flex:1 1 120px;">
+              <span class="snoc-label">Desde (metros)</span>
+              <input class="snoc-campo" name={`tv_tramo_desde_${i}`} inputmode="decimal" bind:value={tr.desde} />
+            </label>
+            <label class="snoc-campo-grupo" style="flex:1 1 140px;">
+              <span class="snoc-label">Precio por metro</span>
+              <input class="snoc-campo" name={`tv_tramo_precio_${i}`} inputmode="decimal" bind:value={tr.precio} />
+            </label>
+            <button class="snoc-btn" type="button" onclick={() => tv.tramos.splice(i, 1)}>Quitar</button>
+          </div>
+        {/each}
+        <div>
+          <button class="snoc-btn" type="button" disabled={tv.tramos.length >= 5}
+                  onclick={() => tv.tramos.push({ desde: '', precio: '' })}>+ Agregar tramo</button>
+        </div>
+      {/if}
       {#if ejemploDelCobro}
         <p class="snoc-body-sm snoc-secundario" style="margin:0;">{ejemploDelCobro}</p>
       {/if}

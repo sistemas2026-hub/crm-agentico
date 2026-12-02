@@ -235,7 +235,21 @@ void main() {
     ..._rapilink,
     'cobro': <String, dynamic>{
       'etiqueta': 'Adicional', 'puntos_incluidos': 1, 'precio_punto_adicional': 20000,
-      'metros_incluidos': 20, 'precio_metro_adicional': 1500,
+      'tramos_de_metros': <Map<String, dynamic>>[
+        <String, dynamic>{'desde': 20, 'precio': 1500},
+      ],
+    },
+  };
+
+  //  Los metros POR TRAMOS (01/12/2026), llegando al revés: la app los ordena.
+  final Map<String, dynamic> dosTramos = <String, dynamic>{
+    ..._rapilink,
+    'cobro': <String, dynamic>{
+      'etiqueta': 'Adicional', 'puntos_incluidos': 1, 'precio_punto_adicional': 20000,
+      'tramos_de_metros': <Map<String, dynamic>>[
+        <String, dynamic>{'desde': 50, 'precio': 2000},
+        <String, dynamic>{'desde': 30, 'precio': 1500},
+      ],
     },
   };
 
@@ -254,11 +268,29 @@ void main() {
       });
     }
 
-    test('sin tarifa, o con los dos precios en 0, no hay cobro', () {
+    //  Los mismos casos que `test_b2_la_cuenta_POR_TRAMOS` del servidor.
+    for (final List<num> caso in <List<num>>[
+      <num>[1, 60, 50000],
+      <num>[1, 45, 22500],
+      <num>[1, 50, 30000],
+      <num>[1, 30, 0],
+      <num>[3, 60, 90000],
+    ]) {
+      test('POR TRAMOS: ${caso[0]} puntos y ${caso[1]} m = ${caso[2]}', () {
+        expect(
+            cobroDeTv(config: dosTramos, puntos: caso[0].toInt(), metros: caso[1].toDouble())!.total,
+            caso[2]);
+      });
+    }
+
+    test('sin tarifa, o sin ningún precio, no hay cobro', () {
       expect(cobroDeTv(config: _rapilink, puntos: 3, metros: 35), isNull);
       final Map<String, dynamic> enCero = <String, dynamic>{
         ..._rapilink,
-        'cobro': <String, dynamic>{'precio_punto_adicional': 0, 'precio_metro_adicional': 0},
+        'cobro': <String, dynamic>{
+          'precio_punto_adicional': 0,
+          'tramos_de_metros': <Map<String, dynamic>>[<String, dynamic>{'desde': 30, 'precio': 0}],
+        },
       };
       expect(cobroDeTv(config: enCero, puntos: 3, metros: 35), isNull);
     });
@@ -357,6 +389,26 @@ void main() {
       expect(f.guardadosJuntos.single[claveTvAdicional], 50000);
       expect(f.guardadosJuntos.single[claveTvCalculado], 62500);
       expect(f.guardadosJuntos.single[claveTvExplicacion], 'Un punto lo dejó el cliente');
+    });
+
+    testWidgets('POR TRAMOS: una fila por tramo, y el total', (WidgetTester t) async {
+      pantallaAlta(t);
+      final FuenteDeEjecucionFalsa f = FuenteDeEjecucionFalsa(
+        requisitos: const <Map<String, dynamic>>[],
+        puntosDeTv: jsonDecode(jsonEncode(dosTramos)) as Map<String, dynamic>,
+        kitDado: _kit(),
+      );
+      await t.pumpWidget(app(f));
+      await t.pumpAndSettle();
+      await t.tap(find.text('1'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Sí'));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextField, 'Metros'), '60');
+      await t.pumpAndSettle();
+      expect(find.text('20 m de cable (desde 30 m)'), findsOneWidget);
+      expect(find.text('10 m de cable (desde 50 m)'), findsOneWidget);
+      expect(find.text(r'$50.000'), findsOneWidget, reason: '20 × 1.500 + 10 × 2.000');
     });
 
     testWidgets('cambiar los puntos BORRA lo confirmado', (WidgetTester t) async {

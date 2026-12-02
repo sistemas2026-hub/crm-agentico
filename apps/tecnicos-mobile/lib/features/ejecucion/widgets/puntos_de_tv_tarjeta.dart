@@ -197,6 +197,31 @@ class _EstadoPuntosDeTv extends State<PuntosDeTvTarjeta> {
     if (mounted) setState(() => _guardando = false);
   }
 
+  /// Una fila por tramo con metros cobrados (01/12/2026: «por tramos»). Sin
+  /// ninguno, una sola en $0: el cliente ve que el cable no se le cobró.
+  List<Widget> _filasDeMetros(CobroDeTv cobro) {
+    final List<TramoCobrado> cobrados = cobro.tramos
+        .where((TramoCobrado t) => t.metros > 0 && t.precio > 0)
+        .toList();
+    if (cobrados.isEmpty) {
+      return <Widget>[
+        _Fila(
+          nombre: '0 m de cable adicionales',
+          cantidad: pesos(0),
+          nota: 'Hasta ${_n(cobro.tramos.first.desde)} m va incluido',
+        ),
+      ];
+    }
+    return <Widget>[
+      for (final TramoCobrado t in cobrados)
+        _Fila(
+          nombre: '${_n(t.metros)} m de cable (desde ${_n(t.desde)} m)',
+          cantidad: pesos(t.metros * t.precio),
+          nota: '× ${pesos(t.precio)} el metro',
+        ),
+    ];
+  }
+
   /// La cuenta de lo adicional, para mostrársela al cliente, y la pregunta.
   List<Widget> _seccionDelCobro(CobroDeTv cobro) => <Widget>[
         const SizedBox(height: AppSpacing.md),
@@ -208,12 +233,7 @@ class _EstadoPuntosDeTv extends State<PuntosDeTvTarjeta> {
             cantidad: pesos(cobro.puntosAdicionales * cobro.precioPunto),
             nota: '× ${pesos(cobro.precioPunto)}',
           ),
-        if (cobro.precioMetro > 0 && _cable != null)
-          _Fila(
-            nombre: '${_n(cobro.metrosAdicionales)} m de cable adicionales',
-            cantidad: pesos(cobro.metrosAdicionales * cobro.precioMetro),
-            nota: '× ${pesos(cobro.precioMetro)} el metro',
-          ),
+        if (cobro.cobraMetros && _cable != null) ..._filasDeMetros(cobro),
         _Fila(nombre: 'Total ${cobro.etiqueta.toLowerCase()}', cantidad: pesos(cobro.total),
             nota: cobro.total > 0 ? 'Muéstraselo al cliente' : 'No hay nada adicional que cobrar'),
         if (cobro.total > 0) ...<Widget>[

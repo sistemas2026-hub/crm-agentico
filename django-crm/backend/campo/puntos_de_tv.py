@@ -28,10 +28,17 @@ confirma si es correcto; si no lo es, escribe el correcto CON SU EXPLICACION; y
 que en el dinero «lleven su etiqueta diferente: valor instalacion y adicional».
 
     adicional = max(0, puntos - incluidos) x precio por punto
-              + max(0, metros de cable de la empresa - incluidos) x precio por metro
+              + los metros de cable de la empresa de CADA TRAMO x su precio
 
-La tarifa es de la empresa, por tipo de trabajo, en este mismo modelo. Los dos
-precios en 0 = no se cobra nada. Lo cobrado viaja en los datos de la orden con
+LOS METROS VAN POR TRAMOS (01/12/2026, el usuario: «si, agregalo por
+tramos»). Cada tramo dice DESDE que metro rige y su precio por metro, hasta
+donde empieza el siguiente; antes del primero es lo incluido. Con tramos desde
+30 a $1.500 y desde 50 a $2.000, 60 m son 20 x 1.500 + 10 x 2.000 = $50.000.
+Un solo tramo es la regla simple de antes («despues de tantos metros, tanto
+por metro»).
+
+La tarifa es de la empresa, por tipo de trabajo, en este mismo modelo. Sin
+ningun precio = no se cobra nada. Lo cobrado viaja en los datos de la orden con
 claves `_tv_*`, que no pueden chocar con un dato de la plantilla (sus ids
 empiezan siempre con una letra, `plantillas._Ids`). Aca se exige la regla
 --valor distinto del calculado, con explicacion--, no solo en la app.
@@ -55,6 +62,7 @@ MAX_EXPLICACION = 300
 TOPE_DE_PLATA = Decimal("100000000")
 TOPE_DE_METROS = Decimal("10000")
 ETIQUETA_POR_DEFECTO = "Adicional"
+MAXIMO_DE_TRAMOS = 5
 
 
 class PuntosDeTvInvalido(ValueError):
@@ -70,15 +78,36 @@ def _plata(d) -> int | float:
     return int(d) if d == d.to_integral_value() else float(d)
 
 
+def tramos_de(c) -> list[dict]:
+    """Los tramos de metros, del primero al ultimo: `[{desde, precio}]`."""
+    return [{"desde": _plata(t["desde"]), "precio": _plata(t["precio"])}
+            for t in sorted(c.tramos_de_metros or [], key=lambda t: Decimal(str(t["desde"])))]
+
+
 def cobro_de(c) -> dict | None:
     """La tarifa de lo adicional que viaja a la app, o `None` si no se cobra."""
-    if c is None or (not c.precio_punto_adicional and not c.precio_metro_adicional):
+    if c is None:
+        return None
+    tramos = tramos_de(c)
+    if not c.precio_punto_adicional and not any(t["precio"] for t in tramos):
         return None
     return {"etiqueta": c.cobro_etiqueta or ETIQUETA_POR_DEFECTO,
             "puntos_incluidos": c.puntos_incluidos,
             "precio_punto_adicional": _plata(c.precio_punto_adicional),
-            "metros_incluidos": _plata(c.metros_incluidos),
-            "precio_metro_adicional": _plata(c.precio_metro_adicional)}
+            "tramos_de_metros": tramos}
+
+
+def metros_por_tramo(tramos: list[dict], metros) -> list[tuple[Decimal, Decimal]]:
+    """Cuantos metros caen en cada tramo, con su precio: `[(metros, precio)]`.
+    Un tramo rige desde su `desde` hasta el `desde` del siguiente."""
+    m = Decimal(str(metros))
+    salida = []
+    for i, t in enumerate(tramos):
+        desde = Decimal(str(t["desde"]))
+        hasta = Decimal(str(tramos[i + 1]["desde"])) if i + 1 < len(tramos) else None
+        tope = m if hasta is None else min(m, hasta)
+        salida.append((max(Decimal(0), tope - desde), Decimal(str(t["precio"]))))
+    return salida
 
 
 def calcular(cobro: dict | None, puntos, metros) -> Decimal:
@@ -86,9 +115,9 @@ def calcular(cobro: dict | None, puntos, metros) -> Decimal:
     if not cobro:
         return Decimal(0)
     p = max(0, int(puntos) - int(cobro["puntos_incluidos"]))
-    m = max(Decimal(0), Decimal(str(metros)) - Decimal(str(cobro["metros_incluidos"])))
     return (p * Decimal(str(cobro["precio_punto_adicional"]))
-            + m * Decimal(str(cobro["precio_metro_adicional"])))
+            + sum((m * precio for m, precio in metros_por_tramo(cobro["tramos_de_metros"], metros)),
+                  Decimal(0)))
 
 def de_tipo(org, work_type) -> dict | None:
     """La configuracion que viaja a la app, o `None` si el tipo no tiene."""
@@ -125,7 +154,7 @@ def para_el_editor(org, work_type) -> dict:
                 "conectores_de_entrada": 2, "maximo_de_puntos": 5, "cable": "",
                 "spliters": [], "cobro_etiqueta": ETIQUETA_POR_DEFECTO,
                 "puntos_incluidos": 1, "precio_punto_adicional": 0,
-                "metros_incluidos": 0, "precio_metro_adicional": 0}
+                "tramos_de_metros": []}
     return {"activo": c.activo, "conector": c.conector,
             "conectores_por_punto": c.conectores_por_punto,
             "conectores_de_entrada": c.conectores_de_entrada,
@@ -134,8 +163,7 @@ def para_el_editor(org, work_type) -> dict:
             "cobro_etiqueta": c.cobro_etiqueta or ETIQUETA_POR_DEFECTO,
             "puntos_incluidos": c.puntos_incluidos,
             "precio_punto_adicional": _plata(c.precio_punto_adicional),
-            "metros_incluidos": _plata(c.metros_incluidos),
-            "precio_metro_adicional": _plata(c.precio_metro_adicional)}
+            "tramos_de_metros": tramos_de(c)}
 
 
 def _decimal(valor, nombre, tope: Decimal) -> Decimal:
@@ -168,6 +196,35 @@ def _entero(valor, nombre, minimo, maximo):
     if not minimo <= n <= maximo:
         raise PuntosDeTvInvalido(f"{nombre} va de {minimo} a {maximo}.")
     return n
+
+
+def _tramos_del_editor(datos: dict) -> list[dict]:
+    """Los tramos que mando quien edita, limpios y en orden. Una fila sin
+    nada escrito se ignora; «desde» repetido no se entiende. Si no vienen
+    tramos pero si la regla simple (`metros_incluidos` + `precio_metro_
+    adicional`, la forma del primer dia), es un tramo solo."""
+    crudos = datos.get("tramos_de_metros")
+    if crudos is None and ("metros_incluidos" in datos or "precio_metro_adicional" in datos):
+        crudos = [{"desde": datos.get("metros_incluidos"),
+                   "precio": datos.get("precio_metro_adicional")}]
+    crudos = crudos or []
+    if not isinstance(crudos, list):
+        raise PuntosDeTvInvalido("Los tramos de metros no se entienden.")
+    tramos, vistos = [], set()
+    for i, t in enumerate(crudos, 1):
+        if not isinstance(t, dict):
+            raise PuntosDeTvInvalido(f"El tramo {i} no se entiende.")
+        if all(str(t.get(k) if t.get(k) is not None else "").strip() == "" for k in ("desde", "precio")):
+            continue        # la fila que se agrego y no se lleno
+        desde = _decimal(t.get("desde"), f"El «desde» del tramo {i}", TOPE_DE_METROS)
+        precio = _decimal(t.get("precio"), f"El precio del tramo {i}", TOPE_DE_PLATA)
+        if desde in vistos:
+            raise PuntosDeTvInvalido(f"Dos tramos empiezan en {_plata(desde)} m.")
+        vistos.add(desde)
+        tramos.append({"desde": desde, "precio": precio})
+    if len(tramos) > MAXIMO_DE_TRAMOS:
+        raise PuntosDeTvInvalido(f"Van hasta {MAXIMO_DE_TRAMOS} tramos de metros.")
+    return sorted(tramos, key=lambda t: t["desde"])
 
 
 def guardar(org, work_type, datos) -> dict:
@@ -221,10 +278,8 @@ def guardar(org, work_type, datos) -> dict:
     incluidos = _entero(datos.get("puntos_incluidos", 1), "Los puntos incluidos", 0, TOPE_DE_PUNTOS)
     precio_punto = _decimal(datos.get("precio_punto_adicional"), "El precio por punto adicional",
                             TOPE_DE_PLATA)
-    metros_incl = _decimal(datos.get("metros_incluidos"), "Los metros incluidos", TOPE_DE_METROS)
-    precio_metro = _decimal(datos.get("precio_metro_adicional"), "El precio por metro adicional",
-                            TOPE_DE_PLATA)
-    if precio_metro and not cable:
+    tramos = _tramos_del_editor(datos)
+    if any(t["precio"] for t in tramos) and not cable:
         raise PuntosDeTvInvalido(
             "Para cobrar los metros adicionales elige el cable: sin él no se le preguntan los metros "
             "al técnico.")
@@ -235,8 +290,13 @@ def guardar(org, work_type, datos) -> dict:
         "maximo_de_puntos": maximo,
         "spliters": [{"codigo": real(s["codigo"]), "salidas": s["salidas"]} for s in spliters],
         "cobro_etiqueta": etiqueta, "puntos_incluidos": incluidos,
-        "precio_punto_adicional": precio_punto, "metros_incluidos": metros_incl,
-        "precio_metro_adicional": precio_metro,
+        "precio_punto_adicional": precio_punto,
+        "tramos_de_metros": [{"desde": _plata(t["desde"]), "precio": _plata(t["precio"])}
+                             for t in tramos],
+        #  Las dos columnas de la regla simple (0070) quedan con el primer
+        #  tramo: ya no se leen, pero no mienten si alguien las mira.
+        "metros_incluidos": tramos[0]["desde"] if tramos else Decimal(0),
+        "precio_metro_adicional": tramos[0]["precio"] if tramos else Decimal(0),
     })
     return para_el_editor(org, work_type)
 

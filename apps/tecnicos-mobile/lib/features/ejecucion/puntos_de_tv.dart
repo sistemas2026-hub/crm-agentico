@@ -87,30 +87,48 @@ const String claveTvExplicacion = '_tv_explicacion';
 const int minimoDeLaExplicacion = 5;
 const int maximoDeLaExplicacion = 300;
 
+/// Los metros que caen en un tramo y su precio (01/12/2026: «agrégalo por
+/// tramos»). Un tramo rige desde [desde] hasta donde empieza el siguiente.
+class TramoCobrado {
+  const TramoCobrado({required this.desde, required this.metros, required this.precio});
+  final double desde;
+  final double metros;
+  final double precio;
+}
+
 class CobroDeTv {
   const CobroDeTv({
     required this.etiqueta,
     required this.puntosAdicionales,
     required this.precioPunto,
-    required this.metrosAdicionales,
-    required this.precioMetro,
+    required this.tramos,
   });
 
   final String etiqueta;
   final int puntosAdicionales;
   final double precioPunto;
-  final double metrosAdicionales;
-  final double precioMetro;
+
+  /// Todos los tramos de la empresa, con los metros que cayeron en cada uno.
+  final List<TramoCobrado> tramos;
+
+  /// Si la empresa cobra los metros (algún tramo con precio).
+  bool get cobraMetros => tramos.any((TramoCobrado t) => t.precio > 0);
 
   /// En pesos, redondeado a centavos (lo que guarda el servidor).
-  double get total =>
-      ((puntosAdicionales * precioPunto + metrosAdicionales * precioMetro) * 100).round() / 100;
+  double get total {
+    double suma = puntosAdicionales * precioPunto;
+    for (final TramoCobrado t in tramos) {
+      suma += t.metros * t.precio;
+    }
+    return (suma * 100).round() / 100;
+  }
 }
 
 double _real(dynamic v) => double.tryParse('${v ?? ''}') ?? 0;
 
 /// Lo adicional de [puntos] puntos y [metros] metros de cable de la empresa,
-/// o `null` si la empresa no cobra nada adicional en este trabajo.
+/// o `null` si la empresa no cobra nada adicional en este trabajo. Misma
+/// cuenta que `calcular` / `metros_por_tramo` en `campo/puntos_de_tv.py`.
 CobroDeTv? cobroDeTv({
   required Map<String, dynamic> config,
   required int puntos,
@@ -119,18 +137,29 @@ CobroDeTv? cobroDeTv({
   final dynamic c = config['cobro'];
   if (c is! Map) return null;
   final double precioPunto = _real(c['precio_punto_adicional']);
-  final double precioMetro = _real(c['precio_metro_adicional']);
-  if (precioPunto <= 0 && precioMetro <= 0) return null;
+  final List<Map<dynamic, dynamic>> crudos = <Map<dynamic, dynamic>>[
+    for (final dynamic t in (c['tramos_de_metros'] as List? ?? const <dynamic>[]))
+      if (t is Map) t,
+  ]..sort((Map<dynamic, dynamic> a, Map<dynamic, dynamic> b) =>
+      _real(a['desde']).compareTo(_real(b['desde'])));
+  final List<TramoCobrado> tramos = <TramoCobrado>[];
+  for (int i = 0; i < crudos.length; i++) {
+    final double desde = _real(crudos[i]['desde']);
+    final double? hasta = i + 1 < crudos.length ? _real(crudos[i + 1]['desde']) : null;
+    final double tope = hasta == null || metros < hasta ? metros : hasta;
+    final double enEste = tope - desde;
+    tramos.add(TramoCobrado(
+        desde: desde, metros: enEste > 0 ? enEste : 0, precio: _real(crudos[i]['precio'])));
+  }
+  if (precioPunto <= 0 && !tramos.any((TramoCobrado t) => t.precio > 0)) return null;
   final int extraPuntos = puntos - _entero(c['puntos_incluidos'], 1);
-  final double extraMetros = metros - _real(c['metros_incluidos']);
   return CobroDeTv(
     etiqueta: (c['etiqueta'] ?? '').toString().trim().isEmpty
         ? 'Adicional'
         : c['etiqueta'].toString().trim(),
     puntosAdicionales: extraPuntos > 0 ? extraPuntos : 0,
     precioPunto: precioPunto,
-    metrosAdicionales: extraMetros > 0 ? extraMetros : 0,
-    precioMetro: precioMetro,
+    tramos: tramos,
   );
 }
 

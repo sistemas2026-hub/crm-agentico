@@ -85,9 +85,63 @@ def test_a1_se_guarda_desde_la_plataforma_y_VIAJA_A_LA_APP(org_a, tipo):
     TV.guardar(org_a, tipo, TARIFA)
     assert TV.de_tipo(org_a, tipo)["cobro"] == {
         "etiqueta": "Adicional", "puntos_incluidos": 1, "precio_punto_adicional": 20000,
-        "metros_incluidos": 20, "precio_metro_adicional": 1500}, "«20.000» es veinte mil, no veinte"
+        "tramos_de_metros": [{"desde": 20, "precio": 1500}]}, \
+        "«20.000» es veinte mil, no veinte; la regla simple es UN tramo"
     e = TV.para_el_editor(org_a, tipo)
-    assert (e["precio_punto_adicional"], e["metros_incluidos"]) == (20000, 20)
+    assert (e["precio_punto_adicional"], e["tramos_de_metros"]) == (20000, [{"desde": 20, "precio": 1500}])
+
+
+DOS_TRAMOS = {**MATERIAL, "puntos_incluidos": 1, "precio_punto_adicional": "20.000",
+              "tramos_de_metros": [{"desde": "50", "precio": "2.000"}, {"desde": "", "precio": ""},
+                                   {"desde": "30", "precio": "1500"}]}
+
+
+def test_a6_POR_TRAMOS_se_guardan_en_orden_y_viajan(org_a, tipo):
+    TV.guardar(org_a, tipo, DOS_TRAMOS)
+    assert TV.de_tipo(org_a, tipo)["cobro"]["tramos_de_metros"] == [
+        {"desde": 30, "precio": 1500}, {"desde": 50, "precio": 2000}], "ordenados, sin la fila vacía"
+    #  Las columnas de la regla simple quedan con el primer tramo.
+    from campo.models import PuntosDeTv
+    c = PuntosDeTv.objects.get(work_type=tipo)
+    assert (c.metros_incluidos, c.precio_metro_adicional) == (30, 1500)
+
+
+def test_a7_SOLO_TRAMOS_sin_precio_por_punto_igual_cobra(org_a, tipo):
+    TV.guardar(org_a, tipo, {**DOS_TRAMOS, "precio_punto_adicional": "0"})
+    assert TV.de_tipo(org_a, tipo)["cobro"] is not None
+
+
+@pytest.mark.parametrize("tramos,dice", [
+    ([{"desde": 30, "precio": 1}, {"desde": "30", "precio": 2}], "Dos tramos empiezan en 30"),
+    ([{"desde": i * 10, "precio": 1} for i in range(6)], "hasta 5 tramos"),
+    ([{"desde": "treinta", "precio": 1}], "tiene que ser un número"),
+    ([{"desde": 30, "precio": -1}], "va de 0 a"),
+    ("30:1500", "no se entienden"),
+])
+def test_a8_tramos_mal_escritos_se_rechazan(org_a, tipo, tramos, dice):
+    with pytest.raises(TV.PuntosDeTvInvalido, match=dice):
+        TV.guardar(org_a, tipo, {**DOS_TRAMOS, "tramos_de_metros": tramos})
+
+
+def test_a9_un_tramo_con_precio_SIN_CABLE_se_rechaza(org_a, tipo):
+    with pytest.raises(TV.PuntosDeTvInvalido, match="elige el cable"):
+        TV.guardar(org_a, tipo, {**DOS_TRAMOS, "cable": ""})
+
+
+def test_a10_la_MIGRACION_pasa_la_regla_simple_a_un_tramo(org_a, tipo):
+    import importlib
+
+    from django.apps import apps
+
+    from campo.models import PuntosDeTv
+    PuntosDeTv.objects.create(org=org_a, work_type=tipo, conector="CONCOAX", cable="RG6",
+                              metros_incluidos=Decimal("20"), precio_metro_adicional=Decimal("1500"))
+    otro = _tipo(org_a, codigo="sin_precio")
+    PuntosDeTv.objects.create(org=org_a, work_type=otro, conector="CONCOAX")
+    m = importlib.import_module("campo.migrations.0071_tramos_de_metros_de_tv")
+    m._copiar_la_regla_simple(apps, None)
+    assert PuntosDeTv.objects.get(work_type=tipo).tramos_de_metros == [{"desde": 20, "precio": 1500}]
+    assert PuntosDeTv.objects.get(work_type=otro).tramos_de_metros == [], "sin precio, sin tramo"
 
 
 def test_a2_SIN_PRECIOS_no_se_cobra_nada_y_la_app_no_lo_ve(org_a, tipo):
@@ -119,7 +173,9 @@ def test_a5_por_http_la_guarda_gestion(admin_client, user_client, tipo):
     assert user_client.put(url, TARIFA, format="json").status_code == 403
     r = admin_client.put(url, TARIFA, format="json")
     assert r.status_code == 200, r.content
-    assert r.json()["puntos_de_tv"]["precio_metro_adicional"] == 1500
+    assert r.json()["puntos_de_tv"]["tramos_de_metros"] == [{"desde": 20, "precio": 1500}]
+    r = admin_client.put(url, DOS_TRAMOS, format="json")
+    assert [t["desde"] for t in r.json()["puntos_de_tv"]["tramos_de_metros"]] == [30, 50]
 
 
 # =========================================================================== #
@@ -134,6 +190,18 @@ def test_a5_por_http_la_guarda_gestion(admin_client, user_client, tipo):
 ])
 def test_b1_la_cuenta(org_a, tipo, puntos, metros, total):
     TV.guardar(org_a, tipo, TARIFA)
+    assert TV.calcular(TV.de_tipo(org_a, tipo)["cobro"], puntos, metros) == Decimal(str(total))
+
+
+@pytest.mark.parametrize("puntos,metros,total", [
+    (1, 60, 50000),     # 20 m x 1.500 (de 30 a 50) + 10 m x 2.000 (de 50 a 60)
+    (1, 45, 22500),     # todo en el primer tramo
+    (1, 50, 30000),     # justo en el borde: nada del segundo
+    (1, 30, 0),         # hasta el primer tramo es lo incluido
+    (3, 60, 90000),     # 2 puntos x 20.000 + los 50.000 de los metros
+])
+def test_b2_la_cuenta_POR_TRAMOS(org_a, tipo, puntos, metros, total):
+    TV.guardar(org_a, tipo, DOS_TRAMOS)
     assert TV.calcular(TV.de_tipo(org_a, tipo)["cobro"], puntos, metros) == Decimal(str(total))
 
 

@@ -226,10 +226,9 @@ def por_tecnico(org) -> dict:
 
 def _cobra_tv(org) -> bool:
     from campo.models import PuntosDeTv
+    from campo.puntos_de_tv import cobro_de
 
-    return (PuntosDeTv.objects.filter(org=org)
-            .filter(models.Q(precio_punto_adicional__gt=0) | models.Q(precio_metro_adicional__gt=0))
-            .exists())
+    return any(cobro_de(c) for c in PuntosDeTv.objects.filter(org=org))
 
 
 def recibir(org, recibido_por, tecnico_id: str, ordenes: list) -> list[EntregaDeDinero]:
