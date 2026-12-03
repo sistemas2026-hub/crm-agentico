@@ -10,6 +10,7 @@ library;
 
 import 'package:campo/core/sync/sync_queue_service.dart';
 import 'package:campo/core/theme/app_theme.dart';
+import 'package:campo/features/censo_de_caja/censo_de_caja.dart';
 import 'package:campo/features/ejecucion/datos_de_ejecucion.dart';
 import 'package:campo/features/ejecucion/ejecucion_screen.dart';
 import 'package:campo/features/contrato/contrato_screen.dart';
@@ -27,13 +28,15 @@ void _pantallaAlta(WidgetTester t) {
   addTearDown(t.view.resetDevicePixelRatio);
 }
 
-Widget _app(FuenteDeEjecucionFalsa fuente, {ApiDelContrato api = const _SinContrato()}) =>
+Widget _app(FuenteDeEjecucionFalsa fuente,
+        {ApiDelContrato api = const _SinContrato(), ApiDelCenso censo = const ApiDelCenso()}) =>
     MaterialApp(
       theme: AppTheme.lightTheme,
       home: EjecucionScreen(
         ordenId: 'ot-1',
         fuente: fuente,
         apiDelContrato: api,
+        apiDelCenso: censo,
         resumenDeSync: const SyncSummary(
           status: SyncStatus.idle,
           isSyncing: false,
@@ -58,6 +61,24 @@ class _ContratoFalso extends ApiDelContrato {
 
 class _SinContrato extends _ContratoFalso {
   const _SinContrato() : super(const <String, dynamic>{'contrato': null});
+}
+
+/// Un censo ya consultado, con un puerto libre para usar.
+class _CensoConUnLibre extends ApiDelCenso {
+  const _CensoConUnLibre();
+  static const Map<String, dynamic> _censo = <String, dynamic>{
+    'id': 'c1', 'caja': 'CTO 2', 'estado': 'listo', 'estado_etiqueta': 'Listo',
+    'precintos': <Map<String, dynamic>>[
+      <String, dynamic>{'id': 'l1', 'precinto': '9429', 'veredicto': 'libre',
+        'veredicto_etiqueta': 'Libre', 'motivo': 'Es de un cliente cancelado.', 'usada': false},
+    ],
+  };
+  @override
+  Future<Map<String, dynamic>> leer(String ordenId) async =>
+      <String, dynamic>{'disponible': true, 'censo': _censo};
+  @override
+  Future<Map<String, dynamic>> usar(String ordenId, String lineaId) async =>
+      <String, dynamic>{'precinto': <String, dynamic>{'id': lineaId, 'usada': true}};
 }
 
 Map<String, dynamic> _seguimiento() => <String, dynamic>{
@@ -223,6 +244,49 @@ void main() {
     expect(find.text('Bloqueo'), findsNothing, reason: 'cambió a «Sí»: se va');
   });
 
+  testWidgets('«USAR ESTE PUERTO» en el censo contesta «¿Hay puerto?» = «Sí»',
+      (WidgetTester t) async {
+    //  El usuario (03/12/2026): «al momento de presionar usar puerto debería
+    //  cambiar automático el hay puerto no a sí».
+    _pantallaAlta(t);
+    final FuenteDeEjecucionFalsa f = FuenteDeEjecucionFalsa(
+      tipoCodigo: 'ftth_instalacion',
+      requisitos: const <Map<String, dynamic>>[],
+      campos: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'puerto', 'titulo': '¿Hay puerto disponible?', 'tipo': 'seleccion',
+          'paso': 'paso_1',
+          'reglas': <String, dynamic>{'required': false, 'options': <String>['Sí', 'No']},
+        },
+        _campo('b', 'paso_2'),
+      ],
+      pasos: const <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'paso_1', 'titulo': 'Puerto y acceso', 'botones': <String>['censo'],
+          'botones_si': <String, dynamic>{
+            'censo': <String, dynamic>{'campo': 'puerto', 'valor': 'No'},
+          },
+        },
+        <String, dynamic>{'id': 'paso_2', 'titulo': 'Contrato', 'botones': <String>['contrato']},
+      ],
+    )..seguimientoDado = _seguimiento();
+    await t.pumpWidget(_app(f, censo: const _CensoConUnLibre()));
+    await t.pumpAndSettle();
+
+    await t.tap(find.byKey(const Key('opcion-puerto-No')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Ver el censo'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Usar este puerto'));
+    await t.pumpAndSettle();
+    expect(f.guardados.last, <String, dynamic>{'clave': 'puerto', 'valor': 'Sí'});
+
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('¿La caja está llena?'), findsNothing,
+        reason: 'con «Sí», el censo ya no hace falta en el paso');
+  });
+
   test('una condición que no se entiende ESCONDE el botón, nunca lo deja siempre a la vista', () {
     final Map<String, CondicionDeBoton> c = CondicionDeBoton.leer(<String, dynamic>{
       'censo': 'No',
@@ -239,6 +303,27 @@ void main() {
     expect(
         const CondicionDeBoton(campo: 'x', valor: 'No').seCumple(<String, dynamic>{'x': ' no '}),
         isTrue);
+  });
+
+  test('«USAR ESTE PUERTO» contesta la OTRA opción, y solo si hay exactamente dos', () {
+    PasoDeEjecucion paso(String valor) => PasoDeEjecucion(
+        id: 'p', titulo: 'P', campos: const <dynamic>[], evidencias: const <dynamic>[],
+        botones: const <String>['censo'],
+        botonesSi: <String, CondicionDeBoton>{'censo': CondicionDeBoton(campo: 'puerto', valor: valor)});
+    Map<String, dynamic> campo(List<String> opciones) => <String, dynamic>{
+          'id': 'puerto', 'tipo': 'seleccion', 'reglas': <String, dynamic>{'options': opciones}};
+
+    expect(respuestaAlConseguirPuerto(paso('No'), <dynamic>[campo(<String>['Sí', 'No'])]),
+        ('puerto', 'Sí'));
+    expect(respuestaAlConseguirPuerto(paso(' no '), <dynamic>[campo(<String>['No', 'Si'])]),
+        ('puerto', 'Si'), reason: 'la opción se escribe como en la plantilla');
+    expect(respuestaAlConseguirPuerto(paso('No'), <dynamic>[campo(<String>['Sí', 'No', 'Tal vez'])]),
+        isNull, reason: 'con tres opciones no hay una «otra» sin adivinar');
+    expect(respuestaAlConseguirPuerto(paso('No'), const <dynamic>[]), isNull);
+    final PasoDeEjecucion sinCondicion = PasoDeEjecucion(
+        id: 'p', titulo: 'P', campos: const <dynamic>[], evidencias: const <dynamic>[],
+        botones: const <String>['censo']);
+    expect(respuestaAlConseguirPuerto(sinCondicion, <dynamic>[campo(<String>['Sí', 'No'])]), isNull);
   });
 
   testWidgets('EN UNA INSTALACIÓN NO SALE «INICIO»; en un correctivo sí (el control)',

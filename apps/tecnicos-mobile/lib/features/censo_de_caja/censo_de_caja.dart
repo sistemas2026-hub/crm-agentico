@@ -95,10 +95,15 @@ const int vueltasDeConsulta = 40;
 
 /// El recuadro del paso: dice si se puede censar y abre la pantalla.
 class CensoDeCaja extends StatefulWidget {
-  const CensoDeCaja({super.key, required this.ordenId, this.api = const ApiDelCenso()});
+  const CensoDeCaja({super.key, required this.ordenId, this.api = const ApiDelCenso(),
+      this.alUsarPuerto});
 
   final String ordenId;
   final ApiDelCenso api;
+
+  /// Se llama cuando el servidor confirmó «Usar este puerto» (03/12/2026):
+  /// la pantalla de la orden contesta que ya hay puerto.
+  final VoidCallback? alUsarPuerto;
 
   @override
   State<CensoDeCaja> createState() => _EstadoCensoDeCaja();
@@ -126,6 +131,7 @@ class _EstadoCensoDeCaja extends State<CensoDeCaja> {
   Future<void> _abrir() async {
     await Navigator.of(context).push<void>(MaterialPageRoute<void>(
       builder: (_) => CensoDeCajaPantalla(ordenId: widget.ordenId, api: widget.api,
+          alUsarPuerto: widget.alUsarPuerto,
           inicial: _datos['censo'] is Map ? Map<String, dynamic>.from(_datos['censo'] as Map) : null),
     ));
     if (mounted) _leer();
@@ -184,10 +190,11 @@ class _EstadoCensoDeCaja extends State<CensoDeCaja> {
 /// La pantalla del censo: anotar, consultar, ver y usar un puerto libre.
 class CensoDeCajaPantalla extends StatefulWidget {
   const CensoDeCajaPantalla({super.key, required this.ordenId, this.api = const ApiDelCenso(),
-      this.inicial, this.espera = esperaEntreConsultas});
+      this.inicial, this.espera = esperaEntreConsultas, this.alUsarPuerto});
 
   final String ordenId;
   final ApiDelCenso api;
+  final VoidCallback? alUsarPuerto;
   final Map<String, dynamic>? inicial;
   final Duration espera;
 
@@ -307,6 +314,9 @@ class _EstadoCensoDeCajaPantalla extends State<CensoDeCajaPantalla> {
         _error = null;
       }
     });
+    //  Solo con el puerto CONFIRMADO por el servidor: un error no contesta
+    //  nada en el formulario.
+    if (r['error'] == null) widget.alUsarPuerto?.call();
   }
 
   Color _color(String veredicto) => switch (veredicto) {

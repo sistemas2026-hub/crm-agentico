@@ -2592,3 +2592,21 @@ Si la ficha no tiene caja, o dice que no la sabe (`cajas_sin_dato`), el precinto
 - `censo_de_caja_test.dart`: la casilla apaga la caja, y lo escrito antes de marcarla no viaja.
 
 **NO VERIFICADO:** la casilla en el teléfono.
+
+### 8.61 DECISIÓN — «Usar este puerto» contesta que ya hay puerto (03/12/2026)
+
+**El pedido.** El usuario: «al momento de presionar usar puerto debería cambiar automático el hay puerto no a sí».
+
+**Qué se decidió.**
+- El censo sale por la condición de su botón (§8.58), por ejemplo «¿Hay puerto disponible?» = «No». Cuando el servidor **confirma** «Usar este puerto», la app contesta esa misma pregunta con la **otra** opción. Si falla, no toca nada.
+- Funciona solo si la pregunta tiene **exactamente dos** opciones. Con tres o más no hay una «otra» que se pueda elegir sin adivinar, y no se toca nada. No hace falta configuración: la pregunta es la que la empresa eligió como condición del botón.
+- La respuesta se guarda como cualquier otra (SQLite primero, después la cola). Con «Sí», la tarjeta del censo deja de mostrarse en el paso. El censo y el puerto usado siguen registrados del lado del servidor.
+
+**VERIFICADO (03/12/2026), app 1.0.40:**
+- `respuestaAlConseguirPuerto`, 5 casos.
+- En la pantalla de la orden: tocar «No», abrir el censo y usar el puerto guarda `puerto = Sí`, y la tarjeta se va.
+- Si «Usar» falla, el formulario no se entera.
+- Mueren las 2 mutaciones: el cableado en la pantalla y la guarda del error.
+- La prueba de la pantalla encontró un fallo que la unitaria no veía: `firstWhere(orElse: () => null)` revienta con una lista tipada.
+
+**NO VERIFICADO:** en el teléfono.

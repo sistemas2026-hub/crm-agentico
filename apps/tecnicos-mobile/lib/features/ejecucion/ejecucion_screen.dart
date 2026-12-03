@@ -1837,7 +1837,18 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                       //  el paso que diga la plantilla (el usuario, 02/12/2026).
                       if (sale('censo')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
-                        CensoDeCaja(ordenId: widget.ordenId, api: widget.apiDelCenso),
+                        CensoDeCaja(
+                          ordenId: widget.ordenId,
+                          api: widget.apiDelCenso,
+                          //  «Usar este puerto» contesta que ya hay puerto
+                          //  (el usuario, 03/12/2026). Ver
+                          //  `respuestaAlConseguirPuerto`.
+                          alUsarPuerto: () {
+                            final (String, String)? r = respuestaAlConseguirPuerto(
+                                pasos[_pasoActual.clamp(0, pasos.length - 1)], _campos);
+                            if (r != null) _onFieldChanged(r.$1, r.$2);
+                          },
+                        ),
                       ],
                       const SizedBox(height: AppSpacing.lg),
                     ] else ...<Widget>[

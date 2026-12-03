@@ -54,8 +54,11 @@ class _ApiFalsa extends ApiDelCenso {
     };
   }
 
+  bool usarFalla = false;
+
   @override
   Future<Map<String, dynamic>> usar(String ordenId, String lineaId) async {
+    if (usarFalla) return <String, dynamic>{'error': 'Ese puerto ya no está libre.'};
     usadas.add(lineaId);
     return <String, dynamic>{'precinto': <String, dynamic>{'id': lineaId, 'usada': true}};
   }
@@ -89,7 +92,9 @@ void main() {
 
   testWidgets('USAR un puerto libre, y después no ofrece otro', (WidgetTester t) async {
     final _ApiFalsa api = _ApiFalsa();
-    await t.pumpWidget(_app(CensoDeCajaPantalla(ordenId: 'ot-1', api: api, espera: Duration.zero)));
+    int avisos = 0;
+    await t.pumpWidget(_app(CensoDeCajaPantalla(ordenId: 'ot-1', api: api, espera: Duration.zero,
+        alUsarPuerto: () => avisos++)));
     await _anotar(t);
     await t.tap(find.text('Consultar los precintos'));
     await t.pumpAndSettle();
@@ -98,6 +103,21 @@ void main() {
     expect(api.usadas, <String>['l1']);
     expect(find.text('Usaste este puerto.'), findsOneWidget);
     expect(find.text('Usar este puerto'), findsNothing);
+    expect(avisos, 1, reason: 'el formulario se entera: «¿Hay puerto?» pasa a Sí');
+  });
+
+  testWidgets('si USAR falla, el formulario NO se entera', (WidgetTester t) async {
+    final _ApiFalsa api = _ApiFalsa()..usarFalla = true;
+    int avisos = 0;
+    await t.pumpWidget(_app(CensoDeCajaPantalla(ordenId: 'ot-1', api: api, espera: Duration.zero,
+        alUsarPuerto: () => avisos++)));
+    await _anotar(t);
+    await t.tap(find.text('Consultar los precintos'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Usar este puerto'));
+    await t.pumpAndSettle();
+    expect(avisos, 0);
+    expect(find.text('Usaste este puerto.'), findsNothing);
   });
 
   testWidgets('SIN SEÑAL lo dice y no borra lo anotado', (WidgetTester t) async {

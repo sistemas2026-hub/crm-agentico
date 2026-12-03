@@ -666,6 +666,42 @@ class CondicionDeBoton {
   }
 }
 
+/// «USAR ESTE PUERTO» CONTESTA LA PREGUNTA (03/12/2026). El usuario: «al
+/// momento de presionar usar puerto debería cambiar automático el hay puerto
+/// no a sí». El censo salió porque el técnico contestó la pregunta de su
+/// condición («¿Hay puerto disponible?» = «No»); al conseguir un puerto, la
+/// respuesta pasa a la OTRA opción.
+///
+/// Solo si la pregunta tiene exactamente dos opciones: con tres o más no hay
+/// una «otra» que se pueda elegir sin adivinar, y entonces no se toca nada.
+/// Devuelve `(id del dato, respuesta nueva)` o null.
+(String, String)? respuestaAlConseguirPuerto(
+    PasoDeEjecucion paso, List<dynamic> campos, {String boton = 'censo'}) {
+  final CondicionDeBoton? c = paso.botonesSi[boton];
+  if (c == null || c.campo.isEmpty) return null;
+  //  Un `for` y no `firstWhere(orElse: () => null)`: si la lista llega
+  //  tipada (`List<Map<String, dynamic>>`), ese `orElse` revienta en tiempo
+  //  de ejecucion. Lo encontro la prueba de la pantalla, no la unitaria.
+  Map<dynamic, dynamic>? campo;
+  for (final dynamic x in campos) {
+    if (x is Map && (x['id'] ?? '').toString() == c.campo) {
+      campo = x;
+      break;
+    }
+  }
+  if (campo == null) return null;
+  final dynamic reglas = campo['reglas'];
+  final List<dynamic> opciones =
+      ((reglas is Map ? reglas['options'] : null) ?? campo['opciones'] ?? const <dynamic>[]) as List<dynamic>;
+  String llano(Object? o) => (o ?? '').toString().trim().toLowerCase();
+  if (opciones.length != 2) return null;
+  final List<String> otras = <String>[
+    for (final dynamic o in opciones)
+      if (llano(o) != llano(c.valor)) o.toString(),
+  ];
+  return otras.length == 1 ? (c.campo, otras.single) : null;
+}
+
 /// Un paso de la intervención, con lo que se registra en él.
 class PasoDeEjecucion {
   const PasoDeEjecucion({
