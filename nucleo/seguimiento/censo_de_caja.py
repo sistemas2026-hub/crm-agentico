@@ -179,6 +179,7 @@ def censar(config, tenant: str, caja, precintos) -> dict:
     herr = herramienta(config)
     pb = herr.parametros_de_busqueda_por_precinto
     salida = []
+    filas_de: dict[str, list[dict]] = {}
     for p in lista:
         try:
             filas = _filas(herr, config, tenant, p)
@@ -186,6 +187,7 @@ def censar(config, tenant: str, caja, precintos) -> dict:
             salida.append({"precinto": p, "veredicto": NO_SE_PUDO, "motivo": "no_se_pudo_leer",
                            "servicios": []})
             continue
+        filas_de[p] = filas
         veredicto, motivo = clasificar(filas, caja_t, pb, config.censo_de_caja)
         salida.append({
             "precinto": p, "veredicto": veredicto, "motivo": motivo,
@@ -194,4 +196,113 @@ def censar(config, tenant: str, caja, precintos) -> dict:
             "servicios": [str(_del_proveedor(f, pb.campo_id) or "") for f in filas],
             "estados": [str(_del_proveedor(f, pb.campo_estado) or "") for f in filas],
         })
-    return {"disponible": True, "precintos": salida}
+    #  LA EVIDENCIA VA DESPUES DE LOS VEREDICTOS, Y NO LOS TOCA (03/12/2026,
+    #  decision del usuario): el PON y la direccion se suman a cada precinto
+    #  como señal para el tecnico y la oficina. Libre/ocupado/revisar los
+    #  decidio `clasificar` arriba y quedan como estan.
+    pon_de_la_caja = _sumar_pon(config, tenant, pb, filas_de, salida)
+    return {"disponible": True, "pon_de_la_caja": pon_de_la_caja, "precintos": salida}
+
+
+#: Cuantas ONUs se le preguntan a la red por censo (03/12/2026). El proveedor
+#: de la primera empresa da 1.000 consultas por hora COMPARTIDAS con todo el
+#: asistente; un censo de 48 precintos no puede gastar 48.
+MAXIMO_DE_CONSULTAS_ONU = 24
+COINCIDE, OTRO_PON, SIN_DATO = "coincide", "otro_pon", "sin_dato"
+
+
+def _pon_de(herr, config, tenant: str, sn: str) -> dict | None:
+    """`{olt, nombre_olt, tarjeta, puerto, caja}` de esa ONU, o None si no se
+    pudo leer o le falta la OLT, la tarjeta o el puerto. Nunca levanta."""
+    from nucleo.herramientas import http as ejecutor_http
+    from nucleo.observabilidad.registro import registrar
+    from nucleo.seguimiento.alta_de_cliente import _del_proveedor
+
+    pp = herr.parametros_de_pon
+    args = dict(getattr(herr, "argumentos_fijos", None) or {})
+    args[pp.argumento_serial] = sn
+    try:
+        crudo = ejecutor_http.ejecutar(herr, args, tenant, variables_tenant=config.variables_tenant)
+    except Exception as e:                                       # noqa: BLE001
+        #  POR TIPO: el mensaje de un cliente HTTP puede traer la URL, y en
+        #  ella el serial.
+        registrar("censo_de_caja", "no se pudo leer el PON de una ONU", tenant=tenant,
+                  error=type(e).__name__)
+        return None
+    if not isinstance(crudo, dict):
+        return None
+
+    def campo(nombre: str) -> str:
+        return " ".join(str(_del_proveedor(crudo, nombre) or "").split()) if nombre else ""
+
+    pon = {"olt": campo(pp.campo_olt), "nombre_olt": campo(pp.campo_nombre_olt),
+           "tarjeta": campo(pp.campo_tarjeta), "puerto": campo(pp.campo_puerto),
+           "caja": campo(pp.campo_caja)}
+    #  Un PON a medias no es un PON: dos ONUs sin tarjeta «coincidirian».
+    if not (pon["olt"] and pon["tarjeta"] and pon["puerto"]):
+        return None
+    return pon
+
+
+def _clave(pon: dict) -> tuple[str, str, str]:
+    return (pon["olt"], pon["tarjeta"], pon["puerto"])
+
+
+def _sumar_pon(config, tenant: str, pb, filas_de: dict, salida: list[dict]) -> dict | None:
+    """Pone `pon` en cada precinto de `salida` y devuelve el PON de la caja.
+
+    El PON de la caja es el que comparte la MAYORIA ESTRICTA de los clientes
+    con PON leido, y solo si son al menos 2. Sin eso, la caja no tiene PON y
+    nadie «no coincide»: un dato que falta nunca se lee como sospechoso.
+    """
+    from nucleo.seguimiento.alta_de_cliente import _del_proveedor, _llano
+
+    herr = herramienta_de_pon(config)
+    con_onu = {_llano(e) for e in config.censo_de_caja.estados_con_onu} - {""}
+    for x in salida:
+        x["pon"] = SIN_DATO
+    if herr is None or not con_onu or not pb.campo_sn_onu:
+        return None
+
+    #  Cada serial UNA vez, y como mucho MAXIMO_DE_CONSULTAS_ONU.
+    pon_de_sn: dict[str, dict | None] = {}
+    sns_de: dict[str, list[str]] = {}
+    for p, filas in filas_de.items():
+        for f in filas:
+            if _llano(_del_proveedor(f, pb.campo_estado)) not in con_onu:
+                continue
+            sn = str(_del_proveedor(f, pb.campo_sn_onu) or "").strip()
+            if not sn:
+                continue
+            sns_de.setdefault(p, []).append(sn)
+            if sn not in pon_de_sn and len(pon_de_sn) < MAXIMO_DE_CONSULTAS_ONU:
+                pon_de_sn[sn] = _pon_de(herr, config, tenant, sn)
+
+    leidos = [pon for pon in pon_de_sn.values() if pon is not None]
+    cuenta: dict[tuple, int] = {}
+    for pon in leidos:
+        cuenta[_clave(pon)] = cuenta.get(_clave(pon), 0) + 1
+    if not cuenta:
+        return None
+    ganador, veces = max(cuenta.items(), key=lambda kv: kv[1])
+    if len(leidos) < 2 or veces * 2 <= len(leidos):
+        return None
+
+    cajas: dict[str, int] = {}
+    nombre_olt = ""
+    for pon in leidos:
+        if _clave(pon) == ganador:
+            nombre_olt = nombre_olt or pon["nombre_olt"]
+            if pon["caja"]:
+                cajas[pon["caja"]] = cajas.get(pon["caja"], 0) + 1
+    caja = max(cajas.items(), key=lambda kv: kv[1])[0] if cajas else ""
+
+    for x in salida:
+        señales = {(COINCIDE if _clave(pon_de_sn[sn]) == ganador else OTRO_PON)
+                   for sn in sns_de.get(x["precinto"], [])
+                   if pon_de_sn.get(sn) is not None}
+        #  La PEOR de sus filas: un precinto repetido con una en otro PON es
+        #  sospechoso.
+        x["pon"] = OTRO_PON if OTRO_PON in señales else (COINCIDE if señales else SIN_DATO)
+    return {"olt": ganador[0], "nombre_olt": nombre_olt, "tarjeta": ganador[1],
+            "puerto": ganador[2], "caja": caja}

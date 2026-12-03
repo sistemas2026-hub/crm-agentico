@@ -54,7 +54,47 @@ PROVEEDOR = {
 pedidos: list[dict] = []
 
 
+def _activo(i: int, sn: str, estado: str = "Activo") -> list[dict]:
+    return [{"id_servicio": 200 + i, "estado": estado, "password_cpe": CAJA, "sn_onu": sn,
+             "direccion": ""}]
+
+
+def _onu(olt: str, tarjeta: str, puerto: str, caja: str = "CTO 56") -> dict:
+    #  Lo que devuelve get_onu_details YA extraido de `onu_details`, con el
+    #  nombre del cliente que NO puede salir.
+    return {"olt_id": olt, "olt_name": f"OLT-X{olt}", "board": tarjeta, "port": puerto,
+            "odb_name": caja, "name": "NOMBRE SECRETO", "sn": "no sale"}
+
+
+#: El PON (03/12/2026): cuatro activos en 3/1/3, uno en 3/2/7, un cancelado,
+#: un activo sin serial, un precinto con dos clientes en PON distintos.
+PROVEEDOR.update({
+    "A1": _activo(1, "HWTC00000001"), "A2": _activo(2, "HWTC00000002"),
+    "A3": _activo(3, "HWTC00000003", "Suspendido"), "A4": _activo(4, "HWTC00000004"),
+    "B1": _activo(5, "HWTC00000005"), "B2": _activo(6, "HWTC00000007"),
+    "C1": [{"id_servicio": 207, "estado": "Cancelado", "password_cpe": CAJA, "sn_onu": "",
+            "direccion": ""}],
+    "D1": _activo(8, ""),
+    "E1": _activo(9, "HWTC00000001") + _activo(10, "HWTC00000005"),
+    "F1": _activo(11, "HWTC00000006"),
+    "G1": _activo(12, "ROMPE_ONU"),
+})
+ONUS = {"HWTC00000001": _onu("3", "1", "3"), "HWTC00000002": _onu("3", "1", "3"),
+        "HWTC00000003": _onu("3", "1", "3"), "HWTC00000004": _onu("3", "1", "3", ""),
+        "HWTC00000005": _onu("3", "2", "7", "CTO 9"), "HWTC00000007": _onu("3", "2", "7"),
+        "HWTC00000006": {**_onu("3", "1", "3"), "board": ""}}
+llamadas_onu: list[str] = []
+
+
 def _falso(herr, args, tenant, variables_tenant=None):
+    if getattr(herr, "lee_pon_de_onu", False):
+        sn = args.get("sn_onu")
+        llamadas_onu.append(sn)
+        if sn == "ROMPE_ONU":
+            raise TimeoutError("SmartOLT no contesto")
+        if sn not in ONUS:
+            raise ValueError("400 Invalid parameters")
+        return copy.deepcopy(ONUS[sn])
     pedidos.append(dict(args))
     p = args.get("usuario_cpe")
     if p == "ROMPE":
@@ -244,6 +284,62 @@ for valores, dice in (({"umbral_de_direccion": "x"}, "numero"), ({"otra": 1}, "n
         afirmar(False, f"el editor rechaza {valores}")
     except editor.ErrorEdicion as e:
         afirmar(dice in str(e), f"el editor rechaza {valores}", str(e))
+
+print("\n11. el PON de la caja y la señal de cada precinto (03/12/2026)")
+SIN_ONU = CONFIG.model_copy(deep=True)
+SIN_ONU.censo_de_caja.estados_con_onu = []
+
+
+def pones(precintos, config=CONFIG):
+    r = C.censar(config, "rapilink", CAJA, precintos)
+    return r, {x["precinto"]: x.get("pon") for x in r["precintos"]}
+
+
+r, p = pones(["A1", "A2", "A3", "A4", "B1", "C1", "D1"])
+afirmar(r.get("pon_de_la_caja") == {"olt": "3", "nombre_olt": "OLT-X3", "tarjeta": "1",
+                                    "puerto": "3", "caja": "CTO 56"},
+        "el PON de la caja es el de la mayoría, con el nombre de caja más repetido",
+        str(r.get("pon_de_la_caja")))
+afirmar(all(p[x] == "coincide" for x in ("A1", "A2", "A3", "A4")),
+        "activos y suspendidos en ese PON: coincide", str(p))
+afirmar(p["B1"] == "otro_pon", "el que está en otro PON: otro_pon", str(p))
+afirmar(p["C1"] == "sin_dato" and p["D1"] == "sin_dato",
+        "cancelado y activo sin serial: sin_dato, nunca otro_pon", str(p))
+mismos = ["A1", "A2", "A3", "A4", "B1", "C1", "D1", "9429", "7777", "6666", "1111"]
+afirmar(veredictos(mismos) == veredictos(mismos, config=SIN_ONU),
+        "LOS VEREDICTOS SON LOS MISMOS con y sin SmartOLT, precinto por precinto")
+_, p = pones(["A1", "A2", "A3", "E1"])
+afirmar(p["E1"] == "otro_pon", "un precinto con dos clientes toma la peor señal", str(p))
+_, p = pones(["A1", "C1"])
+r1, _ = pones(["A1", "C1"])
+afirmar(r1["pon_de_la_caja"] is None and p["A1"] == "sin_dato",
+        "con un solo PON leído no hay PON de la caja", str(r1["pon_de_la_caja"]))
+r2, p = pones(["A1", "A2", "B1", "B2"])
+afirmar(r2["pon_de_la_caja"] is None and set(p.values()) == {"sin_dato"},
+        "dos contra dos: sin PON de la caja", str(p))
+_, p = pones(["A1", "A2", "A3", "G1", "F1"])
+afirmar(p["G1"] == "sin_dato" and p["A1"] == "coincide",
+        "SmartOLT no contesta para uno: ese queda sin_dato y los demás siguen", str(p))
+afirmar(p["F1"] == "sin_dato", "una ONU sin tarjeta es sin_dato, no un PON roto que coincida", str(p))
+llamadas_onu.clear()
+pones(["A1", "E1", "A2", "A3"])
+afirmar(llamadas_onu.count("HWTC00000001") == 1, "el mismo serial se consulta UNA vez",
+        str(llamadas_onu))
+for i in range(30):
+    PROVEEDOR[f"T{i}"] = _activo(300 + i, f"HWTCT{i:07d}")
+    ONUS[f"HWTCT{i:07d}"] = _onu("3", "1", "3")
+llamadas_onu.clear()
+pones([f"T{i}" for i in range(30)])
+afirmar(len(llamadas_onu) <= C.MAXIMO_DE_CONSULTAS_ONU == 24,
+        "como mucho 24 consultas a SmartOLT por censo", str(len(llamadas_onu)))
+llamadas_onu.clear()
+r, p = pones(["A1", "A2", "A3"], config=SIN_ONU)
+afirmar(not llamadas_onu and r["pon_de_la_caja"] is None,
+        "sin estados con ONU no se consulta SmartOLT")
+r, _ = pones(["A1", "A2", "A3", "B1"])
+texto = repr(r)
+for dato in ("HWTC0000000", "NOMBRE SECRETO", "no sale"):
+    afirmar(dato not in texto, f"no sale «{dato}»", texto[:300])
 
 print()
 if fallos:
