@@ -58,6 +58,7 @@ reescribirla perdiendo lo que tenia.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -982,14 +983,28 @@ def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
         seguimiento = {}
     for raro in sorted(set(seguimiento) - set(MOMENTOS)):
         motivos.append(f"declara un reporte '{raro}' que no existe")
+    datos_de_reportes = {}
     for momento in MOMENTOS:
         declarado = seguimiento.get(momento) or {}
         if not isinstance(declarado, dict):
             motivos.append(f"el reporte de {momento} no se entiende")
             continue
-        if declarado.get("campos"):
-            motivos.append(f"el reporte de {momento} pide datos propios, "
-                           "que el editor no maneja")
+        #  LOS DATOS PROPIOS DE UN REPORTE YA NO TRABAN EL EDITOR (03/12/2026).
+        #  Antes eran motivo de «no se edita acá», y eso dejo a la plantilla de
+        #  instalacion de Rapilink sin poder recibir el «Mostrar solo si…»: su
+        #  bloqueo tiene «Por que no se puede seguir» en botones, que puso
+        #  `motivos_del_bloqueo`. El editor no los edita: los CONSERVA, y no
+        #  porque el navegador los devuelva sino porque `publicar` los copia
+        #  de la version vigente (`_conservar_datos_de_reportes`). Aca solo se
+        #  listan, para que quien edita sepa que estan.
+        campos_propios = declarado.get("campos")
+        if campos_propios:
+            if not isinstance(campos_propios, list):
+                motivos.append(f"los datos del reporte de {momento} no se entienden")
+            else:
+                datos_de_reportes[momento] = [
+                    str(c.get("titulo") or c.get("id") or "")
+                    for c in campos_propios if isinstance(c, dict)]
         lista = declarado.get("evidencias")
         if not isinstance(lista, list):
             lista = MINIMO_EVIDENCIAS.get(momento, [])
@@ -1025,7 +1040,147 @@ def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
         definicion["condiciones_de_botones"] = condiciones
     if esquema.get("duracion_estimada_minutos"):
         definicion["duracion_estimada_minutos"] = esquema["duracion_estimada_minutos"]
+    if datos_de_reportes:
+        definicion["datos_de_reportes"] = datos_de_reportes
+
+    #  ABRIR Y GUARDAR SIN TOCAR NADA NO PUEDE CAMBIAR NADA  --  03/12/2026.
+    #
+    #  Las razones de arriba son las que ALGUIEN ANOTO. Lo que nadie anoto
+    #  --una clave de mas en un paso, un paso sin datos, un orden distinto--
+    #  se perdia al publicar sin aviso: es D7 (CLAUDE.md §13). Este control no
+    #  depende de haberlo previsto: rearma la plantilla con el editor y la
+    #  compara con la publicada, leida como la leen la app y el validador. Si
+    #  difieren, no se ofrece editar, y se dice DONDE.
+    #
+    #  Una plantilla vacia no se compara: es la que usa `definicion_de_base`
+    #  para sacar las fotos por defecto, y `componer` la rechaza por vacia.
+    if esquema.get("campos") or esquema.get("evidencias"):
+        try:
+            rearmada = _conservar_datos_de_reportes(componer(definicion), esquema)
+        except ErrorPlantilla as e:
+            return None, [f"el editor no la puede volver a armar: {e.mensaje}"]
+        diferencias = _diferencias(_para_comparar(esquema), _para_comparar(rearmada))
+        if diferencias:
+            return None, ["abrir y guardar sin tocar nada cambiaria: "
+                          + "; ".join(diferencias)]
     return definicion, []
+
+
+def _conservar_datos_de_reportes(nuevo: dict, previo: dict | None) -> dict:
+    """Copia a `nuevo` los datos propios de cada reporte que tenia `previo`.
+
+    El editor no los maneja ni los recibe: viajan de version en version por
+    aca, del lado del servidor. Asi el navegador no puede escribir el
+    formulario de un reporte, que hasta hoy solo cambiaba un comando.
+    """
+    seguimiento_previo = (previo or {}).get("seguimiento")
+    if not isinstance(seguimiento_previo, dict):
+        return nuevo
+    for momento, declarado in seguimiento_previo.items():
+        if not isinstance(declarado, dict):
+            continue
+        campos = declarado.get("campos")
+        if not campos:
+            continue
+        seguimiento = nuevo.setdefault("seguimiento", {})
+        seguimiento.setdefault(momento, {})["campos"] = copy.deepcopy(campos)
+    return nuevo
+
+
+def _para_comparar(esquema: dict) -> dict:
+    """El esquema como lo LEEN la app y el validador, sin lo que da igual.
+
+    Da igual: el id de un paso (cada dato lo nombra por titulo al leerlo),
+    `obligatorio` repetido en `reglas.required` (el validador toma
+    cualquiera de los dos), las `opciones` repetidas en `reglas.options`
+    (`permitir_otro` escribe las dos), el tipo «foto» sin escribir, y las
+    fotos de un reporte sin declarar, que valen las de por defecto.
+    """
+    from campo.services.seguimiento_campo import MINIMO_EVIDENCIAS, MOMENTOS
+    e = copy.deepcopy(esquema if isinstance(esquema, dict) else {})
+    titulo_de = {p.get("id"): str(p.get("titulo") or "").strip().lower()
+                 for p in e.get("pasos") or [] if isinstance(p, dict)}
+    pasos = []
+    for p in e.get("pasos") or []:
+        if isinstance(p, dict):
+            p = dict(p)
+            p.pop("id", None)
+            #  `botones_si` nombra al dato por id, y el id de un dato SI se
+            #  conserva; queda tal cual.
+        pasos.append(p)
+    e["pasos"] = pasos
+    #  Sin la clave es lo mismo que la lista vacia: nadie distingue.
+    e["campos"] = e.get("campos") or []
+    e["evidencias"] = e.get("evidencias") or []
+    for c in e.get("campos") or []:
+        if not isinstance(c, dict):
+            continue
+        if "paso" in c:
+            c["paso"] = titulo_de.get(c["paso"], c["paso"])
+        reglas = c.setdefault("reglas", {}) if isinstance(c.get("reglas", {}), dict) else {}
+        obligatorio = bool(c.pop("obligatorio", False))
+        reglas["required"] = bool(reglas.get("required")) or obligatorio
+        if "opciones" in c and "options" in reglas and c["opciones"] == reglas["options"]:
+            c.pop("opciones")
+    for ev in e.get("evidencias") or []:
+        if not isinstance(ev, dict):
+            continue
+        if "paso" in ev:
+            ev["paso"] = titulo_de.get(ev["paso"], ev["paso"])
+        ev.setdefault("tipo", "foto")
+        ev["obligatorio"] = bool(ev.get("obligatorio", False))
+    seguimiento = e.get("seguimiento") if isinstance(e.get("seguimiento"), dict) else {}
+    normal = {}
+    for momento in MOMENTOS:
+        declarado = dict(seguimiento.get(momento) or {})
+        if not isinstance(declarado.get("evidencias"), list):
+            declarado["evidencias"] = list(MINIMO_EVIDENCIAS.get(momento, []))
+        if not declarado.get("campos"):
+            declarado.pop("campos", None)
+        normal[momento] = declarado
+    for raro in set(seguimiento) - set(MOMENTOS):
+        normal[raro] = seguimiento[raro]
+    e["seguimiento"] = normal
+    return e
+
+
+def _diferencias(antes, despues, ruta: str = "", tope: int = 3) -> list[str]:
+    """Donde difieren dos esquemas, en palabras: «campos › «Serial» › escaneable».
+
+    Hasta `tope`: alcanza para saber que arreglar, y la lista entra en el
+    cuadro de la pantalla.
+    """
+    salida: list[str] = []
+
+    def nombre(x, i):
+        if isinstance(x, dict) and (x.get("titulo") or x.get("id")):
+            return f"«{x.get('titulo') or x.get('id')}»"
+        return str(i + 1)
+
+    def recorrer(a, b, r):
+        if len(salida) >= tope or a == b:
+            return
+        if isinstance(a, dict) and isinstance(b, dict):
+            for k in sorted(set(a) | set(b), key=str):
+                if k not in b:
+                    salida.append(f"{r}{k} (se perderia)")
+                elif k not in a:
+                    salida.append(f"{r}{k} (aparece)")
+                else:
+                    recorrer(a[k], b[k], f"{r}{k} › ")
+                if len(salida) >= tope:
+                    return
+        elif isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                salida.append(f"{r.rstrip(' ›')} (eran {len(a)}, quedarian {len(b)})")
+                return
+            for i, (x, y) in enumerate(zip(a, b)):
+                recorrer(x, y, f"{r}{nombre(x, i)} › ")
+        else:
+            salida.append(r.rstrip(" ›") or "la plantilla")
+
+    recorrer(antes, despues, ruta)
+    return salida
 
 
 def definicion_de_base(base: dict) -> dict:
@@ -1346,7 +1501,15 @@ def publicar(tipo: WorkType, definicion: dict, *, nombre: str | None = None,
             tipo.save(update_fields=campos)
 
         actual = ultima_publicada(tipo)
-        if actual is not None and actual.schema_hash == _hash(esquema):
+        #  Los datos propios de cada reporte pasan de la version vigente a la
+        #  nueva: el editor no los recibe, asi que no los puede borrar.
+        esquema = _conservar_datos_de_reportes(esquema, actual.esquema if actual else None)
+        #  «Igual» tambien cuando solo cambia lo que da igual (el id de un
+        #  paso de una plantilla armada a mano): abrirla y guardarla sin tocar
+        #  nada no saca una version nueva.
+        if actual is not None and (
+                actual.schema_hash == _hash(esquema)
+                or _para_comparar(actual.esquema) == _para_comparar(esquema)):
             return actual, False
 
         siguiente = (tipo.versions.order_by("-version")

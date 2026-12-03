@@ -2540,3 +2540,34 @@ Y el revisor de PII: sin bloqueantes. El camino manda al modelo **menos** que el
 - **mutaciones sobre copias:** mueren tres de cuatro (la app que ignora la condición; `componer` y el validador que aceptan una respuesta inexistente). **Sobrevive una:** quitar el `setState` nuevo de `_onFieldChanged`. Ese `setState` solo adelanta el redibujo a antes de escribir en SQLite, porque `_triggerSavedBanner` ya redibuja la pantalla. La prueba no distingue ese orden.
 
 **NO VERIFICADO:** la pantalla en un teléfono y el editor en un navegador. La app que lo trae es la **1.0.38**.
+
+### 8.59 DECISIÓN — Una plantilla armada a mano se puede editar si guardarla no le cambia nada (03/12/2026)
+
+**El error que lo originó.** El usuario quiso ponerle el «Mostrar solo si…» (§8.58) a su plantilla de instalación. No pudo: era la única que Despacho elige para «Instalacion Nueva» y figuraba como **«Armada a mano: no se edita acá»**. El único motivo era «el reporte de bloqueo pide datos propios». Esos datos los había puesto `motivos_del_bloqueo`: «Por qué no se puede seguir», en botones.
+
+Probó primero en otra plantilla que sí se edita. Esa no tiene asuntos, así que no la usa ninguna orden automática. Ahí aparece el costo real de trabar: quien edita termina editando la plantilla equivocada.
+
+**Qué se decidió.**
+- **Los datos propios de un reporte ya no traban el editor.**
+  - El editor no los edita: los muestra («Pide: …. Se conserva al guardar») y los conserva.
+  - Los copia el **servidor**, de la versión vigente a la nueva (`_conservar_datos_de_reportes`, dentro de `publicar`). Si el navegador los manda, se ignoran. Así ningún camino nuevo puede escribir el formulario de un reporte: hasta hoy solo lo cambiaba un comando.
+- **El control que no depende de haber previsto el caso.** `leer_definicion` ahora rearma la plantilla con el editor y la compara con la publicada. Si abrirla y guardarla sin tocar nada cambiaría algo, la plantilla no se ofrece para editar, y el motivo dice dónde está la diferencia. Ejemplos: «pasos › «Puerto y acceso» › descripcion (se perdería)», o un paso sin datos que desaparecería. Antes, lo que nadie había anotado como motivo se perdía al publicar sin ningún aviso: era D7 (CLAUDE.md §13) en las plantillas.
+- **Se compara como lo leen la app y el validador**, sin lo que da igual:
+  - el id de un paso;
+  - `obligatorio` repetido en `reglas.required`;
+  - `opciones` repetidas en `reglas.options` (las deja `permitir_otro`);
+  - una foto sin `tipo`;
+  - las fotos de un reporte sin declarar.
+
+  Por eso abrir y guardar una plantilla armada a mano tampoco saca una versión nueva si no se tocó nada.
+
+**VERIFICADO (03/12/2026), backend contra PostgreSQL real:**
+- `test_plantillas_editables` r1 a r6:
+  - el bloqueo de `motivos_del_bloqueo` se conserva tal cual al poner el censo «solo si»;
+  - guardar sin tocar no crea versión;
+  - el navegador no puede inyectar datos de un reporte;
+  - tres pérdidas que nadie previó traban y se nombran;
+  - las 7 plantillas del catálogo pasan su propio control, también con el bloqueo encima.
+- `test_fotos_en_los_reportes::test_d2` se cambió: afirmaba la regla vieja.
+
+**NO VERIFICADO:** que la plantilla real de Rapilink pase el control. Su esquema vive solo en producción. Si no lo pasa, «Ver» muestra la diferencia exacta, en vez del motivo de antes.

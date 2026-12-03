@@ -687,3 +687,118 @@ def test_z4_el_validador_de_siempre_tampoco_deja_pasar_un_boton_desconocido():
     esquema["pasos"][0]["botones"] = ["borrar_todo"]
     with pytest.raises(VE, match="botones"):
         validar_esquema_plantilla(esquema)
+
+
+# =========================================================================== #
+#  UNA PLANTILLA ARMADA A MANO SE PUEDE EDITAR SIN PERDER NADA  --  03/12/2026
+#
+#  La de instalacion de Rapilink decia «No se edita acá: el reporte de
+#  bloqueo pide datos propios» (lo puso `motivos_del_bloqueo`), y por eso no
+#  podia recibir el «Mostrar solo si…». Ahora esos datos se conservan, y lo
+#  que de verdad se perderia lo detecta un control que no depende de haberlo
+#  previsto: rearmar y comparar.
+# =========================================================================== #
+def _a_mano():
+    """Con las formas que dejan los comandos y la mano, no `componer`."""
+    from campo.management.commands.motivos_del_bloqueo import campos_del_bloqueo
+    return {
+        "pasos": [{"id": "puerto", "titulo": "Puerto y acceso", "botones": ["reportar"]},
+                  {"id": "equipo", "titulo": "Equipo"}],
+        "campos": [
+            {"id": "hay_puerto", "titulo": "¿Hay puerto disponible en la caja?",
+             "tipo": "seleccion", "paso": "puerto", "obligatorio": True,
+             #  `permitir_otro` deja las opciones en las dos claves.
+             "opciones": ["Sí", "No"], "reglas": {"required": True, "options": ["Sí", "No"]}},
+            {"id": "serial", "titulo": "Serial de la ONU", "tipo": "texto",
+             "paso": "equipo", "escaneable": True, "reglas": {"required": True}},
+        ],
+        "evidencias": [{"id": "fachada", "titulo": "Fachada", "obligatorio": True,
+                        "paso": "puerto"}],
+        "seguimiento": {"bloqueo": {"campos": campos_del_bloqueo(
+            ["Falta material", "Sin acceso al sitio"])}},
+    }
+
+
+def _version_a_mano(org, esquema=None):
+    tipo = WorkType.objects.create(org=org, codigo="instalacion_a_mano",
+                                   nombre="Instalación de fibra")
+    WorkTypeVersion.objects.create(work_type=tipo, version=1,
+                                   estado=WorkTypeVersion.PUBLICADA,
+                                   esquema=esquema or _a_mano())
+    return tipo
+
+
+def test_r1_los_datos_propios_del_bloqueo_YA_NO_traban_el_editor():
+    definicion, motivos = P.leer_definicion(_a_mano())
+    assert motivos == []
+    assert definicion["datos_de_reportes"] == {
+        "bloqueo": ["Por qué no se puede seguir", "Contá qué pasó", "Qué se necesita del NOC"]}
+
+
+def test_r2_poner_el_censo_SOLO_SI_conserva_el_bloqueo_tal_cual(admin_client, org_a):
+    tipo = _version_a_mano(org_a)
+    cuerpo = admin_client.get(_una(tipo.id)).json()
+    assert cuerpo["editable"] is True, cuerpo.get("por_que_no")
+    definicion = cuerpo["definicion"]
+    definicion["botones_por_paso"]["Puerto y acceso"] = ["reportar", "censo"]
+    definicion["condiciones_de_botones"] = {"Puerto y acceso": {"censo": {
+        "campo": "¿Hay puerto disponible en la caja?", "valor": "No"}}}
+
+    r = admin_client.post(_publicar(tipo.id), {"definicion": definicion}, format="json")
+    assert r.status_code == 200, r.json()
+    assert r.json()["version"] == 2
+    nueva = WorkTypeVersion.objects.get(work_type=tipo, version=2).esquema
+    assert nueva["seguimiento"]["bloqueo"]["campos"] == _a_mano()["seguimiento"]["bloqueo"]["campos"]
+    puerto = next(p for p in nueva["pasos"] if p["titulo"] == "Puerto y acceso")
+    assert puerto["botones_si"] == {"censo": {"campo": "hay_puerto", "valor": "No"}}
+    #  Y la v2 se sigue pudiendo editar.
+    assert admin_client.get(_una(tipo.id)).json()["editable"] is True
+
+
+def test_r3_abrir_y_guardar_sin_tocar_nada_no_saca_version(admin_client, org_a):
+    """Los ids de los pasos cambian (los arma `componer`), y da igual."""
+    tipo = _version_a_mano(org_a)
+    definicion = admin_client.get(_una(tipo.id)).json()["definicion"]
+    r = admin_client.post(_publicar(tipo.id), {"definicion": definicion}, format="json")
+    assert r.json()["cambio"] is False
+    assert WorkTypeVersion.objects.filter(work_type=tipo).count() == 1
+
+
+def test_r4_el_navegador_NO_puede_escribir_los_datos_de_un_reporte(admin_client, org_a):
+    tipo = _version_a_mano(org_a)
+    definicion = admin_client.get(_una(tipo.id)).json()["definicion"]
+    definicion["datos_de_reportes"] = {"inicio": ["Inventado"]}
+    definicion["seguimiento"] = {"inicio": {"campos": [{"id": "x", "tipo": "texto"}]}}
+    definicion["evidencias"].append({"titulo": "Otra foto", "obligatorio": False})
+    admin_client.post(_publicar(tipo.id), {"definicion": definicion}, format="json")
+    nueva = WorkTypeVersion.objects.get(work_type=tipo, version=2).esquema
+    assert "campos" not in nueva["seguimiento"]["inicio"]
+    assert nueva["seguimiento"]["bloqueo"]["campos"][0]["id"] == "categoria"
+
+
+@pytest.mark.parametrize("romper,se_nombra", [
+    #  Una clave que el editor no conoce, en un paso.
+    (lambda e: e["pasos"][0].update(descripcion="Mirar la caja"), "descripcion"),
+    #  Un paso sin datos ni fotos: `componer` no lo armaria.
+    (lambda e: e["pasos"].append({"id": "x", "titulo": "Firma"}), "pasos"),
+    #  Una marca en un dato que el lector no devuelve.
+    (lambda e: e["campos"][1].update(mascara="AAAA"), "mascara"),
+])
+def test_r5_lo_que_se_perderia_SIN_que_nadie_lo_previera_traba_y_se_nombra(romper, se_nombra):
+    esquema = _a_mano()
+    romper(esquema)
+    definicion, motivos = P.leer_definicion(esquema)
+    assert definicion is None
+    assert len(motivos) == 1 and "cambiaria" in motivos[0] and se_nombra in motivos[0], motivos
+
+
+@pytest.mark.parametrize("base", P.CATALOGO_BASE, ids=lambda b: b["codigo"])
+def test_r6_lo_que_arma_el_editor_PASA_su_propio_control(base):
+    """Sin esto, el control nuevo podria trabar plantillas que hoy se editan."""
+    esquema = P.componer(P.definicion_de_base(base))
+    assert P.leer_definicion(esquema)[1] == []
+    #  Y con el bloqueo de `motivos_del_bloqueo` encima: el caso de produccion.
+    from campo.management.commands.motivos_del_bloqueo import campos_del_bloqueo
+    esquema.setdefault("seguimiento", {}).setdefault("bloqueo", {})["campos"] = \
+        campos_del_bloqueo(["Falta material"])
+    assert P.leer_definicion(esquema)[1] == []

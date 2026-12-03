@@ -693,6 +693,13 @@
             {#each REPORTES as r (r.id)}
               <div class="snoc-recuadro pl-item">
                 <span class="snoc-label">{r.texto}</span>
+                <!-- Datos propios del reporte (03/12/2026): se conservan al
+                     guardar —los copia el servidor—, pero no se editan acá. -->
+                {#if borrador.datos_de_reportes?.[r.id]?.length}
+                  <span class="snoc-body-sm snoc-secundario">
+                    Pide: {borrador.datos_de_reportes[r.id].join(' · ')}. Se conserva al guardar.
+                  </span>
+                {/if}
                 {#each borrador.fotos_de_reportes[r.id] ?? [] as e, i (e)}
                   <div class="snoc-fila">
                     <input class="snoc-campo" style="flex:1; min-width:8rem;" placeholder="De qué es la foto" bind:value={e.titulo} aria-label="Foto {i + 1} del reporte {r.texto}" maxlength="120" />
