@@ -10,6 +10,7 @@ library;
 
 import 'package:campo/core/sync/sync_queue_service.dart';
 import 'package:campo/core/theme/app_theme.dart';
+import 'package:campo/features/ejecucion/datos_de_ejecucion.dart';
 import 'package:campo/features/ejecucion/ejecucion_screen.dart';
 import 'package:campo/features/contrato/contrato_screen.dart';
 import 'package:flutter/material.dart';
@@ -179,6 +180,65 @@ void main() {
     expect(find.text('Ver el contrato'), findsNothing, reason: 'un paso sin botones no los muestra');
     expect(find.text('Bloqueo'), findsNothing);
     expect(find.text('Cierre de trabajo'), findsNothing);
+  });
+
+  testWidgets('«MOSTRAR SOLO SI…»: el botón sale recién al tocar «No», y se va al tocar «Sí»',
+      (WidgetTester t) async {
+    //  El usuario, probando el censo (02/12/2026): «debería salir apenas se
+    //  presiona no en hay puerto disponible en la caja». Se prueba con
+    //  «Reportar» porque pasa por la MISMA decisión (`sale`) que el censo y
+    //  no pide servidor.
+    _pantallaAlta(t);
+    await t.pumpWidget(_app(FuenteDeEjecucionFalsa(
+      tipoCodigo: 'ftth_instalacion',
+      requisitos: const <Map<String, dynamic>>[],
+      campos: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'puerto', 'titulo': '¿Hay puerto disponible?', 'tipo': 'seleccion',
+          'paso': 'paso_1',
+          'reglas': <String, dynamic>{'required': false, 'options': <String>['Sí', 'No']},
+        },
+        _campo('b', 'paso_2'),
+      ],
+      pasos: const <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'paso_1', 'titulo': 'Puerto y acceso', 'botones': <String>['reportar'],
+          'botones_si': <String, dynamic>{
+            'reportar': <String, dynamic>{'campo': 'puerto', 'valor': 'No'},
+          },
+        },
+        <String, dynamic>{'id': 'paso_2', 'titulo': 'Contrato', 'botones': <String>['contrato']},
+      ],
+    )..seguimientoDado = _seguimiento()));
+    await t.pumpAndSettle();
+
+    expect(find.text('Bloqueo'), findsNothing, reason: 'sin respuesta todavía, no sale');
+
+    await t.tap(find.byKey(const Key('opcion-puerto-No')));
+    await t.pumpAndSettle();
+    expect(find.text('Bloqueo'), findsOneWidget, reason: 'apenas toca «No»');
+
+    await t.tap(find.byKey(const Key('opcion-puerto-Sí')));
+    await t.pumpAndSettle();
+    expect(find.text('Bloqueo'), findsNothing, reason: 'cambió a «Sí»: se va');
+  });
+
+  test('una condición que no se entiende ESCONDE el botón, nunca lo deja siempre a la vista', () {
+    final Map<String, CondicionDeBoton> c = CondicionDeBoton.leer(<String, dynamic>{
+      'censo': 'No',
+      'onu': <String, dynamic>{'campo': '', 'valor': 'No'},
+    });
+    final PasoDeEjecucion p = PasoDeEjecucion(
+        id: 'p', titulo: 'P', campos: const <dynamic>[], evidencias: const <dynamic>[],
+        botones: const <String>['censo', 'onu', 'ip'], botonesSi: c);
+    final Map<String, dynamic> valores = <String, dynamic>{'': 'No', 'x': 'No'};
+    expect(p.muestra('censo', valores), isFalse);
+    expect(p.muestra('onu', valores), isFalse);
+    expect(p.muestra('ip', valores), isTrue, reason: 'sin condición sale siempre');
+    expect(p.muestra('contrato', valores), isFalse, reason: 'no está en el paso');
+    expect(
+        const CondicionDeBoton(campo: 'x', valor: 'No').seCumple(<String, dynamic>{'x': ' no '}),
+        isTrue);
   });
 
   testWidgets('EN UNA INSTALACIÓN NO SALE «INICIO»; en un correctivo sí (el control)',

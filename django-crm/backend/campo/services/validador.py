@@ -145,6 +145,33 @@ def validar_esquema_plantilla(esquema: dict) -> None:
             raise ValidationError(
                 f"El paso '{p.get('id')}' tiene botones que la aplicacion no conoce.")
 
+    #  «MOSTRAR SOLO SI…» (02/12/2026, ver `plantillas._poner_condiciones`).
+    #  La segunda puerta dice lo mismo que la primera: un boton marcado en el
+    #  paso, un dato de seleccion que existe y una respuesta que ese dato
+    #  ofrece. Si no, el boton quedaria escondido para siempre.
+    opciones_de = {
+        c.get("id"): list((c.get("reglas") or {}).get("options") or [])
+        for c in campos
+        if isinstance(c, dict) and c.get("tipo") == "seleccion"
+    }
+    for p in pasos:
+        condiciones = p.get("botones_si") if isinstance(p, dict) else None
+        if condiciones is None:
+            continue
+        if not isinstance(condiciones, dict):
+            raise ValidationError(f"El paso '{p.get('id')}' tiene condiciones que no se entienden.")
+        for boton, cond in condiciones.items():
+            if boton not in (p.get("botones") or []):
+                raise ValidationError(
+                    f"El paso '{p.get('id')}' condiciona '{boton}', que no lleva.")
+            if (not isinstance(cond, dict)
+                    or not isinstance(cond.get("campo"), str)
+                    or cond.get("campo") not in opciones_de
+                    or cond.get("valor") not in opciones_de[cond.get("campo")]):
+                raise ValidationError(
+                    f"El paso '{p.get('id')}' muestra '{boton}' segun un dato o una "
+                    f"respuesta que la plantilla no tiene.")
+
     ids_evidencias = set()
     for ev in evidencias:
         eid = ev.get("id")

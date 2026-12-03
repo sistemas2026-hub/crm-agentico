@@ -2517,3 +2517,26 @@ Y el revisor de PII: sin bloqueantes. El camino manda al modelo **menos** que el
 **EN PRODUCCIÓN (02/12/2026):** deploy `6d5b20a7` a las 13:35 de Bogotá, verificado en los archivos publicados. La configuración se cargó después con `cli/activar_censo_de_caja.py rapilink --aplicar`, que la deja en la **versión 361**: agrega solo la herramienta y la sección, por `editor._editar`, y antes hace un simulacro. `diferencias_config.py` ya no muestra ninguna de las dos. El primer intento lo frenó la guarda de alineación: otra sesión había subido 3 commits después del deploy. Se trajeron (eran de inventario y de la fuente de íconos, sin tocar el motor ni la configuración) y recién ahí se aplicó. La app que trae el censo es la **1.0.37**.
 
 **Y un error que se desplegó y se corrige acá (02/12/2026).** Al marcar «Censo de caja llena» en la plantilla, guardar dio «El paso 'paso_1' tiene botones que la aplicacion no conoce». La causa: `campo/services/validador.py` tenía **su propia copia** de la lista de botones, escrita a mano. Se agregó `censo` a `plantillas.BOTONES_DE_PASO` y no a esa copia. Las pruebas del censo nunca guardaban una plantilla con el botón, así que no lo vieron. Ahora el validador importa la lista, y `test_plantillas_editables::test_z3b` pasa cada botón que ofrece el editor por las dos puertas. Con el validador viejo, esa prueba falla justo en `censo`.
+
+### 8.58 DECISIÓN — Un botón de un paso puede salir «solo si» el técnico eligió una respuesta (02/12/2026)
+
+**El error que lo originó.** El usuario probó el censo de caja llena (§8.57) en una instalación y no le apareció: el botón estaba marcado en otro paso. Y aclaró cómo lo quería: «debería salir apenas se presiona no en hay puerto disponible en la caja». Hasta acá un botón salía SIEMPRE en su paso, sin depender de ninguna respuesta.
+
+**Qué se decidió.**
+- En el editor de Plantillas, cada botón marcado en un paso tiene un «Mostrar solo si…»: se elige una pregunta de opciones y una de sus respuestas (por ejemplo «¿Hay puerto disponible en la caja?» = «No»). Sin elegir nada, sale siempre, como antes.
+- Es configuración de cada empresa en SU plantilla (CLAUDE.md §3.3): sirve para cualquier botón (`contrato`, `reportar`, `ip`, `onu`, `censo`), no solo para el censo.
+- **Es solo presentación.** Esconde la tarjeta en la app; el servidor no la usa para autorizar nada. El censo valida lo suyo por su cuenta (§8.57).
+
+**Cómo vive.**
+- Definición del editor: `condiciones_de_botones: {"<paso>": {"<botón>": {"campo": "<título del dato>", "valor": "<opción>"}}}`. Por título, que es lo que ve quien edita.
+- Esquema publicado: `pasos[i].botones_si = {"<botón>": {"campo": "<id del dato>", "valor": "<opción exacta>"}}`. Por id, que es como la app guarda las respuestas y lo que sobrevive a un cambio de nombre. `leer_definicion` lo devuelve por título, así abrir y guardar no lo borra.
+- Se RECHAZA, en `componer` y otra vez en `validador.py` (las dos puertas dicen lo mismo): un botón que no está marcado en ese paso, un dato que no existe, un dato que no es de opciones, una respuesta que el dato no ofrece y dos datos con el mismo nombre. Cualquiera de esas escondería el botón para siempre, y quien edita creería que aparece «cuando dicen No».
+- En la app, una condición que no se entiende esconde el botón; nunca lo deja a la vista siempre.
+
+**VERIFICADO (02/12/2026):**
+- **backend contra PostgreSQL real:** las suites de plantillas, validador y esquema, 229 en verde (`test_plantillas_editables` z5 a z7 son las nuevas).
+- **web:** `plantillas/condiciones.test.js` y las otras dos suites del editor, 27/27.
+- **app:** `instalacion_en_la_ejecucion_test.dart` y `censo_de_caja_test.dart`, 20/20: el botón aparece al tocar «No» y se va al tocar «Sí».
+- **mutaciones sobre copias:** mueren tres de cuatro (la app que ignora la condición; `componer` y el validador que aceptan una respuesta inexistente). **Sobrevive una:** quitar el `setState` nuevo de `_onFieldChanged`. Ese `setState` solo adelanta el redibujo a antes de escribir en SQLite, porque `_triggerSavedBanner` ya redibuja la pantalla. La prueba no distingue ese orden.
+
+**NO VERIFICADO:** la pantalla en un teléfono y el editor en un navegador. La app que lo trae es la **1.0.38**.

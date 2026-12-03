@@ -672,6 +672,7 @@ def componer(definicion: dict) -> dict:
         evidencias.append(salida)
 
     _poner_botones(definicion.get("botones_por_paso"), pasos)
+    _poner_condiciones(definicion.get("condiciones_de_botones"), pasos, campos)
     esquema = {"pasos": pasos, "campos": campos, "evidencias": evidencias}
 
     #  LAS FOTOS DE CADA REPORTE (15/10/2026). Van en `seguimiento.<momento>.
@@ -769,6 +770,94 @@ def _poner_botones(botones_por_paso, pasos: list[dict]) -> None:
                 limpios.append(b)
         if limpios:
             paso["botones"] = limpios
+
+
+#  «MOSTRAR SOLO SI…»  --  02/12/2026
+#
+#  El usuario, probando el censo de caja llena: «deberia salir apenas se
+#  presiona no en hay puerto disponible en la caja». Un boton de un paso puede
+#  depender de la respuesta a una seleccion: el censo solo tiene sentido
+#  cuando la caja NO tiene puerto. Que pregunta y que respuesta lo dice cada
+#  empresa en SU plantilla (CLAUDE.md §3.3), no el codigo.
+#
+#  Es SOLO PRESENTACION: esconde la tarjeta en la app, no autoriza ni prohibe
+#  nada en el servidor. El censo sigue validando lo suyo por su cuenta.
+#
+#  En la definicion el dato va por su TITULO --lo que quien edita ve--; en el
+#  esquema, por su ID, que es como la app guarda las respuestas y lo que
+#  sobrevive a un cambio de nombre.
+def _llano_opcion(texto) -> str:
+    return str(texto or "").strip().lower()
+
+
+def _poner_condiciones(condiciones, pasos: list[dict], campos: list[dict]) -> None:
+    """`{"<paso>": {"<boton>": {"campo": "<titulo>", "valor": "<opcion>"}}}`
+    -> `pasos[i].botones_si = {"<boton>": {"campo": "<id>", "valor": "<opcion>"}}`.
+
+    Todo lo que la app no podria cumplir se RECHAZA, con el mismo criterio
+    que `_poner_botones`: una condicion sobre un dato que no existe, o sobre
+    una respuesta que el dato no ofrece, esconderia el boton PARA SIEMPRE, y
+    quien edita creeria que aparece «cuando dicen No».
+    """
+    if not condiciones:
+        return
+    if not isinstance(condiciones, dict):
+        raise ErrorPlantilla("DEFINICION_INVALIDA",
+                             "Las condiciones de los botones no se entienden.")
+    por_titulo = {p["titulo"].lower(): p for p in pasos}
+    for titulo_paso, del_paso in condiciones.items():
+        paso = por_titulo.get(str(titulo_paso or "").strip().lower())
+        if paso is None:
+            raise ErrorPlantilla("PASO_INEXISTENTE",
+                                 f"El paso «{titulo_paso}» no existe en esta plantilla.")
+        if not isinstance(del_paso, dict):
+            raise ErrorPlantilla("DEFINICION_INVALIDA",
+                                 f"Las condiciones del paso «{titulo_paso}» no se entienden.")
+        salida = {}
+        for boton, cond in del_paso.items():
+            if boton not in (paso.get("botones") or []):
+                raise ErrorPlantilla(
+                    "CONDICION_SIN_BOTON",
+                    f"«{boton}» no esta marcado en el paso «{paso['titulo']}»: "
+                    f"no hay boton que mostrar u ocultar.")
+            if not isinstance(cond, dict):
+                raise ErrorPlantilla("DEFINICION_INVALIDA",
+                                     f"La condicion de «{boton}» no se entiende.")
+            titulo_campo = _llano_opcion(cond.get("campo"))
+            valor = _llano_opcion(cond.get("valor"))
+            if not titulo_campo or not valor:
+                raise ErrorPlantilla(
+                    "CONDICION_INCOMPLETA",
+                    f"La condicion de «{boton}» en «{paso['titulo']}» necesita "
+                    f"la pregunta y la respuesta.")
+            candidatos = [c for c in campos
+                          if _llano_opcion(c.get("titulo")) == titulo_campo]
+            if not candidatos:
+                raise ErrorPlantilla(
+                    "CONDICION_DATO_INEXISTENTE",
+                    f"La condicion de «{boton}» habla de «{cond.get('campo')}», "
+                    f"que no es un dato de esta plantilla.")
+            if len(candidatos) > 1:
+                raise ErrorPlantilla(
+                    "CONDICION_DATO_AMBIGUO",
+                    f"Hay dos datos que se llaman «{cond.get('campo')}»: "
+                    f"no se sabe cual mirar.")
+            campo = candidatos[0]
+            opciones = (campo.get("reglas") or {}).get("options") or []
+            if campo.get("tipo") != "seleccion" or not opciones:
+                raise ErrorPlantilla(
+                    "CONDICION_DATO_SIN_OPCIONES",
+                    f"«{campo['titulo']}» no es una pregunta con opciones: "
+                    f"un boton solo puede depender de una seleccion.")
+            exacta = next((o for o in opciones if _llano_opcion(o) == valor), None)
+            if exacta is None:
+                raise ErrorPlantilla(
+                    "CONDICION_VALOR_INEXISTENTE",
+                    f"«{campo['titulo']}» no tiene la respuesta «{cond.get('valor')}» "
+                    f"({', '.join(opciones)}).")
+            salida[boton] = {"campo": campo["id"], "valor": exacta}
+        if salida:
+            paso["botones_si"] = salida
 
 
 def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
@@ -918,6 +1007,22 @@ def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
                if isinstance(p, dict) and p.get("botones")}
     if botones:
         definicion["botones_por_paso"] = botones
+    #  «Mostrar solo si…» vuelve por donde entro, con el TITULO del dato: sin
+    #  esto, abrir la plantilla y guardarla la borraria (el mismo cuidado que
+    #  la camara y el rango bueno, arriba).
+    titulo_de_campo = {c.get("id"): (c.get("titulo") or c.get("etiqueta") or "")
+                       for c in esquema.get("campos") or [] if isinstance(c, dict)}
+    condiciones = {}
+    for p in esquema.get("pasos") or []:
+        if not isinstance(p, dict) or not isinstance(p.get("botones_si"), dict):
+            continue
+        del_paso = {b: {"campo": titulo_de_campo.get(c.get("campo"), ""),
+                        "valor": c.get("valor", "")}
+                    for b, c in p["botones_si"].items() if isinstance(c, dict)}
+        if del_paso:
+            condiciones[p.get("titulo", "")] = del_paso
+    if condiciones:
+        definicion["condiciones_de_botones"] = condiciones
     if esquema.get("duracion_estimada_minutos"):
         definicion["duracion_estimada_minutos"] = esquema["duracion_estimada_minutos"]
     return definicion, []

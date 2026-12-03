@@ -588,6 +588,99 @@ def test_z3b_TODO_boton_que_ofrece_el_editor_PASA_EL_VALIDADOR(boton):
     assert esquema["pasos"][0]["botones"] == [boton]
 
 
+# =========================================================================== #
+#  «MOSTRAR SOLO SI…»  --  02/12/2026
+#
+#  El usuario, probando el censo: «deberia salir apenas se presiona no en hay
+#  puerto disponible en la caja».
+# =========================================================================== #
+_CON_PUERTO = [{"titulo": "¿Hay puerto disponible en la caja?", "tipo": "seleccion",
+                "opciones": ["Sí", "No"], "paso": "Puerto y acceso"},
+               {"titulo": "Precintos", "paso": "Puerto y acceso"},
+               {"titulo": "Contrato firmado", "tipo": "checklist", "paso": "Contrato"}]
+
+
+def _con_condicion(cond, botones=("reportar", "censo")):
+    return P.componer({"campos": _CON_PUERTO,
+                       "botones_por_paso": {"Puerto y acceso": list(botones)},
+                       "condiciones_de_botones": {"Puerto y acceso": {"censo": cond}}})
+
+
+def test_z5_la_condicion_va_al_esquema_POR_ID_y_vuelve_al_editor_POR_TITULO():
+    from campo.services.validador import validar_esquema_plantilla
+    esquema = _con_condicion({"campo": "¿hay puerto disponible en la caja?", "valor": " no "})
+    paso = esquema["pasos"][0]
+    campo_id = esquema["campos"][0]["id"]
+    #  La respuesta se guarda ESCRITA COMO LA OPCION, no como la tipeo quien
+    #  edita: la app compara contra lo que el tecnico toco.
+    assert paso["botones_si"] == {"censo": {"campo": campo_id, "valor": "No"}}
+    assert "botones_si" not in esquema["pasos"][1]
+    validar_esquema_plantilla(esquema)
+    definicion, motivos = P.leer_definicion(esquema)
+    assert motivos == []
+    assert definicion["condiciones_de_botones"] == {
+        "Puerto y acceso": {"censo": {"campo": "¿Hay puerto disponible en la caja?",
+                                      "valor": "No"}}}
+    #  Y abrirla y guardarla sin tocar nada no la borra.
+    assert P.componer(definicion)["pasos"][0]["botones_si"] == paso["botones_si"]
+
+
+def test_z5b_sin_condicion_la_plantilla_queda_como_siempre():
+    esquema = P.componer({"campos": _CON_PUERTO,
+                          "botones_por_paso": {"Puerto y acceso": ["censo"]}})
+    assert "botones_si" not in esquema["pasos"][0]
+    assert "condiciones_de_botones" not in P.leer_definicion(esquema)[0]
+
+
+@pytest.mark.parametrize("cond,botones,codigo", [
+    ({"campo": "¿Hay puerto disponible en la caja?", "valor": "No"}, ("reportar",),
+     "CONDICION_SIN_BOTON"),
+    ({"campo": "No existe", "valor": "No"}, ("censo",), "CONDICION_DATO_INEXISTENTE"),
+    ({"campo": "Precintos", "valor": "No"}, ("censo",), "CONDICION_DATO_SIN_OPCIONES"),
+    ({"campo": "¿Hay puerto disponible en la caja?", "valor": "Tal vez"}, ("censo",),
+     "CONDICION_VALOR_INEXISTENTE"),
+    ({"campo": "", "valor": "No"}, ("censo",), "CONDICION_INCOMPLETA"),
+    ({"campo": "¿Hay puerto disponible en la caja?", "valor": ""}, ("censo",),
+     "CONDICION_INCOMPLETA"),
+    ("No", ("censo",), "DEFINICION_INVALIDA"),
+])
+def test_z6_una_condicion_que_esconderia_el_boton_PARA_SIEMPRE_se_rechaza(cond, botones, codigo):
+    with pytest.raises(P.ErrorPlantilla) as e:
+        _con_condicion(cond, botones)
+    assert e.value.codigo == codigo
+
+
+def test_z6b_dos_datos_con_el_mismo_nombre_no_dejan_saber_cual_mirar():
+    campos = _CON_PUERTO + [{"titulo": "¿Hay puerto disponible en la caja?", "tipo": "seleccion",
+                             "opciones": ["Sí", "No"], "paso": "Contrato"}]
+    with pytest.raises(P.ErrorPlantilla) as e:
+        P.componer({"campos": campos, "botones_por_paso": {"Puerto y acceso": ["censo"]},
+                    "condiciones_de_botones": {"Puerto y acceso": {"censo": {
+                        "campo": "¿Hay puerto disponible en la caja?", "valor": "No"}}}})
+    assert e.value.codigo == "CONDICION_DATO_AMBIGUO"
+
+
+def test_z6c_un_paso_que_no_existe_se_rechaza():
+    with pytest.raises(P.ErrorPlantilla) as e:
+        P.componer({"campos": _CON_PUERTO, "condiciones_de_botones": {"Otro paso": {}}})
+    assert e.value.codigo == "PASO_INEXISTENTE"
+
+
+@pytest.mark.parametrize("romper", [
+    lambda p, cid: p.update(botones_si={"onu": {"campo": cid, "valor": "No"}}),
+    lambda p, cid: p.update(botones_si={"censo": {"campo": "inventado", "valor": "No"}}),
+    lambda p, cid: p.update(botones_si={"censo": {"campo": cid, "valor": "Quizas"}}),
+    lambda p, cid: p.update(botones_si={"censo": {"campo": ["x"], "valor": "No"}}),
+    lambda p, cid: p.update(botones_si=["censo"]),
+])
+def test_z7_el_validador_de_siempre_dice_lo_mismo_que_el_editor(romper):
+    from campo.services.validador import ValidationError as VE, validar_esquema_plantilla
+    esquema = _con_condicion({"campo": "¿Hay puerto disponible en la caja?", "valor": "No"})
+    romper(esquema["pasos"][0], esquema["campos"][0]["id"])
+    with pytest.raises(VE):
+        validar_esquema_plantilla(esquema)
+
+
 def test_z4_el_validador_de_siempre_tampoco_deja_pasar_un_boton_desconocido():
     from campo.services.validador import ValidationError as VE, validar_esquema_plantilla
     esquema = P.componer({"campos": _DOS_PASOS})

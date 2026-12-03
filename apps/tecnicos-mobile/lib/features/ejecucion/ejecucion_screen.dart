@@ -281,7 +281,14 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
   Future<void> _onFieldChanged(String clave, dynamic valor) async {
     if (_orgId == null || _profileId == null) return;
 
-    _valoresFormulario[clave] = valor;
+    //  Con setState y ANTES de guardar: un botón con «Mostrar solo si…»
+    //  (02/12/2026) tiene que aparecer al tocar la respuesta, no después de
+    //  que SQLite conteste.
+    if (mounted) {
+      setState(() => _valoresFormulario[clave] = valor);
+    } else {
+      _valoresFormulario[clave] = valor;
+    }
 
     // Persistencia atómica inmediata en SQLite
     await _fuente.guardarCampo(
@@ -1719,9 +1726,11 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     //  reportar»). Si no lo dice, donde siempre.
     final List<PasoDeEjecucion> pasos = _pasos;
     final bool botonesPorPaso = pasos.any((PasoDeEjecucion p) => p.botones.isNotEmpty);
-    final List<String> botonesDelPaso = botonesPorPaso
-        ? pasos[_pasoActual.clamp(0, pasos.length - 1)].botones
-        : const <String>[];
+    final PasoDeEjecucion? pasoConBotones =
+        botonesPorPaso ? pasos[_pasoActual.clamp(0, pasos.length - 1)] : null;
+    //  «MOSTRAR SOLO SI…» (02/12/2026): un botón con condición sale recién
+    //  cuando el técnico eligió esa respuesta. Ver `PasoDeEjecucion.muestra`.
+    bool sale(String boton) => pasoConBotones?.muestra(boton, _valoresFormulario) ?? false;
 
     final LecturaDePasos pasoActual = LecturaDePasos.de(
       EstadoTrabajo.desde(_orden?['estado']?.toString()),
@@ -1800,11 +1809,11 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                       const SizedBox(height: AppSpacing.sm),
                       _pasoEnCurso(),
                       //  Los botones de ESTE paso, al final del paso.
-                      if (botonesDelPaso.contains('contrato')) ...<Widget>[
+                      if (sale('contrato')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
                         _accesoAlContrato(),
                       ],
-                      if (botonesDelPaso.contains('reportar')) ...<Widget>[
+                      if (sale('reportar')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
                         _reportes(),
                       ],
@@ -1812,7 +1821,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                       //  configurar el equipo (el usuario, 26/11/2026).
                       //  Activar la ONU en la red, con el serial escrito en
                       //  este paso (el usuario, 26/11/2026).
-                      if (botonesDelPaso.contains('onu')) ...<Widget>[
+                      if (sale('onu')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
                         ActivarOnu(
                           ordenId: widget.ordenId,
@@ -1820,13 +1829,13 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                           api: widget.apiDeLaOnu,
                         ),
                       ],
-                      if (botonesDelPaso.contains('ip')) ...<Widget>[
+                      if (sale('ip')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
                         IpAsignada(ordenId: widget.ordenId, api: widget.apiDelContrato),
                       ],
                       //  «La caja está llena»: el censo de los precintos, en
                       //  el paso que diga la plantilla (el usuario, 02/12/2026).
-                      if (botonesDelPaso.contains('censo')) ...<Widget>[
+                      if (sale('censo')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
                         CensoDeCaja(ordenId: widget.ordenId, api: widget.apiDelCenso),
                       ],

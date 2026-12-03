@@ -30,6 +30,7 @@
   import '../supervisor-noc.css';
   import NivelesDeRespuesta from './NivelesDeRespuesta.svelte';
   import { ejemploDeCobroTv } from './cobro-tv.js';
+  import { opcionesDeCondicion, condicionDe, ponerCondicion, condicionesParaGuardar } from './condiciones.js';
   import Pestanas from '$lib/supervisor/ui/Pestanas.svelte';
   import PanelLateral from '$lib/supervisor/ui/PanelLateral.svelte';
   import { avisar } from '$lib/supervisor/ui/avisos.svelte.js';
@@ -145,16 +146,23 @@
     else l.delete(boton);
     if (l.size) borrador.botones_por_paso[paso] = [...l];
     else delete borrador.botones_por_paso[paso];
+    //  Un botón desmarcado no conserva su «Mostrar solo si…».
+    if (!si) ponerCondicion(borrador, paso, boton, '');
   }
   /** Lo que se guarda: sin las marcas de un paso que ya no existe (se renombró
    *  o se borró), que el servidor rechazaría con razón. */
   function paraGuardar(/** @type {any} */ b) {
-    if (!b?.botones_por_paso) return b;
+    if (!b?.botones_por_paso) {
+      if (!b?.condiciones_de_botones) return b;
+      const { condiciones_de_botones: _, ...resto } = b;
+      return resto;
+    }
     const existen = new Set(pasosDeLaPlantilla.map((p) => p.toLowerCase()));
     const botones = Object.fromEntries(
       Object.entries(b.botones_por_paso).filter(([p]) => existen.has(p.trim().toLowerCase()))
     );
-    return { ...b, botones_por_paso: botones };
+    const condiciones = condicionesParaGuardar(b.condiciones_de_botones, botones, pasosDeLaPlantilla);
+    return { ...b, botones_por_paso: botones, condiciones_de_botones: condiciones };
   }
 
   /** Las opciones de una selección se escriben una por renglón. */
@@ -647,6 +655,26 @@
                            onchange={(ev) => ponerBoton(paso, b.id, ev.currentTarget.checked)} />
                     {b.texto}
                   </label>
+                  <!-- «MOSTRAR SOLO SI…» (02/12/2026): el botón sale recién
+                       cuando el técnico elige esa respuesta. -->
+                  {#if tieneBoton(paso, b.id)}
+                    {@const opciones = opcionesDeCondicion(borrador.campos, paso)}
+                    {@const puesta = condicionDe(borrador, paso, b.id)}
+                    {#if opciones.length || puesta}
+                      <select class="snoc-campo" style="margin-left:22px;"
+                              aria-label={`Cuándo sale «${b.texto}» en ${paso}`}
+                              value={puesta}
+                              onchange={(ev) => ponerCondicion(borrador, paso, b.id, ev.currentTarget.value)}>
+                        <option value="">Sale siempre en este paso</option>
+                        {#each opciones as o (o.clave)}
+                          <option value={o.clave}>{o.texto}</option>
+                        {/each}
+                        {#if puesta && !opciones.some((o) => o.clave === puesta)}
+                          <option value={puesta}>Solo si «{puesta.split('␟')[0]}» es «{puesta.split('␟')[1]}» (esa pregunta o respuesta ya no existe)</option>
+                        {/if}
+                      </select>
+                    {/if}
+                  {/if}
                 {/each}
               </div>
             {/each}

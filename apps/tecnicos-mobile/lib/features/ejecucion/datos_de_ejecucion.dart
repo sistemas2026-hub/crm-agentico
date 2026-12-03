@@ -637,6 +637,35 @@ List<GrupoDeEvidencias> agruparPorPaso({
 }
 
 
+/// «Este botón sale solo si el dato [campo] vale [valor]» (02/12/2026).
+class CondicionDeBoton {
+  const CondicionDeBoton({required this.campo, required this.valor});
+
+  /// El id del dato en la plantilla: así guarda la app las respuestas.
+  final String campo;
+  final String valor;
+
+  bool seCumple(Map<String, dynamic> valores) =>
+      (valores[campo] ?? '').toString().trim().toLowerCase() ==
+      valor.trim().toLowerCase();
+
+  /// `{"censo": {"campo": "...", "valor": "No"}}`. Lo que no se entiende se
+  /// descarta CON SU BOTÓN escondido, nunca mostrándolo siempre: una
+  /// condición ilegible no vuelve el botón incondicional.
+  static Map<String, CondicionDeBoton> leer(dynamic crudo) {
+    if (crudo is! Map) return const <String, CondicionDeBoton>{};
+    return <String, CondicionDeBoton>{
+      for (final MapEntry<dynamic, dynamic> e in crudo.entries)
+        e.key.toString(): (e.value is Map &&
+                (e.value['campo'] ?? '').toString().isNotEmpty &&
+                (e.value['valor'] ?? '').toString().isNotEmpty)
+            ? CondicionDeBoton(
+                campo: e.value['campo'].toString(), valor: e.value['valor'].toString())
+            : const CondicionDeBoton(campo: '', valor: '\u0000'),
+    };
+  }
+}
+
 /// Un paso de la intervención, con lo que se registra en él.
 class PasoDeEjecucion {
   const PasoDeEjecucion({
@@ -646,12 +675,27 @@ class PasoDeEjecucion {
     required this.evidencias,
     this.descripcion = '',
     this.botones = const <String>[],
+    this.botonesSi = const <String, CondicionDeBoton>{},
   });
 
   /// Los botones que la plantilla pone en este paso: `contrato` y/o
   /// `reportar` (26/11/2026). Vacío en todos los pasos = la pantalla los
   /// pone donde siempre.
   final List<String> botones;
+
+  /// «MOSTRAR SOLO SI…» (02/12/2026). El usuario, probando el censo: «debería
+  /// salir apenas se presiona no en hay puerto disponible en la caja». Un
+  /// botón con condición sale recién cuando el técnico eligió esa respuesta.
+  /// La pregunta y la respuesta las pone cada empresa en su plantilla.
+  final Map<String, CondicionDeBoton> botonesSi;
+
+  /// Si el botón sale ahora, con lo que el técnico ya respondió. Solo
+  /// presentación: el servidor no confía en esto para nada.
+  bool muestra(String boton, Map<String, dynamic> valores) {
+    if (!botones.contains(boton)) return false;
+    final CondicionDeBoton? c = botonesSi[boton];
+    return c == null || c.seCumple(valores);
+  }
 
   /// El id del paso en la plantilla, o vacío para «Otros datos».
   final String id;
@@ -721,6 +765,7 @@ List<PasoDeEjecucion> pasosDeEjecucion({
       botones: <String>[
         for (final dynamic b in (paso['botones'] as List? ?? const <dynamic>[])) b.toString(),
       ],
+      botonesSi: CondicionDeBoton.leer(paso['botones_si']),
       campos: susCampos,
       evidencias: susFotos,
     ));
