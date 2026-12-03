@@ -341,6 +341,55 @@ texto = repr(r)
 for dato in ("HWTC0000000", "NOMBRE SECRETO", "no sale"):
     afirmar(dato not in texto, f"no sale «{dato}»", texto[:300])
 
+print("\n12. la dirección, entre los clientes de la caja (03/12/2026)")
+
+
+def _con_direccion(i: int, estado: str, direccion: str) -> list[dict]:
+    return [{"id_servicio": 400 + i, "estado": estado, "password_cpe": CAJA, "sn_onu": "",
+             "direccion": direccion}]
+
+
+PROVEEDOR.update({
+    "Z1": _con_direccion(1, "Activo", "Calle 5 # 10-20 La Candelaria"),
+    "Z2": _con_direccion(2, "Cancelado", "cl 5 no 10 34 la candelaria"),
+    "Z3": _con_direccion(3, "Activo", "Calle 5 # 10-50 Barrio La Candelaria"),
+    "Z4": _con_direccion(4, "Suspendido", "Carrera 11 # 5-12 La Candelaria"),
+    #  Cancelado y LIBRE, de otra zona: el precinto mal leido que sale libre.
+    "Z5": _con_direccion(5, "Cancelado", "Carrera 80 # 120-15 Villa del Rey"),
+})
+CON_UMBRAL = CONFIG.model_copy(deep=True)
+CON_UMBRAL.censo_de_caja.umbral_de_direccion = 0.25
+ZONA = ["Z1", "Z2", "Z3", "Z4", "Z5"]
+
+
+def direcciones(config):
+    r = C.censar(config, "rapilink", CAJA, ZONA)
+    return r, {x["precinto"]: (x.get("direccion"), x.get("similitud_de_direccion"))
+               for x in r["precintos"]}
+
+
+r, d = direcciones(CON_UMBRAL)
+afirmar(d["Z5"][0] == "no_se_parece", "la de otra zona: no_se_parece", str(d))
+afirmar(all(d[z][0] == "se_parece" for z in ("Z1", "Z2", "Z3", "Z4")), "las de la zona: se_parece",
+        str(d))
+afirmar({x["precinto"]: x["veredicto"] for x in r["precintos"]}["Z5"] == "libre",
+        "la señal llega TAMBIÉN al precinto libre, y no le cambia el veredicto")
+_, d = direcciones(CONFIG)
+afirmar(all(v[0] == "sin_dato" for v in d.values()), "sin umbral (la semilla): ningún aviso", str(d))
+afirmar(all(isinstance(v[1], float) for v in d.values()),
+        "pero la similitud se calcula igual, para medirla", str(d))
+CERO = CONFIG.model_copy(deep=True)
+CERO.censo_de_caja.umbral_de_direccion = 0
+_, d = direcciones(CERO)
+afirmar("no_se_parece" not in {v[0] for v in d.values()}, "con umbral 0 nadie «no se parece»", str(d))
+r = C.censar(CON_UMBRAL, "rapilink", CAJA, ["Z1", "Z2"])
+afirmar(all(x["direccion"] == "sin_dato" and x["similitud_de_direccion"] is None
+            for x in r["precintos"]), "con dos direcciones no se decide")
+r, _ = direcciones(CON_UMBRAL)
+texto = repr(r)
+for dato in ("Candelaria", "candelaria", "Villa del Rey", "Carrera 80"):
+    afirmar(dato not in texto, f"no sale «{dato}»", texto[:300])
+
 print()
 if fallos:
     print(f"[FALLA] {len(fallos)} comprobacion(es) no pasaron.")

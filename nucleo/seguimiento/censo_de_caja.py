@@ -201,7 +201,46 @@ def censar(config, tenant: str, caja, precintos) -> dict:
     #  como señal para el tecnico y la oficina. Libre/ocupado/revisar los
     #  decidio `clasificar` arriba y quedan como estan.
     pon_de_la_caja = _sumar_pon(config, tenant, pb, filas_de, salida)
+    _sumar_direccion(config, pb, filas_de, salida)
     return {"disponible": True, "pon_de_la_caja": pon_de_la_caja, "precintos": salida}
+
+
+SE_PARECE, NO_SE_PARECE = "se_parece", "no_se_parece"
+
+
+def _sumar_direccion(config, pb, filas_de: dict, salida: list[dict]) -> None:
+    """Pone `direccion` y `similitud_de_direccion` en cada precinto.
+
+    Entran las direcciones de TODOS los clientes de la caja, cancelados
+    incluidos: la casa de un cancelado no se mudo, y es justo el precinto
+    mal leido que sale libre el que no tiene otra señal (no tiene PON).
+    Sin umbral configurado no hay aviso, pero el numero se calcula igual:
+    es lo que se mide para elegir el umbral.
+    """
+    from nucleo.seguimiento import direcciones
+    from nucleo.seguimiento.alta_de_cliente import _del_proveedor
+
+    for x in salida:
+        x["direccion"], x["similitud_de_direccion"] = SIN_DATO, None
+    if not pb.campo_direccion:
+        return
+    dueños, textos = [], []
+    for p, filas in filas_de.items():
+        for f in filas:
+            dueños.append(p)
+            textos.append(_del_proveedor(f, pb.campo_direccion))
+    umbral = config.censo_de_caja.umbral_de_direccion
+    peor: dict[str, float] = {}
+    for p, valor in zip(dueños, direcciones.parecidos(textos)):
+        if valor is not None:
+            peor[p] = min(valor, peor.get(p, 1.0))
+    for x in salida:
+        valor = peor.get(x["precinto"])
+        if valor is None:
+            continue
+        x["similitud_de_direccion"] = round(valor, 2)
+        if umbral is not None:
+            x["direccion"] = NO_SE_PARECE if valor < umbral else SE_PARECE
 
 
 #: Cuantas ONUs se le preguntan a la red por censo (03/12/2026). El proveedor
