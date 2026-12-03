@@ -11,6 +11,7 @@ sobre que las funciones existan. Ver nucleo/seguimiento/censo_de_caja.py.
 from __future__ import annotations
 
 import copy
+import json
 import sys
 from pathlib import Path
 
@@ -315,6 +316,17 @@ afirmar(veredictos(mismos) == veredictos(mismos, config=SIN_ONU),
         "LOS VEREDICTOS SON LOS MISMOS con y sin SmartOLT, precinto por precinto")
 _, p = pones(["A1", "A2", "A3", "E1"])
 afirmar(p["E1"] == "otro_pon", "un precinto con dos clientes toma la peor señal", str(p))
+#  EN CUAL PUERTO FIGURA (03/12/2026): la oficina veia «otro puerto» sin saber
+#  cual. Es topologia de la red, como el PON de la caja; el nombre del cliente
+#  que trae SmartOLT no sale.
+r, _ = pones(["A1", "A2", "A3", "A4", "B1", "E1"])
+donde = {x["precinto"]: x.get("pon_donde_figura") for x in r["precintos"]}
+otro = {"olt": "3", "nombre_olt": "OLT-X3", "tarjeta": "2", "puerto": "7", "caja": "CTO 9"}
+afirmar(donde["B1"] == otro, "el de otro PON dice en cual figura", str(donde["B1"]))
+afirmar(donde["E1"] == otro, "con dos clientes, el PON que NO es el de la caja", str(donde["E1"]))
+afirmar(donde["A1"] is None, "el que coincide no trae otro PON", str(donde["A1"]))
+afirmar("NOMBRE SECRETO" not in json.dumps(r, ensure_ascii=False),
+        "el nombre del cliente de SmartOLT no sale en el censo")
 _, p = pones(["A1", "C1"])
 r1, _ = pones(["A1", "C1"])
 afirmar(r1["pon_de_la_caja"] is None and p["A1"] == "sin_dato",

@@ -324,6 +324,7 @@ def _sumar_pon(config, tenant: str, pb, filas_de: dict, salida: list[dict]) -> d
     con_onu = {_llano(e) for e in config.censo_de_caja.estados_con_onu} - {""}
     for x in salida:
         x["pon"] = SIN_DATO
+        x["pon_donde_figura"] = None
     if herr is None or not con_onu or not pb.campo_sn_onu:
         return None
 
@@ -380,5 +381,10 @@ def _sumar_pon(config, tenant: str, pb, filas_de: dict, salida: list[dict]) -> d
         #  La PEOR de sus filas: un precinto repetido con una en otro PON es
         #  sospechoso.
         x["pon"] = OTRO_PON if OTRO_PON in señales else (COINCIDE if señales else SIN_DATO)
+        #  EN CUAL (03/12/2026): la oficina veia «otro puerto» sin saber cual.
+        #  El primero distinto del de la caja; topologia, como el de la caja.
+        x["pon_donde_figura"] = next(
+            (dict(pon_de_sn[sn]) for sn in sns_de.get(x["precinto"], [])
+             if pon_de_sn.get(sn) is not None and _clave(pon_de_sn[sn]) != ganador), None)
     return {"olt": ganador[0], "nombre_olt": nombre_olt, "tarjeta": ganador[1],
             "puerto": ganador[2], "caja": caja}

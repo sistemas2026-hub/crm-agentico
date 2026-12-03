@@ -167,6 +167,10 @@ class LineaDeCenso(BaseModel):
     pon = models.CharField(max_length=12, blank=True, default="")
     direccion = models.CharField(max_length=12, blank=True, default="")
     similitud_de_direccion = models.FloatField(null=True, blank=True)
+    #  EN CUAL PUERTO FIGURA el de «otro PON» (03/12/2026): `{olt, nombre_olt,
+    #  tarjeta, puerto, caja}`, topologia como el PON de la caja. Solo para la
+    #  oficina: la oficina veia «otro puerto» sin saber cual.
+    pon_donde_figura = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "campo_linea_de_censo"
@@ -198,7 +202,9 @@ class LineaDeCenso(BaseModel):
                             if isinstance(pon_de_la_caja, dict) else None)
         donde = (f"Búscalo en {pon}: es el cliente de ese puerto que no "
                  "tiene precinto cargado." if pon and self.motivo == "sin_cliente" else "")
+        figura = texto_del_pon(self.pon_donde_figura) if self.pon == OTRO_PON else ""
         return {**self.para_el_tecnico(), "motivo_clave": self.motivo, "donde_buscar": donde,
+                "donde_figura": f"Figura en {figura}." if figura else "",
                 "servicios": list(self.servicios or []), "estados": list(self.estados or []),
                 "limpieza": self.limpieza,
                 "limpiada_por": nombre_de(self.limpiada_por) if self.limpiada_por else "",
@@ -313,15 +319,22 @@ def consultar(c: CensoDeCaja, precintos: list) -> None:
             #  raro no es «libre»: el motor y esto se despliegan por separado.
             pon=_señal(p.get("pon"), (COINCIDE, OTRO_PON)),
             direccion=_señal(p.get("direccion"), (SE_PARECE, NO_SE_PARECE)),
-            similitud_de_direccion=_numero_de_0_a_1(p.get("similitud_de_direccion"))))
+            similitud_de_direccion=_numero_de_0_a_1(p.get("similitud_de_direccion")),
+            pon_donde_figura=_pon_limpio(p.get("pon_donde_figura"))))
     LineaDeCenso.objects.filter(censo=c).delete()
     LineaDeCenso.objects.bulk_create(lineas)
     c.estado = CensoDeCaja.LISTO
-    pon = datos.get("pon_de_la_caja")
-    c.pon_de_la_caja = ({k: str(pon.get(k) or "")[:60] for k in
-                         ("olt", "nombre_olt", "tarjeta", "puerto", "caja")}
-                        if isinstance(pon, dict) and pon.get("olt") else None)
+    c.pon_de_la_caja = _pon_limpio(datos.get("pon_de_la_caja"))
     c.save(update_fields=["estado", "pon_de_la_caja", "updated_at"])
+
+
+def _pon_limpio(pon) -> dict | None:
+    """Solo las cinco claves de topologia, cortas; sin OLT no es un PON."""
+    if not isinstance(pon, dict) or not pon.get("olt"):
+        return None
+    #  `None` es vacio; el cero no: la tarjeta 0 existe (medido el 03/12/2026).
+    return {k: ("" if pon.get(k) is None else str(pon.get(k)))[:60]
+            for k in ("olt", "nombre_olt", "tarjeta", "puerto", "caja")}
 
 
 def _señal(valor, validas: tuple[str, ...]) -> str:
@@ -419,7 +432,19 @@ def para_la_oficina(org, limite: int = 50) -> dict:
     #  nadie limpio no puede desaparecer porque ya no esta entre los ultimos.
     pendientes = (LineaDeCenso.objects.filter(censo__org=org, limpieza=LineaDeCenso.POR_LIMPIAR)
                   .select_related("censo__orden").order_by("usada_en"))
-    return {"censos": [c.para_la_oficina() for c in censos],
+    #  LOS DE UNA ORDEN VAN JUNTOS (03/12/2026): seis «Consultar» de la
+    #  OT-575 eran seis filas iguales. Arriba el ultimo; los anteriores
+    #  adentro, enteros, porque una ficha por limpiar puede ser de uno de ellos.
+    cabezas: list[dict] = []
+    por_orden: dict = {}
+    for c in censos:
+        d = c.para_la_oficina()
+        if c.orden_id in por_orden:
+            por_orden[c.orden_id]["anteriores"].append(d)
+        else:
+            por_orden[c.orden_id] = {**d, "anteriores": []}
+            cabezas.append(por_orden[c.orden_id])
+    return {"censos": cabezas,
             "por_limpiar": [{**l.para_la_oficina(), "caja": l.censo.caja,
                              "orden_numero": l.censo.orden.numero,
                              "usada_en": l.usada_en.isoformat() if l.usada_en else None}

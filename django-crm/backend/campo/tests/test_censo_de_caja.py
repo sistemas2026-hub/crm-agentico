@@ -255,7 +255,8 @@ def test_e2_LO_POR_LIMPIAR_no_se_pierde_aunque_haya_muchos_censos(orden, user_pr
     for _ in range(3):
         _pedir_y_consultar(orden, user_profile, motor)
     d = C.para_la_oficina(org_a, limite=2)
-    assert len(d["censos"]) == 2
+    #  Los dos ultimos son de la misma orden: van juntos (03/12/2026).
+    assert len(d["censos"]) == 1 and len(d["censos"][0]["anteriores"]) == 1
     assert [p["precinto"] for p in d["por_limpiar"]] == ["9429"]
 
 
@@ -366,6 +367,44 @@ def test_g3_la_oficina_sabe_DONDE_BUSCAR_el_precinto_sin_cliente(orden, user_pro
     c = _pedir_y_consultar(orden, user_profile, motor, ["9429", "0123", "5555"])
     assert {p["precinto"]: p["donde_buscar"] for p in c.para_la_oficina()["precintos"]}["5555"] == ""
     assert c.para_el_tecnico()["pon_de_la_caja"] == ""
+
+
+OTRO = {"olt": "3", "nombre_olt": "OLT-X7", "tarjeta": "2", "puerto": "7", "caja": "CTO 9"}
+
+
+def test_g6_la_oficina_ve_EN_CUAL_PUERTO_figura_el_de_otro_PON(orden, user_profile, motor):
+    """03/12/2026, el usuario con el 2816 en pantalla: «otro puerto», pero cual."""
+    precintos = [{**CON_SEÑALES["precintos"][1], "pon_donde_figura": OTRO},
+                 #  Coincide pero el motor manda un PON: no se dice nada.
+                 {**CON_SEÑALES["precintos"][0], "pon": "coincide", "pon_donde_figura": OTRO},
+                 #  Uno a medias (sin OLT) no es un PON.
+                 {**CON_SEÑALES["precintos"][2], "pon": "otro_pon",
+                  "pon_donde_figura": {"tarjeta": "2"}}]
+    motor["respuesta"] = (200, {**CON_SEÑALES, "precintos": precintos})
+    c = _pedir_y_consultar(orden, user_profile, motor, ["0123", "9429", "5555"])
+    oficina = {p["precinto"]: p for p in c.para_la_oficina()["precintos"]}
+    assert oficina["0123"]["donde_figura"] == "Figura en OLT-X7 · tarjeta 2 · puerto 7 (CTO 9)."
+    assert oficina["9429"]["donde_figura"] == ""
+    assert oficina["5555"]["donde_figura"] == ""
+    tecnico = {p["precinto"]: p for p in c.para_el_tecnico()["precintos"]}
+    assert "donde_figura" not in tecnico["0123"] and "tarjeta 2" not in str(tecnico)
+
+
+def test_g7_los_censos_de_UNA_ORDEN_van_juntos_el_ultimo_arriba(orden, user_profile, motor, org_a):
+    """03/12/2026: seis «Consultar» de la OT-575 eran seis filas iguales."""
+    primero = _pedir_y_consultar(orden, user_profile, motor)
+    segundo = _pedir_y_consultar(orden, user_profile, motor)
+    ultimo = _pedir_y_consultar(orden, user_profile, motor)
+    otra = OrdenTrabajo.objects.create(org=org_a, numero=902, tipo_trabajo_version=orden.tipo_trabajo_version,
+                                       cliente_nombre="OTRO", revision=1,
+                                       estado_operativo=orden.estado_operativo)
+    de_otra = C.CensoDeCaja.objects.create(org=org_a, orden=otra, caja=CAJA,
+                                           estado=C.CensoDeCaja.LISTO)
+    d = C.para_la_oficina(org_a)
+    assert [c["id"] for c in d["censos"]] == [str(de_otra.id), str(ultimo.id)]
+    assert [c["id"] for c in d["censos"][1]["anteriores"]] == [str(segundo.id), str(primero.id)]
+    assert d["censos"][0]["anteriores"] == []
+    assert d["censos"][1]["anteriores"][0]["precintos"], "el anterior conserva sus líneas"
 
 
 def test_g4_el_texto_del_PON_sin_caja_ni_nombre_de_OLT():

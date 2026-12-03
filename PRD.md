@@ -2663,3 +2663,13 @@ Decisiones del usuario:
 - Que la fila de WispHub `?usuario_cpe=` traiga `sn_onu` y `direccion`. No hubo clave de WispHub en el entorno de prueba: 403. `sn_onu` tiene antecedente medido en el listado; `direccion` no. Si no vinieran, las dos señales salen `sin_dato` y los veredictos no cambian.
 - La pantalla en el teléfono y en el navegador.
 - Que la config de producción tenga la herramienta y los campos nuevos: **no se aplica sola** (CLAUDE.md §8).
+
+**Después, en producción (03/12/2026, por la tarde).** Lo que quedaba pendiente arriba ya se midió:
+- **La config está cargada.** Entró con `cli/activar_pon_del_censo.py --aplicar` (v388). `diferencias_config` ya no la marca. El humo dio 9/10 dos veces; el que cae es el fallo ya conocido del 19/10, el del prospecto al que se le verifica identidad, que no toca este catálogo.
+- **WispHub trae `sn_onu` y `direccion`, comprobado por el efecto.**
+  - Un censo real de 8 precintos en una caja sin marca dio el PON de la caja: «OLT-RAPILINKSAS_X7 · tarjeta 1 · puerto 11 (CTO 46)». El precinto puesto a propósito de otro puerto salió `otro_pon`, y el cancelado fue a la oficina.
+  - `medir_direcciones_del_censo` contó 8 líneas con dirección, y ninguna de ellas usada. Hay **muy pocas para elegir un umbral**: sigue apagado.
+- **Un hueco que solo se vio en la pantalla real.** La lectura de la configuración (`$lib/server/v2/censos.js`) copiaba solo 4 campos. Con todo cargado, la pantalla mostraba vacío «Estados con ONU», y **«Guardar» mandaba ese vacío y apagaba el PON**. Las pruebas probaban el guardado y no la lectura. Se arregló en `39c98034` con una prueba de lectura.
+- **Pedidos del usuario frente a esa pantalla:**
+  - **En cuál puerto figura.** «Otro puerto» no decía cuál. El motor manda `pon_donde_figura`: el primer PON del precinto que no es el de la caja, que es topología, igual que el de la caja. La base lo guarda (`LineaDeCenso.pon_donde_figura`), y la oficina lee «Figura en OLT… · tarjeta… · puerto… (caja)». El técnico no lo ve: su aviso ya le dice que revise la lectura.
+  - **Los censos de una orden van juntos.** Seis «Consultar» de la OT-575 eran seis filas iguales. Ahora va arriba el último y, adentro, los anteriores. Se guardan enteros, porque una ficha por limpiar puede venir de uno de ellos. Cada censo sigue siendo un registro aparte, y es a propósito: «Usar este puerto» apunta a la línea de UN censo.

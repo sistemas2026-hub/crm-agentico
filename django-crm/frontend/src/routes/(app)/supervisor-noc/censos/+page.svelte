@@ -144,29 +144,51 @@
           {#if !(data.censos ?? []).length}
             <p class="snoc-body-sm snoc-secundario">Todavía no hay censos.</p>
           {/if}
+          <!-- Los de una orden van juntos (03/12/2026): arriba el último, los
+               anteriores adentro. Seis «Consultar» eran seis filas iguales. -->
+          {#snippet tabla(/** @type {any} */ c)}
+            {#if c.pon_de_la_caja}<p class="snoc-body-sm" style="margin:8px 0 0;">{c.pon_de_la_caja}</p>{/if}
+            <table>
+              <thead><tr><th>Precinto</th><th>Veredicto</th><th>Servicio</th><th>Estado</th><th></th></tr></thead>
+              <tbody>
+                {#each c.precintos as p (p.id)}
+                  <tr>
+                    <td>{p.precinto}</td>
+                    <td><span class="veredicto {COLOR[p.veredicto] ?? ''}">{p.veredicto_etiqueta}</span>
+                      {#if p.aviso}<div class="aviso">{p.aviso}</div>{/if}
+                      {#if p.donde_figura}<div class="snoc-body-sm">{p.donde_figura}</div>{/if}
+                      {#if p.donde_buscar}<div class="snoc-body-sm">{p.donde_buscar}</div>{/if}</td>
+                    <td>{(p.servicios ?? []).join(', ') || '—'}</td>
+                    <td>{(p.estados ?? []).join(', ') || '—'}</td>
+                    <td>{p.usada ? 'Usado' : ''}{p.limpieza === 'limpiada' ? ' · limpiada' : ''}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {/snippet}
           {#each data.censos ?? [] as c (c.id)}
             <details class="snoc-recuadro censo">
               <summary>
                 <b>{c.caja}</b> · OT-{c.orden_numero} · {c.tecnico || 'técnico'} ·
                 <span class="snoc-secundario">{cuando(c.hecho_en)} · {c.estado_etiqueta}</span>
+                {#if (c.anteriores ?? []).length}
+                  <span class="snoc-secundario"> · {c.anteriores.length}
+                    {c.anteriores.length === 1 ? 'censo anterior' : 'censos anteriores'}</span>
+                {/if}
               </summary>
-              {#if c.pon_de_la_caja}<p class="snoc-body-sm" style="margin:8px 0 0;">{c.pon_de_la_caja}</p>{/if}
-              <table>
-                <thead><tr><th>Precinto</th><th>Veredicto</th><th>Servicio</th><th>Estado</th><th></th></tr></thead>
-                <tbody>
-                  {#each c.precintos as p (p.id)}
-                    <tr>
-                      <td>{p.precinto}</td>
-                      <td><span class="veredicto {COLOR[p.veredicto] ?? ''}">{p.veredicto_etiqueta}</span>
-                        {#if p.aviso}<div class="aviso">{p.aviso}</div>{/if}
-                        {#if p.donde_buscar}<div class="snoc-body-sm">{p.donde_buscar}</div>{/if}</td>
-                      <td>{(p.servicios ?? []).join(', ') || '—'}</td>
-                      <td>{(p.estados ?? []).join(', ') || '—'}</td>
-                      <td>{p.usada ? 'Usado' : ''}{p.limpieza === 'limpiada' ? ' · limpiada' : ''}</td>
-                    </tr>
+              {@render tabla(c)}
+              {#if (c.anteriores ?? []).length}
+                <details class="anteriores">
+                  <summary class="snoc-body-sm">Censos anteriores de esta orden ({c.anteriores.length})</summary>
+                  {#each c.anteriores as a (a.id)}
+                    <div class="anterior">
+                      <p class="snoc-body-sm" style="margin:10px 0 0;"><b>{a.caja}</b> ·
+                        <span class="snoc-secundario">{cuando(a.hecho_en)} · {a.estado_etiqueta}</span></p>
+                      {@render tabla(a)}
+                    </div>
                   {/each}
-                </tbody>
-              </table>
+                </details>
+              {/if}
             </details>
           {/each}
         </section>
@@ -181,6 +203,8 @@
   .lista li { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap;
     padding: 9px 0; border-top: 1px solid var(--v2-line); }
   .censo summary { cursor: pointer; }
+  .anteriores { margin-top: 12px; padding-top: 8px; border-top: 1px dashed var(--v2-line); }
+  .anterior { opacity: .85; }
   table { width: 100%; border-collapse: collapse; font-size: .85rem; margin-top: 8px; }
   th { text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--v2-slate);
     padding: 6px 8px; border-bottom: 1px solid var(--v2-line); }
