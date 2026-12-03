@@ -70,9 +70,32 @@ evaluacion/                sets dorados por tenant (<slug>.casos.yaml)
 tests/                     incluye la guarda del núcleo
 
 django-crm/                LA PLATAFORMA — CRM (BottleCRM/Django-CRM)
-  backend/                 Django + DRF
-  frontend/                SvelteKit — incluye /agentes, /asistente,
-                            /simulador-whatsapp (hablan con nucleo/canales/api.py)
+  backend/                 Django + DRF. Las apps vendorizadas (common, accounts,
+                            cases, contacts, leads, opportunity, tasks, invoices,
+                            orders, business_hours, macros) se dejaron como venían.
+                            Las tres NUESTRAS están marcadas como tales en
+                            crm/settings.py::INSTALLED_APPS:
+    campo/                 OPERACIÓN DE CAMPO Y CUADRILLAS — 414 archivos y 74
+                            migraciones: casi el triple que todo nucleo/, que son
+                            145. La orden de trabajo, el día publicado,
+                            el reparto, el cierre y su revisión, el contrato de
+                            servicio, el inventario, el dinero y las fotos
+      services/            lo que no es vista ni modelo (30): despacho · validador
+                            · coincidencia · catálogo · idempotencia · transiciones
+                            · alta y cierre en el ISP · inventario · mediciones ·
+                            marca de agua · storage · push_fcm · telemetría
+      tests/               199 archivos — es donde se mide este módulo
+      migrations/ management/ templates/
+    operaciones/           M02 actividades · M03 programación · M09 Supervisor NOC
+                            IA — 211 archivos, 29 migraciones. Comparte Org,
+                            Profile, Case y OrdenTrabajo con campo/, no los duplica
+    solicitudes/           el formulario de contratación — 28 archivos
+  frontend/                SvelteKit — 36 carpetas bajo routes/(app)/. Quince le
+                            hablan a nucleo/canales/api.py (/agentes, /asistente,
+                            /simulador-whatsapp, /centro-mando, /conversaciones,
+                            /clientes, /conectores, /consumo, /habilidades,
+                            /manual, /tickets, /configuracion-guiada, /documents,
+                            /settings, /team); las demás, al backend de Django
 ```
 
 *Este mapa listaba **9** submódulos y los reales son **15** (medido el
@@ -80,6 +103,20 @@ django-crm/                LA PLATAFORMA — CRM (BottleCRM/Django-CRM)
 `habilidades/`, `programador/`, `conectores/` y `facturacion/` — seis piezas
 que crecieron sin que el mapa las siguiera. `SPEC/CONTEXTO_PROYECTO.md` decía
 11, también viejo. Si volvés a encontrar una diferencia, el árbol manda.*
+
+*Y volvió a pasar, más grande: hasta el **02/12/2026** este mapa resumía todo
+`django-crm/backend/` en «Django + DRF» y el frontend en tres rutas. Lo real son
+**tres apps propias** —`campo/` (414 archivos, 74 migraciones), `operaciones/`
+(211, 29) y `solicitudes/` (28, 6)— y **36** carpetas de ruta, de las que **15**
+hablan con el motor. Solo `campo/` tiene casi el triple de archivos que todo
+`nucleo/` (145), que es lo único que este mapa detallaba en serio.
+Es decir: el módulo donde vive la operación de campo
+—órdenes, contrato, cierre, inspección visual de fotos— no estaba en el mapa, y
+una sesión que leyera solo este archivo antes de construir no lo encontraría.
+Pasó: el 02/12 se escribió una comparación de la cédula del contrato que el PRD
+§8.35 ya resolvía desde el 13/11, y se descartó el commit. Medido con
+`git ls-tree -r --name-only origin/fix/integracion-wisphub -- django-crm/backend/<app>/`
+y `git grep -l -E 'PRIVATE_ASISTENTE|motor:5000|/api/asistente'` sobre las rutas.*
 
 **`tenants/` no contiene código a propósito.** El validador vive en `nucleo/config/schema.py`: la configuración es dato, y lo que la interpreta es motor.
 
