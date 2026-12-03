@@ -470,6 +470,67 @@ def anotar_conteo(conteo, *, material, cantidad, motivo=""):
 
 
 @transaction.atomic
+def anotar_lote(conteo, lineas):
+    """La planilla entera de una vez (02/12/2026).
+
+    Contar una bodega es recorrerla con la lista en la mano: son quince o
+    veinte materiales, y anotarlos de a uno --una llamada, una recarga y un
+    formulario vacío por material-- es lo que hacía que nadie contara.
+
+    `lineas` es una lista de `{"material", "cantidad", "motivo"}`. Una cantidad
+    `None` QUITA lo anotado de ese material: alguien escribió un número, se dio
+    cuenta de que era otro estante y borró la casilla. Todo o nada: una línea
+    con una cantidad negativa no deja guardadas las anteriores a medias.
+
+    Devuelve `(anotadas, quitadas)`.
+    """
+    if conteo.estado != ConteoFisico.BORRADOR:
+        raise ConteoInvalido(
+            "Este conteo esta cerrado: sus numeros ya produjeron ajustes y "
+            "cambiarlos ahora reescribiria la historia. Abri uno nuevo."
+        )
+    anotadas = quitadas = 0
+    for l in lineas:
+        material = l["material"]
+        cantidad = l.get("cantidad")
+        if cantidad is None:
+            quitadas += LineaDeConteo.objects.filter(
+                conteo=conteo, material=material
+            ).delete()[0]
+            continue
+        cantidad = Decimal(str(cantidad))
+        if cantidad < CERO:
+            raise ConteoInvalido(
+                f"'{material.nombre}': lo contado no puede ser negativo. Si no "
+                f"hay ninguno, es 0."
+            )
+        anotar_conteo(conteo, material=material, cantidad=cantidad,
+                      motivo=(l.get("motivo") or "").strip())
+        anotadas += 1
+    return anotadas, quitadas
+
+
+@transaction.atomic
+def descartar_conteo(conteo):
+    """Tira un borrador entero (02/12/2026).
+
+    El mensaje de `abrir_conteo` decía «cerralo o descartalo» y no había cómo
+    descartar: un conteo abierto por error trababa esa ubicación para siempre,
+    o obligaba a cerrarlo y escribir ajustes que nadie quería.
+
+    Solo un BORRADOR: todavía no escribió nada en el libro, así que borrarlo no
+    pierde ningún hecho. Uno cerrado ya produjo ajustes y es historia.
+    """
+    if conteo.estado != ConteoFisico.BORRADOR:
+        raise ConteoInvalido(
+            "Un conteo cerrado no se descarta: ya escribio sus ajustes en el "
+            "libro. Si estaba mal, abri un conteo nuevo de esa ubicacion."
+        )
+    conteo.lineas.all().delete()
+    conteo.delete()
+
+
+@transaction.atomic
 def cerrar_conteo(conteo, *, profile=None):
     """Congela las diferencias y escribe un AJUSTE por cada una.
 

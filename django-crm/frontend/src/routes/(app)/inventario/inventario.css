@@ -205,6 +205,8 @@
 .inv .focus\:bg-surface-bright:focus { background-color: var(--inv-surface-bright); }
 .inv .focus\:bg-surface-container-lowest:focus { background-color: var(--inv-surface-container-lowest); }
 .inv .focus\:ring-error:focus { --tw-ring-color: var(--inv-error); }
+/* La casilla del conteo con algo que no es una cantidad (02/12/2026). */
+.inv .ring-error { --tw-ring-color: var(--inv-error); }
 .inv .focus\:ring-primary:focus { --tw-ring-color: var(--inv-primary); }
 .inv .focus\:ring-primary\/20:focus { --tw-ring-color: color-mix(in srgb, var(--inv-primary) 20%, transparent); }
 .inv .font-body-md { font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }

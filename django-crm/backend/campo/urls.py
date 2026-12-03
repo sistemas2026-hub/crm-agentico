@@ -219,6 +219,7 @@ urlpatterns = [
     path("inventario/reservas/plazo/", inventario_operacion_views.PlazoDeReservasView.as_view(), name="inv_reservas_plazo"),
     path("inventario/traslados/", inventario_operacion_views.TrasladosView.as_view(), name="inv_traslados"),
     path("inventario/conteos/", inventario_operacion_views.ConteosView.as_view(), name="inv_conteos"),
+    path("inventario/conteos/<uid:pk>/", inventario_operacion_views.ConteoDetalleView.as_view(), name="inv_conteo_detalle"),
     path("inventario/conteos/<uid:pk>/anotar/", inventario_operacion_views.AnotarConteoView.as_view(), name="inv_conteo_anotar"),
     path("inventario/conteos/<uid:pk>/cerrar/", inventario_operacion_views.CerrarConteoView.as_view(), name="inv_conteo_cerrar"),
     # Fase 3: proveedores, compras y valorizacion.

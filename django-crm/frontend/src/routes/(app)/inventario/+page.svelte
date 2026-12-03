@@ -282,6 +282,8 @@
         {:else if pestana === 'conteo'}
           <ConteoFisico
             conteos={data.conteos}
+            conteo={data.conteo}
+            {existencias}
             {materiales}
             {internas}
             {ubicacionElegida}

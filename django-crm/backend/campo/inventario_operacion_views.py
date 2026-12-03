@@ -22,6 +22,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
+from django.db.models import Count, Q
 from django.http import Http404
 from rest_framework import status
 from rest_framework.response import Response
@@ -290,14 +291,29 @@ class ConteosView(APIView):
     def get(self, request):
         org = request.profile.org
         filas = []
-        for c in ConteoFisico.objects.filter(org=org).select_related("ubicacion"):
+        #  Una consulta y no una por conteo (02/12/2026): `c.lineas.count()`
+        #  dentro del bucle eran N viajes más para una lista que crece sola.
+        conteos = (
+            ConteoFisico.objects.filter(org=org)
+            .select_related("ubicacion", "contado_por__user")
+            .annotate(
+                n_lineas=Count("lineas"),
+                n_ajustes=Count("lineas", filter=Q(lineas__ajuste__isnull=False)),
+            )
+        )
+        for c in conteos:
             filas.append({
                 "id": str(c.id),
                 "ubicacion": c.ubicacion.nombre,
+                # El id, para que la pantalla sepa cuál es el conteo abierto de
+                # la ubicación elegida sin comparar nombres.
+                "ubicacion_id": str(c.ubicacion_id),
                 "estado": c.estado,
                 "iniciado_en": c.iniciado_en.isoformat(),
                 "cerrado_en": c.cerrado_en.isoformat() if c.cerrado_en else None,
-                "lineas": c.lineas.count(),
+                "contado_por": inv.nombre_de(c.contado_por) if c.contado_por else "",
+                "lineas": c.n_lineas,
+                "ajustes": c.n_ajustes,
             })
         return Response({"conteos": filas})
 
@@ -330,6 +346,8 @@ class AnotarConteoView(APIView):
         conteo = ConteoFisico.objects.filter(org=org, id=pk).first()
         if conteo is None:
             raise Http404("Ese conteo no existe en esta empresa.")
+        if "lineas" in request.data:
+            return self._lote(org, conteo, request.data.get("lineas"))
         try:
             material = _material(org, request.data.get("material"))
             cantidad = Decimal(str(request.data.get("cantidad") or 0))
@@ -343,6 +361,107 @@ class AnotarConteoView(APIView):
         except op.ConteoInvalido as e:
             return Response({"detail": str(e)}, status=status.HTTP_409_CONFLICT)
         return Response({"ok": True}, status=status.HTTP_201_CREATED)
+
+    def _lote(self, org, conteo, crudas):
+        """La planilla entera (02/12/2026). Ver `op.anotar_lote`.
+
+        Una casilla vacía (`cantidad` ausente, `null` o "") quita lo anotado de
+        ese material. Un texto que no es número es 400 y no se guarda nada.
+        """
+        if not isinstance(crudas, list):
+            return Response({"detail": "`lineas` tiene que ser una lista."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        lineas = []
+        try:
+            for c in crudas:
+                crudo = c.get("cantidad")
+                cantidad = (
+                    None if crudo is None or str(crudo).strip() == ""
+                    else Decimal(str(crudo).strip())
+                )
+                if cantidad is not None and not cantidad.is_finite():
+                    raise ValueError("no finito")
+                lineas.append({
+                    "material": _material(org, c.get("material")),
+                    "cantidad": cantidad,
+                    "motivo": c.get("motivo") or "",
+                })
+        except (ValueError, InvalidOperation, AttributeError):
+            return Response(
+                {"detail": "Hay una cantidad que no es un número."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            anotadas, quitadas = op.anotar_lote(conteo, lineas)
+        except op.ConteoInvalido as e:
+            return Response({"detail": str(e)}, status=status.HTTP_409_CONFLICT)
+        return Response({"anotadas": anotadas, "quitadas": quitadas},
+                        status=status.HTTP_201_CREATED)
+
+
+class ConteoDetalleView(APIView):
+    """``GET`` un conteo con sus líneas · ``DELETE`` descartar un borrador.
+
+    Antes del 02/12/2026 la API decía CUÁNTAS líneas tenía un conteo y no
+    cuáles: lo anotado en un borrador no se podía releer, y lo de un conteo
+    cerrado se veía una sola vez, en la respuesta del cierre.
+    """
+
+    permission_classes = [IsCampoAuthenticated]
+
+    def _conteo(self, request, pk):
+        c = (
+            ConteoFisico.objects.filter(org=request.profile.org, id=pk)
+            .select_related("ubicacion", "contado_por__user")
+            .first()
+        )
+        if c is None:
+            raise Http404("Ese conteo no existe en esta empresa.")
+        return c
+
+    def get(self, request, pk):
+        c = self._conteo(request, pk)
+        lineas = []
+        for l in c.lineas.select_related("material").order_by("material__nombre"):
+            m = l.material
+            # Lo que decía el sistema existe solo desde el cierre: se congela
+            # ahí. En un borrador la pantalla compara con la existencia de hoy.
+            dice = l.existencia_sistema
+            lineas.append({
+                "material": m.codigo,
+                "nombre": m.nombre,
+                "unidad": m.unidad,
+                "clase": m.clase,
+                "contado": str(l.cantidad_contada.quantize(inv.PRECISION)),
+                "segun_sistema": (
+                    str(dice.quantize(inv.PRECISION)) if dice is not None else None
+                ),
+                "diferencia": (
+                    str((l.cantidad_contada - dice).quantize(inv.PRECISION))
+                    if dice is not None else None
+                ),
+                "ajuste": str(l.ajuste_id) if l.ajuste_id else None,
+                "motivo": l.motivo,
+            })
+        return Response({
+            "id": str(c.id),
+            "ubicacion": c.ubicacion.nombre,
+            "ubicacion_id": str(c.ubicacion_id),
+            "estado": c.estado,
+            "iniciado_en": c.iniciado_en.isoformat(),
+            "cerrado_en": c.cerrado_en.isoformat() if c.cerrado_en else None,
+            "contado_por": inv.nombre_de(c.contado_por) if c.contado_por else "",
+            "lineas": lineas,
+        })
+
+    def delete(self, request, pk):
+        _exigir_inventario(request)
+        c = self._conteo(request, pk)
+        try:
+            op.descartar_conteo(c)
+        except op.ConteoInvalido as e:
+            return Response({"detail": str(e)}, status=status.HTTP_409_CONFLICT)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class CerrarConteoView(APIView):

@@ -297,6 +297,33 @@ export async function anotarConteo(ctx, id, cuerpo) {
     { method: 'POST', body: cuerpo }, ctx);
 }
 
+/**
+ * Un conteo con sus líneas (02/12/2026): antes solo se sabía cuántas tenía.
+ * @param {{cookies: any}} ctx @param {string} id
+ */
+export async function leerConteo(ctx, id) {
+  try {
+    return { conteo: await apiRequest(`/campo/inventario/conteos/${id}/`, {}, ctx), error: false };
+  } catch {
+    return { conteo: null, error: true };
+  }
+}
+
+/**
+ * La planilla entera de una vez. Una `cantidad` null quita lo anotado.
+ * @param {{cookies: any}} ctx @param {string} id
+ * @param {{material: string, cantidad: string|null, motivo: string}[]} lineas
+ */
+export async function anotarConteoEnLote(ctx, id, lineas) {
+  return apiRequest(`/campo/inventario/conteos/${id}/anotar/`,
+    { method: 'POST', body: { lineas } }, ctx);
+}
+
+/** Tira un borrador: no escribió nada en el libro. @param {{cookies: any}} ctx @param {string} id */
+export async function descartarConteo(ctx, id) {
+  return apiRequest(`/campo/inventario/conteos/${id}/`, { method: 'DELETE' }, ctx);
+}
+
 /** @param {{cookies: any}} ctx @param {string} id */
 export async function cerrarConteo(ctx, id) {
   return apiRequest(`/campo/inventario/conteos/${id}/cerrar/`,

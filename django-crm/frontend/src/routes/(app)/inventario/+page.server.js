@@ -1,4 +1,4 @@
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import { mensajeDeError } from '$lib/server/v2/mensaje-de-error.js';
 import {
   leerExistencias,
@@ -18,8 +18,10 @@ import {
   ponerPlazoReservas,
   trasladar,
   leerConteos,
+  leerConteo,
   abrirConteo,
-  anotarConteo,
+  anotarConteoEnLote,
+  descartarConteo,
   cerrarConteo,
   // Fase 3
   leerProveedores,
@@ -111,9 +113,24 @@ export async function load({ url, cookies }) {
     extra.catalogo = m.materiales;
     extra.errorExtra = m.error;
   } else if (ver === 'conteo') {
-    const conteos = await leerConteos(ctx);
+    // El conteo que se muestra: el pedido por link (`?conteo=`, uno cerrado del
+    // historial o uno abierto de otra ubicación), o si no el abierto de la
+    // ubicación elegida. Con `?conteo=` las dos lecturas van en paralelo.
+    const pedido = (url.searchParams.get('conteo') ?? '').trim();
+    const [conteos, delPedido] = await Promise.all([
+      leerConteos(ctx),
+      pedido ? leerConteo(ctx, pedido) : Promise.resolve(null),
+    ]);
     extra.conteos = conteos.conteos;
-    extra.errorExtra = conteos.error;
+    let detalle = delPedido;
+    if (!pedido) {
+      const abierto = conteos.conteos.find(
+        (c) => c.estado === 'borrador' && c.ubicacion_id === elegida
+      );
+      if (abierto) detalle = await leerConteo(ctx, abierto.id);
+    }
+    extra.conteo = detalle?.conteo ?? null;
+    extra.errorExtra = conteos.error || Boolean(detalle?.error);
   } else if (ver === 'compras') {
     const [provs, val] = await Promise.all([
       leerProveedores(ctx),
@@ -476,40 +493,55 @@ export const actions = {
   abrirConteo: async ({ request, cookies }) => {
     const f = await request.formData();
     try {
-      const r = await abrirConteo({ cookies }, String(f.get('ubicacion')));
-      return { hecho: 'Conteo abierto. Anotá lo que vayas contando.', conteo: r?.id };
+      await abrirConteo({ cookies }, String(f.get('ubicacion')));
+    } catch (e) {
+      return fail(409, { error: mensajeDe(e) });
+    }
+    // A la planilla de esa ubicación: la carga la encuentra como el abierto.
+    redirect(303, `?ver=conteo&ubicacion=${encodeURIComponent(String(f.get('ubicacion')))}`);
+  },
+
+  /** La planilla entera, sin cerrar (02/12/2026). */
+  guardarConteo: async ({ request, cookies }) => {
+    const f = await request.formData();
+    try {
+      const lineas = JSON.parse(String(f.get('lineas') ?? '[]'));
+      if (!lineas.length) return { hecho: 'No había nada nuevo que guardar.' };
+      const r = await anotarConteoEnLote({ cookies }, String(f.get('conteo')), lineas);
+      return { hecho: `Guardado: ${r?.anotadas ?? 0} material(es) contados${r?.quitadas ? `, ${r.quitadas} quitado(s)` : ''}.` };
     } catch (e) {
       return fail(409, { error: mensajeDe(e) });
     }
   },
 
-  anotarConteo: async ({ request, cookies }) => {
+  /** Tira un borrador: todavía no escribió nada en el libro. */
+  descartarConteo: async ({ request, cookies }) => {
     const f = await request.formData();
     try {
-      await anotarConteo({ cookies }, String(f.get('conteo')), {
-        material: f.get('material'),
-        cantidad: f.get('cantidad'),
-        motivo: f.get('motivo') ?? '',
-      });
-      return { hecho: 'Anotado.', conteo: String(f.get('conteo')) };
+      await descartarConteo({ cookies }, String(f.get('conteo')));
     } catch (e) {
       return fail(409, { error: mensajeDe(e) });
     }
+    redirect(303, `?ver=conteo&ubicacion=${encodeURIComponent(String(f.get('ubicacion') ?? ''))}`);
   },
+
 
   cerrarConteo: async ({ request, cookies }) => {
     const f = await request.formData();
+    const id = String(f.get('conteo'));
     try {
-      const r = await cerrarConteo({ cookies }, String(f.get('conteo')));
-      return {
-        hecho: `Conteo cerrado. ${r?.ajustes ?? 0} ajuste(s) escritos.`,
-        // Las líneas viajan enteras, las que cuadraron incluidas: un conteo que
-        // solo muestra diferencias no deja ver cuánto se revisó.
-        lineasConteo: r?.lineas ?? [],
-      };
+      // Lo que está en la planilla y no se guardó viaja con el cierre: cerrar
+      // sin guardar antes no puede perder lo que se acaba de escribir.
+      const lineas = JSON.parse(String(f.get('lineas') ?? '[]'));
+      if (lineas.length) await anotarConteoEnLote({ cookies }, id, lineas);
+      await cerrarConteo({ cookies }, id);
     } catch (e) {
       return fail(409, { error: mensajeDe(e) });
     }
+    // Al resultado guardado (02/12/2026): se puede volver a abrir desde el
+    // historial, y no solo verse una vez en la respuesta del cierre. Fuera del
+    // `try`: `redirect` se lanza, y el `catch` lo convertiría en error.
+    redirect(303, `?ver=conteo&conteo=${encodeURIComponent(id)}&ubicacion=${encodeURIComponent(String(f.get('ubicacion') ?? ''))}`);
   },
 
   // --- Fase 3 -------------------------------------------------------------
