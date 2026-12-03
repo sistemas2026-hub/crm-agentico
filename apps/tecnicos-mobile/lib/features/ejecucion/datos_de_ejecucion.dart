@@ -682,17 +682,20 @@ class CondicionDeBoton {
   //  Un `for` y no `firstWhere(orElse: () => null)`: si la lista llega
   //  tipada (`List<Map<String, dynamic>>`), ese `orElse` revienta en tiempo
   //  de ejecucion. Lo encontro la prueba de la pantalla, no la unitaria.
-  Map<dynamic, dynamic>? campo;
+  //  Las opciones las lee el lector UNICO del esquema
+  //  (`CampoDelFormulario.desdeEsquema`): lo exige arquitectura_esquema_test.
+  CampoDelFormulario? campo;
   for (final dynamic x in campos) {
-    if (x is Map && (x['id'] ?? '').toString() == c.campo) {
-      campo = x;
+    if (x is! Map) continue;
+    final CampoDelFormulario leido = CampoDelFormulario.desdeEsquema(
+        Map<String, dynamic>.from(x), const <String, dynamic>{});
+    if (leido.id == c.campo) {
+      campo = leido;
       break;
     }
   }
   if (campo == null) return null;
-  final dynamic reglas = campo['reglas'];
-  final List<dynamic> opciones =
-      ((reglas is Map ? reglas['options'] : null) ?? campo['opciones'] ?? const <dynamic>[]) as List<dynamic>;
+  final List<String> opciones = campo.opciones;
   String llano(Object? o) => (o ?? '').toString().trim().toLowerCase();
   if (opciones.length != 2) return null;
   final List<String> otras = <String>[
