@@ -403,6 +403,11 @@ class _EstadoCensoDeCajaPantalla extends State<CensoDeCajaPantalla> {
         if (resultado.isNotEmpty) ...<Widget>[
           const SizedBox(height: AppSpacing.md),
           Text('Caja ${_censo?['caja'] ?? ''}', style: AppTypography.tituloChico),
+          //  En qué puerto PON está la caja (03/12/2026): lo saca el
+          //  servidor de los clientes activos y suspendidos.
+          if ((_censo?['pon_de_la_caja'] ?? '').toString().isNotEmpty)
+            Text(_censo!['pon_de_la_caja'].toString(),
+                style: AppTypography.cuerpoChico.copyWith(color: AppColors.onSurfaceVariant)),
           for (final Map<String, dynamic> p in resultado)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
@@ -415,6 +420,11 @@ class _EstadoCensoDeCajaPantalla extends State<CensoDeCajaPantalla> {
                         style: AppTypography.etiquetaGrande),
                     Text(p['motivo'].toString(),
                         style: AppTypography.cuerpoChico.copyWith(color: AppColors.onSurfaceVariant)),
+                    //  El precinto que no cuadra (03/12/2026): otro PON, u
+                    //  otra zona. Avisa; el veredicto no cambia.
+                    if ((p['aviso'] ?? '').toString().isNotEmpty)
+                      Text(p['aviso'].toString(),
+                          style: AppTypography.cuerpoChico.copyWith(color: AppColors.precaucion)),
                     if (p['usada'] == true)
                       Text('Usaste este puerto.',
                           style: AppTypography.cuerpoChico.copyWith(color: AppColors.secondary)),

@@ -20,12 +20,14 @@ class _ApiFalsa extends ApiDelCenso {
 
   static const Map<String, dynamic> _listo = <String, dynamic>{
     'id': 'c1', 'caja': 'CTO 2', 'estado': 'listo', 'estado_etiqueta': 'Listo',
+    'pon_de_la_caja': 'Puerto PON de la caja: OLT-X7 · tarjeta 1 · puerto 3',
     'precintos': <Map<String, dynamic>>[
       <String, dynamic>{'id': 'l1', 'precinto': '9429', 'veredicto': 'libre',
         'veredicto_etiqueta': 'Libre', 'motivo': 'Es de un cliente cancelado: puedes usar este puerto.',
-        'usada': false},
+        'aviso': '', 'usada': false},
       <String, dynamic>{'id': 'l2', 'precinto': '0123', 'veredicto': 'ocupado',
         'veredicto_etiqueta': 'Ocupado', 'motivo': 'Es de un cliente con servicio: no lo toques.',
+        'aviso': 'Este precinto figura en otro puerto de la OLT: revisa que esté bien leído.',
         'usada': false},
       <String, dynamic>{'id': 'l3', 'precinto': '7777', 'veredicto': 'revisar',
         'veredicto_etiqueta': 'Lo revisa la oficina', 'motivo': 'Lo revisa la oficina.', 'usada': false},
@@ -88,6 +90,18 @@ void main() {
     expect(find.text('Precinto 0123 · Ocupado'), findsOneWidget);
     expect(find.text('Precinto 7777 · Lo revisa la oficina'), findsOneWidget);
     expect(find.text('Usar este puerto'), findsOneWidget, reason: 'solo el libre se puede usar');
+  });
+
+  testWidgets('EL PON DE LA CAJA y el AVISO del precinto que no cuadra (03/12/2026)',
+      (WidgetTester t) async {
+    final _ApiFalsa api = _ApiFalsa();
+    await t.pumpWidget(_app(CensoDeCajaPantalla(ordenId: 'ot-1', api: api, espera: Duration.zero)));
+    await _anotar(t);
+    await t.tap(find.text('Consultar los precintos'));
+    await t.pumpAndSettle();
+    expect(find.text('Puerto PON de la caja: OLT-X7 · tarjeta 1 · puerto 3'), findsOneWidget);
+    expect(find.text('Este precinto figura en otro puerto de la OLT: revisa que esté bien leído.'),
+        findsOneWidget, reason: 'solo en el precinto que lo trae; un aviso vacío no se dibuja');
   });
 
   testWidgets('USAR un puerto libre, y después no ofrece otro', (WidgetTester t) async {
