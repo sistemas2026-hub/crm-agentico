@@ -2673,3 +2673,8 @@ Decisiones del usuario:
 - **Pedidos del usuario frente a esa pantalla:**
   - **En cuál puerto figura.** «Otro puerto» no decía cuál. El motor manda `pon_donde_figura`: el primer PON del precinto que no es el de la caja, que es topología, igual que el de la caja. La base lo guarda (`LineaDeCenso.pon_donde_figura`), y la oficina lee «Figura en OLT… · tarjeta… · puerto… (caja)». El técnico no lo ve: su aviso ya le dice que revise la lectura.
   - **Los censos de una orden van juntos.** Seis «Consultar» de la OT-575 eran seis filas iguales. Ahora va arriba el último y, adentro, los anteriores. Se guardan enteros, porque una ficha por limpiar puede venir de uno de ellos. Cada censo sigue siendo un registro aparte, y es a propósito: «Usar este puerto» apunta a la línea de UN censo.
+  - **La columna «Cliente».** El usuario pidió «otra columna que aparezca el nombre del cliente». **Esto cambió a propósito una regla escrita en una prueba**: el nombre no salía del motor. Ahora sale, pero solo en `nombres` y solo si la empresa declara `campo_nombre`. Va hacia la plataforma y de ahí a la pantalla de la oficina, que pide rol de gestión. Nunca al teléfono, al log ni al modelo.
+    - El `revisor-de-pii` no encontró fugas. Marcó dos cosas, y las dos se arreglaron:
+      - `anonimizar_campo` no borraba esos nombres de una copia local;
+      - `campo_nombre` mal puesto mostraría una credencial. Ahora el esquema rechaza nombres de campo de clave, documento o token, y un valor que no es texto sale vacío.
+    - **Pendiente, anterior a este cambio:** `/interno/*` exige token solo si `MOTOR_SERVICE_TOKEN` está puesto, y ahora devuelve nombres. No se verificó en producción.

@@ -12,7 +12,8 @@ entero y se llevaria lo que solo vive en la base. Esto, por `editor._editar`
 SOLO lo que falta, copiado de la semilla del repo:
 
   - la herramienta `leer_pon_de_onu`, si no esta;
-  - `campo_sn_onu` y `campo_direccion` en la busqueda por precinto, si no estan;
+  - `campo_sn_onu`, `campo_direccion` y `campo_nombre` en la busqueda por
+    precinto, si no estan;
   - `estados_con_onu` en `censo_de_caja`, si no esta. Si ya esta NO se pisa: la
     pudo cambiar la oficina desde la pantalla. El umbral de direccion no se
     toca: sale apagado y se elige midiendo (medir_direcciones_del_censo).
@@ -33,7 +34,9 @@ if sys.stdout.encoding != "utf-8":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 HERRAMIENTA = "leer_pon_de_onu"
-CAMPOS_DE_LA_FILA = ("campo_sn_onu", "campo_direccion")
+#: `campo_nombre` llego despues (03/12/2026, la columna del cliente en la
+#: pantalla de censos): correrlo otra vez sobre la v388 agrega solo ese.
+CAMPOS_DE_LA_FILA = ("campo_sn_onu", "campo_direccion", "campo_nombre")
 
 
 class _Simulacro(Exception):

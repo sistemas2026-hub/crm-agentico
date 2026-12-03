@@ -407,6 +407,23 @@ def test_g7_los_censos_de_UNA_ORDEN_van_juntos_el_ultimo_arriba(orden, user_prof
     assert d["censos"][1]["anteriores"][0]["precintos"], "el anterior conserva sus líneas"
 
 
+def test_g8_la_oficina_ve_el_NOMBRE_del_cliente_y_el_tecnico_NO(orden, user_profile, motor,
+                                                                admin_client):
+    """03/12/2026, el usuario: «otra columna que aparezca el nombre del cliente»."""
+    con_nombre = {"disponible": True, "precintos": [
+        {**RESPUESTA["precintos"][0], "nombres": ["  JUAN   PEREZ ", "x" * 300]},
+        {**RESPUESTA["precintos"][1]},          # un motor viejo no manda nombres
+        {**RESPUESTA["precintos"][2], "nombres": "no es una lista"}]}
+    motor["respuesta"] = (200, con_nombre)
+    c = _pedir_y_consultar(orden, user_profile, motor)
+    oficina = {p["precinto"]: p for p in c.para_la_oficina()["precintos"]}
+    assert oficina["9429"]["nombres"] == ["JUAN PEREZ", "x" * 120]
+    assert oficina["0123"]["nombres"] == [] and oficina["7777"]["nombres"] == []
+    assert "PEREZ" not in str(c.para_el_tecnico()), "el nombre no va al teléfono"
+    r = admin_client.get("/api/campo/censos-de-caja/").json()
+    assert r["censos"][0]["precintos"][0]["nombres"] == ["JUAN PEREZ"] + ["x" * 120]
+
+
 def test_g4_el_texto_del_PON_sin_caja_ni_nombre_de_OLT():
     assert C.texto_del_pon(None) == ""
     assert C.texto_del_pon({"olt": "3", "nombre_olt": "", "tarjeta": "1", "puerto": "3",

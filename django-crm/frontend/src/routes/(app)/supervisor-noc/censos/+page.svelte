@@ -149,7 +149,7 @@
           {#snippet tabla(/** @type {any} */ c)}
             {#if c.pon_de_la_caja}<p class="snoc-body-sm" style="margin:8px 0 0;">{c.pon_de_la_caja}</p>{/if}
             <table>
-              <thead><tr><th>Precinto</th><th>Veredicto</th><th>Servicio</th><th>Estado</th><th></th></tr></thead>
+              <thead><tr><th>Precinto</th><th>Veredicto</th><th>Cliente</th><th>Servicio</th><th>Estado</th><th></th></tr></thead>
               <tbody>
                 {#each c.precintos as p (p.id)}
                   <tr>
@@ -158,6 +158,8 @@
                       {#if p.aviso}<div class="aviso">{p.aviso}</div>{/if}
                       {#if p.donde_figura}<div class="snoc-body-sm">{p.donde_figura}</div>{/if}
                       {#if p.donde_buscar}<div class="snoc-body-sm">{p.donde_buscar}</div>{/if}</td>
+                    <!-- El nombre (03/12/2026): uno por renglón si el precinto tiene varios clientes. -->
+                    <td>{#each (p.nombres ?? []).filter(Boolean) as n}<div>{n}</div>{:else}—{/each}</td>
                     <td>{(p.servicios ?? []).join(', ') || '—'}</td>
                     <td>{(p.estados ?? []).join(', ') || '—'}</td>
                     <td>{p.usada ? 'Usado' : ''}{p.limpieza === 'limpiada' ? ' · limpiada' : ''}</td>
@@ -214,5 +216,6 @@
   .veredicto.ocupado { color: var(--v2-slate); }
   .veredicto.revisar { color: var(--v2-clay); }
   .aviso { color: var(--v2-clay); font-size: .8rem; }
-  @media (max-width: 560px) { th:nth-child(4), td:nth-child(4) { display: none; } }
+  /* En el teléfono se esconden Servicio y Estado; el nombre se queda. */
+  @media (max-width: 560px) { th:nth-child(4), td:nth-child(4), th:nth-child(5), td:nth-child(5) { display: none; } }
 </style>

@@ -1395,11 +1395,26 @@ class ParametrosDeBusquedaPorPrecinto(Base):
     #: salen: ni el serial ni la direccion (ver censo_de_caja.censar).
     campo_sn_onu: str = ""
     campo_direccion: str = ""
+    #: EL NOMBRE DEL CLIENTE, PARA LA OFICINA (03/12/2026, pedido del usuario:
+    #: una columna con el nombre en la pantalla de censos). SI sale del motor,
+    #: en `nombres` de cada precinto, hacia la plataforma; la app del tecnico
+    #: no lo recibe y el log no lo lleva. Vacio = no sale.
+    campo_nombre: str = ""
+
+    #: Lo que `campo_nombre` NO puede ser (revisor de PII, 03/12/2026): lo que
+    #: apunte ahi se muestra en la columna «Cliente», y una credencial o un
+    #: documento no salen por ninguna lista. Partes de nombre, sin mayusculas.
+    _NO_ES_UN_NOMBRE = ("password", "clave", "contrasen", "contraseñ", "cedula", "cédula",
+                        "documento", "token", "secret")
 
     @model_validator(mode="after")
     def _con_nombres(self):
         if not self.filtro.strip() or not self.campo_id.strip() or not self.campo_estado.strip():
             raise ValueError("faltan 'filtro', 'campo_id' o 'campo_estado'")
+        nombre = self.campo_nombre.lower()
+        if any(parte in nombre for parte in self._NO_ES_UN_NOMBRE):
+            raise ValueError(f"'campo_nombre' no puede apuntar a una credencial ni a un "
+                             f"documento ('{self.campo_nombre}'): se muestra en pantalla")
         return self
 
 

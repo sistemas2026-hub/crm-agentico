@@ -156,10 +156,40 @@ afirmar(v["9429"] == ("libre", "cancelado"), "y los demás se siguen leyendo")
 
 print("\n6. lo que SALE del motor")
 r = C.censar(CONFIG, "rapilink", CAJA, ["9429"])
-texto = repr(r)
+#  EL NOMBRE SALE, y solo en `nombres` (03/12/2026, el usuario: «otra columna
+#  que aparezca el nombre del cliente»). Es para la pantalla de la oficina;
+#  la cedula, las claves y la caja siguen sin salir.
+afirmar(r["precintos"][0].get("nombres") == ["Juan Perez"], "sale el nombre, para la oficina",
+        str(r["precintos"][0]))
+texto = repr({**r, "precintos": [{k: v for k, v in x.items() if k != "nombres"}
+                                 for x in r["precintos"]]})
 for dato in ("1098765432", "Juan Perez", "secreto1", "LA CANDELARIA"):
-    afirmar(dato not in texto, f"no sale «{dato}»", texto)
+    afirmar(dato not in texto, f"no sale «{dato}» fuera de `nombres`", texto)
 afirmar(r["precintos"][0]["servicios"] == ["101"], "sale el id del cliente, para la oficina")
+SIN_NOMBRE = CONFIG.model_copy(deep=True)
+for h in SIN_NOMBRE.herramientas:
+    if h.parametros_de_busqueda_por_precinto is not None:
+        h.parametros_de_busqueda_por_precinto.campo_nombre = ""
+r = C.censar(SIN_NOMBRE, "rapilink", CAJA, ["9429"])
+afirmar("Juan Perez" not in repr(r) and r["precintos"][0].get("nombres") == [],
+        "sin `campo_nombre` el nombre no sale", repr(r)[:300])
+#  Revisor de PII (03/12/2026): `campo_nombre` mal puesto mostraria una
+#  credencial en la columna «Cliente». El esquema lo rechaza...
+pb_dump = next(h for h in CONFIG.herramientas
+               if h.parametros_de_busqueda_por_precinto is not None
+               ).parametros_de_busqueda_por_precinto.model_dump()
+for malo in ("password_cpe", "password_servicio", "cedula", "Clave_WiFi", "api_token"):
+    try:
+        schema.ParametrosDeBusquedaPorPrecinto.model_validate({**pb_dump, "campo_nombre": malo})
+        afirmar(False, f"el esquema rechaza campo_nombre={malo}")
+    except ValueError as e:
+        afirmar("campo_nombre" in str(e), f"el esquema rechaza campo_nombre={malo}", str(e)[:200])
+#  ...y un valor que no es texto (un objeto anidado arrastra lo que trae) no sale.
+PROVEEDOR["NOMBRE_OBJETO"] = [{"id_servicio": 120, "estado": "Activo", "password_cpe": CAJA,
+                               "nombre": {"id": 1, "password": "secreto9"}}]
+r = C.censar(CONFIG, "rapilink", CAJA, ["NOMBRE_OBJETO"])
+afirmar(r["precintos"][0]["nombres"] == [""] and "secreto9" not in repr(r),
+        "un nombre que no es texto sale vacío", repr(r)[:300])
 
 print("\n7. falla CERRADO")
 sin_estados = CONFIG.model_copy(deep=True)
@@ -521,6 +551,15 @@ cambios = activar_pon.mutar(base, semilla)
 afirmar(base["censo_de_caja"]["estados_con_onu"] == ["Activo"]
         and sum(h["nombre"] == "leer_pon_de_onu" for h in base["herramientas"]) == 1,
         "correrlo dos veces no duplica ni pisa", str(cambios))
+#  Como esta la base DESPUES de la v388: todo menos el nombre (03/12/2026).
+v388 = copy.deepcopy(semilla)
+for h in v388["herramientas"]:
+    (h.get("parametros_de_busqueda_por_precinto") or {}).pop("campo_nombre", None)
+cambios = activar_pon.mutar(v388, semilla)
+pbv = next(h for h in v388["herramientas"] if h.get("busca_cliente_por_precinto"))
+afirmar(pbv["parametros_de_busqueda_por_precinto"].get("campo_nombre") == "nombre"
+        and any("campo_nombre: SE AGREGA" in c for c in cambios),
+        "sobre la v388 agrega solo dónde viene el nombre", str(cambios))
 
 print()
 if fallos:

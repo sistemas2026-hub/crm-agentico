@@ -153,6 +153,9 @@ class LineaDeCenso(BaseModel):
     #  viajan al telefono.
     servicios = models.JSONField(default=list, blank=True)
     estados = models.JSONField(default=list, blank=True)
+    #  El NOMBRE de cada cliente (03/12/2026, el usuario: una columna con el
+    #  nombre en la pantalla de censos). Solo oficina, como el id.
+    nombres = models.JSONField(default=list, blank=True)
     #  El tecnico uso ESTE puerto para la instalacion.
     usada = models.BooleanField(default=False)
     usada_en = models.DateTimeField(null=True, blank=True)
@@ -206,6 +209,7 @@ class LineaDeCenso(BaseModel):
         return {**self.para_el_tecnico(), "motivo_clave": self.motivo, "donde_buscar": donde,
                 "donde_figura": f"Figura en {figura}." if figura else "",
                 "servicios": list(self.servicios or []), "estados": list(self.estados or []),
+                "nombres": list(self.nombres or []),
                 "limpieza": self.limpieza,
                 "limpiada_por": nombre_de(self.limpiada_por) if self.limpiada_por else "",
                 "limpiada_en": self.limpiada_en.isoformat() if self.limpiada_en else None}
@@ -315,6 +319,8 @@ def consultar(c: CensoDeCaja, precintos: list) -> None:
             veredicto=veredicto, motivo=str(p.get("motivo") or "")[:24],
             servicios=[str(s)[:32] for s in (p.get("servicios") or [])][:10],
             estados=[str(s)[:40] for s in (p.get("estados") or [])][:10],
+            nombres=([" ".join(str(s).split())[:120] for s in p["nombres"]][:10]
+                     if isinstance(p.get("nombres"), list) else []),
             #  Una señal que no reconozco es «sin dato», como un veredicto
             #  raro no es «libre»: el motor y esto se despliegan por separado.
             pon=_señal(p.get("pon"), (COINCIDE, OTRO_PON)),

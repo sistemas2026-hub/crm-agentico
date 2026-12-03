@@ -187,7 +187,7 @@ def censar(config, tenant: str, caja, precintos) -> dict:
             filas = _filas(herr, config, tenant, p)
         except _NoSePudoLeer:
             salida.append({"precinto": p, "veredicto": NO_SE_PUDO, "motivo": "no_se_pudo_leer",
-                           "servicios": []})
+                           "servicios": [], "nombres": []})
             continue
         filas_de[p] = filas
         veredicto, motivo = clasificar(filas, caja_t, pb, config.censo_de_caja)
@@ -197,6 +197,10 @@ def censar(config, tenant: str, caja, precintos) -> dict:
             #  del tecnico no lo muestra. El estado es vocabulario, no PII.
             "servicios": [str(_del_proveedor(f, pb.campo_id) or "") for f in filas],
             "estados": [str(_del_proveedor(f, pb.campo_estado) or "") for f in filas],
+            #  El nombre, para la columna de la oficina (03/12/2026). Solo si
+            #  la empresa dijo donde viene; nunca va al log.
+            "nombres": ([_texto_llano(_del_proveedor(f, pb.campo_nombre)) for f in filas]
+                        if pb.campo_nombre else []),
         })
     #  LA EVIDENCIA VA DESPUES DE LOS VEREDICTOS, Y NO LOS TOCA (03/12/2026,
     #  decision del usuario): el PON y la direccion se suman a cada precinto
@@ -205,6 +209,12 @@ def censar(config, tenant: str, caja, precintos) -> dict:
     pon_de_la_caja = _sumar_pon(config, tenant, pb, filas_de, salida)
     _sumar_direccion(config, pb, filas_de, salida)
     return {"disponible": True, "pon_de_la_caja": pon_de_la_caja, "precintos": salida}
+
+
+def _texto_llano(valor) -> str:
+    """Solo texto: un objeto anidado arrastraria lo que trae (credenciales
+    incluidas) a la pantalla de la oficina (revisor de PII, 03/12/2026)."""
+    return " ".join(valor.split()) if isinstance(valor, str) else ""
 
 
 SE_PARECE, NO_SE_PARECE = "se_parece", "no_se_parece"

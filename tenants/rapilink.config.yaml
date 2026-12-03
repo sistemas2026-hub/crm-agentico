@@ -6596,6 +6596,9 @@ herramientas:
       # falta otra consulta. Se usan dentro del motor y no salen.
       campo_sn_onu: sn_onu
       campo_direccion: direccion
+      # El nombre SI sale, solo hacia la pantalla de censos de la oficina
+      # (03/12/2026, pedido del usuario). Nunca a la app del tecnico.
+      campo_nombre: nombre
 
   - nombre: buscar_instalacion_por_ip
     tipo: http

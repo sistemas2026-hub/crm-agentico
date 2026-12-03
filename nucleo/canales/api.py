@@ -6549,8 +6549,9 @@ def _cuerpo_de_la_onu(permitidos: set):
 def interno_censo_de_precintos():
     """SOLO LEE: de quien es cada precinto de una caja llena, y si su puerto se
     puede ocupar (02/12/2026). Cuerpo: {caja, precintos: [...]}. Decide el
-    codigo (`nucleo/seguimiento/censo_de_caja.py`); de cada cliente sale su id
-    y su estado, nunca su ficha."""
+    codigo (`nucleo/seguimiento/censo_de_caja.py`); de cada cliente sale su id,
+    su estado y su nombre (este solo para la oficina, 03/12/2026), nunca su
+    ficha."""
     from nucleo.seguimiento import censo_de_caja
 
     tenant, cuerpo, error = _cuerpo_de_la_onu({"caja", "precintos"})
