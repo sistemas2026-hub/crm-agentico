@@ -2677,4 +2677,7 @@ Decisiones del usuario:
     - El `revisor-de-pii` no encontró fugas. Marcó dos cosas, y las dos se arreglaron:
       - `anonimizar_campo` no borraba esos nombres de una copia local;
       - `campo_nombre` mal puesto mostraría una credencial. Ahora el esquema rechaza nombres de campo de clave, documento o token, y un valor que no es texto sale vacío.
-    - **Pendiente, anterior a este cambio:** `/interno/*` exige token solo si `MOTOR_SERVICE_TOKEN` está puesto, y ahora devuelve nombres. No se verificó en producción.
+    - **El token del motor está activo en producción** (medido el 03/12/2026, porque ahora `/interno/*` devuelve nombres):
+      - **Por fuera:** `motor.dexteragente.com` publica solo `/canales/whatsapp`. Esa ruta contesta 403 sin `verify_token`, y `/interno/censo/configuracion` da el 404 de Traefik.
+      - **Por dentro:** en el contenedor del motor, `MOTOR_SERVICE_TOKEN` está PUESTA, y un pedido sin `X-Servicio-Token` a `/interno/censo/configuracion` da **401**.
+      - No se probó un recorrido de ruta (`..%2F`) contra el dominio público: el entorno de la sesión lo bloqueó. Aunque pasara, chocaría con el 401.
