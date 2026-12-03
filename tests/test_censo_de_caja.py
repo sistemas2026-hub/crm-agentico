@@ -476,6 +476,40 @@ texto = repr(r)
 for dato in ("Candelaria", "candelaria", "Villa del Rey", "Carrera 80"):
     afirmar(dato not in texto, f"no sale «{dato}»", texto[:300])
 
+print("\n13. cargar el PON en la base: solo lo nuevo, sin pisar (cli/activar_pon_del_censo.py)")
+import importlib.util                                            # noqa: E402
+
+import yaml                                                      # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("activar_pon", RAIZ / "cli" / "activar_pon_del_censo.py")
+activar_pon = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(activar_pon)
+semilla = yaml.safe_load((RAIZ / "tenants" / "rapilink.config.yaml").read_text(encoding="utf-8"))
+base = copy.deepcopy(semilla)
+#  Como esta HOY la base de produccion: sin la herramienta ni los campos.
+base["herramientas"] = [h for h in base["herramientas"] if h["nombre"] != "leer_pon_de_onu"]
+for h in base["herramientas"]:
+    for k in ("campo_sn_onu", "campo_direccion"):
+        (h.get("parametros_de_busqueda_por_precinto") or {}).pop(k, None)
+base["censo_de_caja"] = {"estados_que_liberan": ["Cancelado", "Retirado"],
+                         "cajas_sin_dato": ["CAJA NO MARCADA"]}
+cambios = activar_pon.mutar(base, semilla)
+schema.TenantConfig.model_validate(base)
+afirmar(any(h["nombre"] == "leer_pon_de_onu" for h in base["herramientas"]),
+        "agrega la herramienta del PON", str(cambios))
+pbb = next(h for h in base["herramientas"] if h.get("busca_cliente_por_precinto"))
+afirmar(pbb["parametros_de_busqueda_por_precinto"]["campo_sn_onu"] == "sn_onu"
+        and pbb["parametros_de_busqueda_por_precinto"]["campo_direccion"] == "direccion",
+        "agrega dónde vienen el serial y la dirección")
+afirmar(base["censo_de_caja"]["estados_con_onu"] == ["Activo", "Suspendido"]
+        and base["censo_de_caja"]["estados_que_liberan"] == ["Cancelado", "Retirado"],
+        "agrega los estados con ONU SIN pisar lo que la oficina cambió", str(base["censo_de_caja"]))
+base["censo_de_caja"]["estados_con_onu"] = ["Activo"]
+cambios = activar_pon.mutar(base, semilla)
+afirmar(base["censo_de_caja"]["estados_con_onu"] == ["Activo"]
+        and sum(h["nombre"] == "leer_pon_de_onu" for h in base["herramientas"]) == 1,
+        "correrlo dos veces no duplica ni pisa", str(cambios))
+
 print()
 if fallos:
     print(f"[FALLA] {len(fallos)} comprobacion(es) no pasaron.")
