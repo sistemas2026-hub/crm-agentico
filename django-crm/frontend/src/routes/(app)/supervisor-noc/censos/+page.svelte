@@ -116,6 +116,23 @@
               <span class="snoc-body-sm snoc-secundario">Por ejemplo «CAJA NO MARCADA»: cuenta como caja vacía, no
                 como otra caja.</span>
             </label>
+            <!-- EL PON Y LA DIRECCIÓN (03/12/2026): avisan, no deciden. -->
+            <label class="snoc-campo-grupo">
+              <span class="snoc-label">Estados del cliente que tienen ONU en la red (uno por renglón)</span>
+              <textarea class="snoc-campo" name="estados_con_onu" rows="2"
+                        >{(data.configuracion.estados_con_onu ?? []).join('\n')}</textarea>
+              <span class="snoc-body-sm snoc-secundario">De estos clientes se lee en qué puerto PON está su ONU, para saber
+                el de la caja y avisar del precinto que figura en otro. Vacío: no se consulta.
+                {#if !data.configuracion.tiene_el_pon}<b>Tu empresa todavía no tiene cómo leer el PON.</b>{/if}</span>
+            </label>
+            <label class="snoc-campo-grupo">
+              <span class="snoc-label">Umbral de dirección (0 a 1)</span>
+              <input class="snoc-campo" name="umbral_de_direccion" inputmode="decimal" style="max-width:8rem;"
+                     value={data.configuracion.umbral_de_direccion ?? ''} />
+              <span class="snoc-body-sm snoc-secundario">Debajo de este parecido, la dirección de un cliente «no se parece»
+                a las de la caja y el técnico ve un aviso. Vacío: sin aviso. Elígelo con
+                <code>medir_direcciones_del_censo</code>, no a ojo.</span>
+            </label>
             <div><button class="snoc-btn snoc-btn-primario" type="submit" disabled={guardando}>
               {guardando ? 'Guardando…' : 'Guardar'}</button></div>
           {/if}
@@ -133,13 +150,16 @@
                 <b>{c.caja}</b> · OT-{c.orden_numero} · {c.tecnico || 'técnico'} ·
                 <span class="snoc-secundario">{cuando(c.hecho_en)} · {c.estado_etiqueta}</span>
               </summary>
+              {#if c.pon_de_la_caja}<p class="snoc-body-sm" style="margin:8px 0 0;">{c.pon_de_la_caja}</p>{/if}
               <table>
                 <thead><tr><th>Precinto</th><th>Veredicto</th><th>Servicio</th><th>Estado</th><th></th></tr></thead>
                 <tbody>
                   {#each c.precintos as p (p.id)}
                     <tr>
                       <td>{p.precinto}</td>
-                      <td><span class="veredicto {COLOR[p.veredicto] ?? ''}">{p.veredicto_etiqueta}</span></td>
+                      <td><span class="veredicto {COLOR[p.veredicto] ?? ''}">{p.veredicto_etiqueta}</span>
+                        {#if p.aviso}<div class="aviso">{p.aviso}</div>{/if}
+                        {#if p.donde_buscar}<div class="snoc-body-sm">{p.donde_buscar}</div>{/if}</td>
                       <td>{(p.servicios ?? []).join(', ') || '—'}</td>
                       <td>{(p.estados ?? []).join(', ') || '—'}</td>
                       <td>{p.usada ? 'Usado' : ''}{p.limpieza === 'limpiada' ? ' · limpiada' : ''}</td>
@@ -169,5 +189,6 @@
   .veredicto.libre { color: var(--v2-moss); }
   .veredicto.ocupado { color: var(--v2-slate); }
   .veredicto.revisar { color: var(--v2-clay); }
+  .aviso { color: var(--v2-clay); font-size: .8rem; }
   @media (max-width: 560px) { th:nth-child(4), td:nth-child(4) { display: none; } }
 </style>

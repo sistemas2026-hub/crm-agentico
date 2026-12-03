@@ -60,6 +60,31 @@ describe('guardar qué libera un puerto', () => {
     expect(r.hecho).toMatch(/Guardado/);
   });
 
+  it('el PON y la dirección (03/12/2026): estados con ONU y el umbral, con coma o punto', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({});
+    await actions.configuracion(pedido({ estados_que_liberan: 'Cancelado', cajas_sin_dato: '',
+      estados_con_onu: 'Activo\nSuspendido', umbral_de_direccion: '0,25' }));
+    expect(apiRequest.mock.calls[0][1].body).toEqual({ estados_que_liberan: ['Cancelado'],
+      cajas_sin_dato: [], estados_con_onu: ['Activo', 'Suspendido'], umbral_de_direccion: 0.25 });
+  });
+
+  it('el umbral vacío lo APAGA (null), y uno que no es número no llega a Django', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({});
+    await actions.configuracion(pedido({ estados_que_liberan: 'Cancelado', estados_con_onu: '',
+      umbral_de_direccion: ' ' }));
+    expect(apiRequest.mock.calls[0][1].body.umbral_de_direccion).toBeNull();
+    apiRequest.mockReset();
+    for (const malo of ['abc', '1,5', '-0.1']) {
+      const r = /** @type {any} */ (await actions.configuracion(pedido({ estados_que_liberan: 'Cancelado',
+        umbral_de_direccion: malo })));
+      expect(r.status).toBe(400);
+      expect(r.data.error).toMatch(/0 y 1/);
+    }
+    expect(apiRequest).not.toHaveBeenCalled();
+  });
+
   it('vaciar los estados se puede, pero dice qué significa', async () => {
     apiRequest.mockReset();
     apiRequest.mockResolvedValue({});

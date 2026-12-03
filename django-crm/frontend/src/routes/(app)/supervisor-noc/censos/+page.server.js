@@ -23,10 +23,26 @@ export async function load({ cookies }) {
 export const actions = {
   async configuracion({ request, cookies }) {
     const f = await request.formData();
+    /** @type {Record<string, any>} */
     const valores = {
       estados_que_liberan: listaDe(f.get('estados_que_liberan')),
       cajas_sin_dato: listaDe(f.get('cajas_sin_dato'))
     };
+    //  EL PON Y LA DIRECCIÓN (03/12/2026). Solo si el formulario los trae: un
+    //  campo que no vino no se manda vacío, porque vaciaría la configuración.
+    if (f.has('estados_con_onu')) valores.estados_con_onu = listaDe(f.get('estados_con_onu'));
+    if (f.has('umbral_de_direccion')) {
+      const texto = String(f.get('umbral_de_direccion') ?? '').trim().replace(',', '.');
+      if (!texto) {
+        valores.umbral_de_direccion = null; // vacío = sin aviso de dirección
+      } else {
+        const n = Number(texto);
+        if (!Number.isFinite(n) || n < 0 || n > 1) {
+          return fail(400, { error: 'El umbral de dirección es un número entre 0 y 1, o vacío.' });
+        }
+        valores.umbral_de_direccion = n;
+      }
+    }
     try {
       await guardarConfiguracionDelCenso(cookies, valores);
       return {

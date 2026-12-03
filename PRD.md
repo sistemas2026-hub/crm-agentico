@@ -2610,3 +2610,49 @@ Si la ficha no tiene caja, o dice que no la sabe (`cajas_sin_dato`), el precinto
 - La prueba de la pantalla encontró un fallo que la unitaria no veía: `firstWhere(orElse: () => null)` revienta con una lista tipada.
 
 **NO VERIFICADO:** en el teléfono.
+
+### 8.62 DECISIÓN — El censo suma el PON de la caja y la dirección como evidencia, sin cambiar ningún veredicto (03/12/2026)
+
+**El pedido.** El usuario: «que la IA compare si las direcciones tienen alguna similitud, y […] que consulte los clientes activos y suspendidos, los busque en SmartOLT encontrando similitud en el tablero y puerto, que también sirve para validar en caso de no encontrar precinto y se quieran registrar». Para un precinto que no aparece: «que la oficina lo registre en la ficha del cliente».
+
+**Qué se decidió.** Diseño y plan en `SPEC/objetivos/censo-con-smartolt.md` y `.plan.md`, aprobados por el usuario. Enfoque A: evidencia dentro de la misma consulta y sin lista de candidatos.
+
+Decisiones del usuario:
+- Las direcciones se comparan **entre los clientes de la caja**.
+- SmartOLT se consulta **solo para activos y suspendidos**, porque un cancelado ya no tiene ONU.
+- **Ningún veredicto cambia.**
+
+**Cómo vive.**
+- **PON de la caja.** El motor (`nucleo/seguimiento/censo_de_caja.py`) lee en SmartOLT la ONU de cada activo o suspendido. Usa una herramienta propia, `leer_pon_de_onu`, que se encuentra por marca, no es de ningún agente y tiene el reintento hexadecimal.
+  - El PON de la caja es el de la **mayoría estricta**, con al menos 2 clientes.
+  - Cada precinto queda `coincide`, `otro_pon` o `sin_dato`.
+  - Un dato que falta nunca se lee como sospechoso.
+  - Como mucho **24 consultas** por censo.
+- **Dirección.** La compara el código (`nucleo/seguimiento/direcciones.py`): normalización de abreviaturas y Jaccard.
+  - Entran todos los clientes, cancelados incluidos.
+  - El **aviso sale apagado**, porque `umbral_de_direccion` no tiene valor por defecto. La similitud se guarda igual, y `medir_direcciones_del_censo` muestra su reparto para elegir el umbral.
+- **Lo que ven.**
+  - El técnico ve el PON de la caja y un aviso por precinto.
+  - La oficina ve además, en un precinto sin cliente, «Búscalo en OLT… · tarjeta… · puerto…».
+  - La configuración (estados con ONU y umbral) se edita en la pantalla de censos.
+- **Privacidad.** Ninguna dirección, nombre ni serial sale del motor: ni en la respuesta, ni en el log, ni en la base.
+
+**VERIFICADO (03/12/2026):**
+- Pruebas:
+  - motor: `test_censo_de_caja` (secciones 10 a 12) y `test_direcciones`;
+  - backend contra PostgreSQL real: 120 en verde;
+  - app 1.0.41 y vitest de censos, 8/8.
+- Mutaciones sobre copias, mueren las 4:
+  - que la señal cambie un veredicto;
+  - quitar el tope;
+  - leer «sin dato» como «otro PON»;
+  - marcar con el umbral apagado.
+- `revisor-de-pii`: sin fugas. Sus dos defensas se agregaron:
+  - la herramienta no se ofrece en `/agentes`;
+  - una guarda del log que muere si se loguea el serial.
+- `verificador-de-api`, en vivo con la ONU de prueba: `olt_id`, `olt_name`, `board` y `port` existen y llegan como texto. La tarjeta puede ser «0»: se corrigió el caso en que llega como número. `odb_name` existe pero puede venir vacío.
+
+**NO VERIFICADO:**
+- Que la fila de WispHub `?usuario_cpe=` traiga `sn_onu` y `direccion`. No hubo clave de WispHub en el entorno de prueba: 403. `sn_onu` tiene antecedente medido en el listado; `direccion` no. Si no vinieran, las dos señales salen `sin_dato` y los veredictos no cambian.
+- La pantalla en el teléfono y en el navegador.
+- Que la config de producción tenga la herramienta y los campos nuevos: **no se aplica sola** (CLAUDE.md §8).
