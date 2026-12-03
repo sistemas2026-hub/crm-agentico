@@ -85,6 +85,10 @@ class ApiDelCenso {
   }
 }
 
+/// Lo que viaja como caja con «La caja no tiene marca». El servidor lo
+/// reconoce por este texto (`campo/censo_de_caja.py`, `CAJA_SIN_MARCA`).
+const String cajaSinMarca = 'Sin marca';
+
 /// Lo que se espera entre una pregunta y otra mientras el servidor consulta.
 const Duration esperaEntreConsultas = Duration(seconds: 3);
 const int vueltasDeConsulta = 40;
@@ -195,6 +199,11 @@ class _EstadoCensoDeCajaPantalla extends State<CensoDeCajaPantalla> {
   final TextEditingController _caja = TextEditingController();
   final TextEditingController _precinto = TextEditingController();
   final List<String> _precintos = <String>[];
+  /// «La caja no tiene marca» (03/12/2026). El usuario: «pide número de la
+  /// caja obligatorio y si pongo sin marca puede buscar por caja sin marca y
+  /// fallar». Con la casilla no se escribe nada: viaja [cajaSinMarca], y el
+  /// servidor dice por qué un precinto así va a la oficina.
+  bool _sinMarca = false;
   Map<String, dynamic>? _censo;
   bool _consultando = false;
   String? _error;
@@ -237,9 +246,9 @@ class _EstadoCensoDeCajaPantalla extends State<CensoDeCajaPantalla> {
 
   Future<void> _consultar() async {
     if (_precinto.text.trim().isNotEmpty) _agregar(_precinto.text);
-    final String caja = _caja.text.trim();
+    final String caja = _sinMarca ? cajaSinMarca : _caja.text.trim();
     if (caja.isEmpty) {
-      setState(() => _error = 'Anota la caja.');
+      setState(() => _error = 'Anota la caja, o marca «La caja no tiene marca».');
       return;
     }
     if (_precintos.isEmpty) {
@@ -321,13 +330,29 @@ class _EstadoCensoDeCajaPantalla extends State<CensoDeCajaPantalla> {
         const SizedBox(height: AppSpacing.sm),
         TextField(
           controller: _caja,
+          enabled: !_sinMarca,
           decoration: InputDecoration(
             labelText: 'Caja',
             suffixIcon: IconButton(
                 tooltip: 'Escanear la caja',
                 icon: const Icon(Icons.qr_code_scanner),
-                onPressed: () => _escanear(_caja)),
+                onPressed: _sinMarca ? null : () => _escanear(_caja)),
           ),
+        ),
+        CheckboxListTile(
+          key: const Key('caja-sin-marca'),
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _sinMarca,
+          onChanged: (bool? v) => setState(() {
+            _sinMarca = v ?? false;
+            _error = null;
+          }),
+          title: const Text('La caja no tiene marca'),
+          subtitle: _sinMarca
+              ? Text('Si un cancelado figura en otra caja, lo revisa la oficina.',
+                  style: AppTypography.cuerpoChico.copyWith(color: AppColors.onSurfaceVariant))
+              : null,
         ),
         const SizedBox(height: AppSpacing.sm),
         Row(children: <Widget>[

@@ -279,3 +279,24 @@ def test_e3_la_configuracion_la_ve_gestion_y_LA_CAMBIA_SOLO_ADMIN(admin_client, 
     assert cuerpo["estados_que_liberan"] == ["Cancelado", "Retirado"]
     assert cuerpo.get("autor"), "queda quién lo cambió en el historial de la config"
     assert admin_client.put(url, {"otra_cosa": 1}, format="json").status_code == 400
+
+
+# =========================================================================== #
+#  F. LA CAJA SIN MARCA  --  03/12/2026
+# =========================================================================== #
+@pytest.mark.parametrize("caja", [C.CAJA_SIN_MARCA, "  SIN   marca "])
+def test_f1_SIN_MARCA_el_otra_caja_dice_por_que_va_a_la_oficina(orden, user_profile, motor, caja):
+    c = C.pedir(orden, user_profile, caja=caja, precintos=["9429", "0123", "7777"])
+    C.consultar(c, motor["encolados"][-1][2])
+    lineas = {l.precinto: l.para_el_tecnico() for l in c.lineas.all()}
+    assert lineas["7777"]["motivo"] == C.MOTIVO_SIN_MARCA
+    assert lineas["7777"]["veredicto"] == "revisar", "sin marca NO libera: sigue a la oficina"
+    #  Los otros motivos no cambian.
+    assert "puedes usar este puerto" in lineas["9429"]["motivo"]
+    assert "no lo toques" in lineas["0123"]["motivo"]
+
+
+def test_f2_CON_MARCA_el_otra_caja_sigue_como_siempre(orden, user_profile, motor):
+    c = _pedir_y_consultar(orden, user_profile, motor)
+    linea = c.lineas.get(precinto="7777").para_el_tecnico()
+    assert linea["motivo"] == C.LineaDeCenso.MOTIVOS["otra_caja"]

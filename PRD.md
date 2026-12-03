@@ -2571,3 +2571,24 @@ Probó primero en otra plantilla que sí se edita. Esa no tiene asuntos, así qu
 - `test_fotos_en_los_reportes::test_d2` se cambió: afirmaba la regla vieja.
 
 **NO VERIFICADO:** que la plantilla real de Rapilink pase el control. Su esquema vive solo en producción. Si no lo pasa, «Ver» muestra la diferencia exacta, en vez del motivo de antes.
+
+### 8.60 DECISIÓN — Una caja sin marca se censa con una casilla, y el «otra caja» sigue yendo a la oficina (03/12/2026)
+
+**El error que lo originó.** El usuario probó el censo en una caja sin marca. Tuvo que escribir «sin marca» en un campo obligatorio, y un precinto de cliente cancelado salió «registrado en otra caja: lo revisa la oficina». Lo leyó como una falla: «si pongo sin marca puede buscar por caja sin marca y fallar».
+
+**Qué se decidió.** La decisión la tomó el usuario (03/12/2026), entre dos opciones:
+- **Elegida:** con la caja sin marca, si la ficha del cancelado dice otra caja, **lo revisa la oficina**.
+- **Descartada:** que saliera libre. Sin marca, nada confirma que ese puerto sea de esta caja. Y un precinto mal leído (7004 por 7064) liberaría el puerto de un cliente activo.
+
+Si la ficha no tiene caja, o dice que no la sabe (`cajas_sin_dato`), el precinto sale libre como siempre.
+
+**Cómo vive.**
+- **El motor no cambia:** ya hacía exactamente eso.
+- **La app (1.0.39)** suma la casilla «La caja no tiene marca». Con la casilla marcada, el campo Caja se apaga y viaja «Sin marca» (`cajaSinMarca`).
+- **El servidor** reconoce ese texto (`CAJA_SIN_MARCA`, también escrito a mano, como en la 1.0.38). Al técnico le explica por qué el precinto va a la oficina: «La caja no tiene marca y ese cliente cancelado figura en una caja: lo revisa la oficina».
+
+**VERIFICADO (03/12/2026):**
+- `test_censo_de_caja` F1–F2 contra PostgreSQL real: 26/26, y mueren las 2 mutaciones del motivo.
+- `censo_de_caja_test.dart`: la casilla apaga la caja, y lo escrito antes de marcarla no viaja.
+
+**NO VERIFICADO:** la casilla en el teléfono.

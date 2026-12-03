@@ -47,6 +47,24 @@ VIGENCIA_DEL_CENSO = dt.timedelta(hours=4)
 #: Cuantos censos admite una orden: uno mal anotado se rehace, pero un bucle no.
 MAXIMO_POR_ORDEN = 10
 
+#: LA CAJA SIN MARCA  --  03/12/2026. El usuario: «pide numero de la caja
+#: obligatorio y si pongo sin marca puede buscar por caja sin marca y fallar».
+#: La app tiene la casilla «La caja no tiene marca» y manda este texto. El
+#: motor no cambia, y fue una decision del usuario: un precinto de cliente
+#: cancelado cuya ficha dice OTRA caja sigue yendo a la oficina, porque sin
+#: marca nada confirma que ese puerto sea de esta caja -- y un precinto mal
+#: leido liberaria el puerto de un cliente activo. Si la ficha no tiene caja,
+#: o dice que no la sabe (`cajas_sin_dato`), sale libre como siempre.
+CAJA_SIN_MARCA = "Sin marca"
+MOTIVO_SIN_MARCA = ("La caja no tiene marca y ese cliente cancelado figura en una caja: "
+                    "lo revisa la oficina.")
+
+
+def es_caja_sin_marca(caja) -> bool:
+    """La anotada con la casilla, o escrita a mano igual (la app 1.0.38 no
+    tiene la casilla, y el tecnico la escribia)."""
+    return " ".join(str(caja or "").split()).lower() == CAJA_SIN_MARCA.lower()
+
 
 class CensoDeCaja(BaseModel):
     CONSULTANDO = "consultando"
@@ -123,9 +141,16 @@ class LineaDeCenso(BaseModel):
         ordering = ("orden_en_el_censo",)
 
     def para_el_tecnico(self) -> dict:
+        motivo = self.MOTIVOS.get(self.motivo, "")
+        #  En una caja SIN MARCA, «registrado en otra caja» no se puede
+        #  comprobar en la calle: el tecnico no tiene con que comparar. Se le
+        #  dice por que va a la oficina, en vez de un «otra caja» que suena a
+        #  error suyo (el usuario, 03/12/2026, con la caja sin marca).
+        if self.motivo == "otra_caja" and es_caja_sin_marca(self.censo.caja):
+            motivo = MOTIVO_SIN_MARCA
         return {"id": str(self.id), "precinto": self.precinto, "veredicto": self.veredicto,
                 "veredicto_etiqueta": self.get_veredicto_display(),
-                "motivo": self.MOTIVOS.get(self.motivo, ""), "usada": self.usada}
+                "motivo": motivo, "usada": self.usada}
 
     def para_la_oficina(self) -> dict:
         from campo.services.inventario import nombre_de

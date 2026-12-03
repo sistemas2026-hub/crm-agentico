@@ -117,12 +117,30 @@ void main() {
     await t.pumpWidget(_app(CensoDeCajaPantalla(ordenId: 'ot-1', api: api, espera: Duration.zero)));
     await t.tap(find.text('Consultar los precintos'));
     await t.pump();
-    expect(find.text('Anota la caja.'), findsOneWidget);
+    expect(find.text('Anota la caja, o marca «La caja no tiene marca».'), findsOneWidget);
     await t.enterText(find.widgetWithText(TextField, 'Caja'), 'CTO 2');
     await t.tap(find.text('Consultar los precintos'));
     await t.pump();
     expect(find.text('Anota al menos un precinto.'), findsOneWidget);
     expect(api.pedidos, isEmpty);
+  });
+
+  testWidgets('LA CAJA SIN MARCA: no se escribe nada y viaja «Sin marca»', (WidgetTester t) async {
+    final _ApiFalsa api = _ApiFalsa();
+    await t.pumpWidget(_app(CensoDeCajaPantalla(ordenId: 'ot-1', api: api, espera: Duration.zero)));
+    await t.enterText(find.widgetWithText(TextField, 'Caja'), 'algo viejo');
+    await t.tap(find.byKey(const Key('caja-sin-marca')));
+    await t.pump();
+    expect(t.widget<TextField>(find.widgetWithText(TextField, 'Caja')).enabled, isFalse,
+        reason: 'con la casilla, la caja no se escribe');
+    expect(find.textContaining('lo revisa la oficina'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Precinto'), '7004');
+    await t.tap(find.text('Agregar'));
+    await t.pump();
+    await t.tap(find.text('Consultar los precintos'));
+    await t.pumpAndSettle();
+    expect(api.pedidos.single['caja'], cajaSinMarca,
+        reason: 'lo escrito antes de marcar la casilla no viaja');
   });
 
   testWidgets('el recuadro del paso: apagado, sin saber, o disponible', (WidgetTester t) async {
