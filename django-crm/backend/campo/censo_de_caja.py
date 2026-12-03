@@ -60,6 +60,25 @@ MOTIVO_SIN_MARCA = ("La caja no tiene marca y ese cliente cancelado figura en un
                     "lo revisa la oficina.")
 
 
+#: LAS SEÑALES DEL PON Y LA DIRECCION (03/12/2026). Las calcula el motor
+#: (`nucleo/seguimiento/censo_de_caja.py`); aca solo se guardan y se dicen.
+COINCIDE, OTRO_PON, SIN_DATO = "coincide", "otro_pon", "sin_dato"
+SE_PARECE, NO_SE_PARECE = "se_parece", "no_se_parece"
+AVISO_OTRO_PON = "Este precinto figura en otro puerto de la OLT: revisa que esté bien leído."
+AVISO_DIRECCION = ("La dirección de ese cliente no se parece a las de esta caja: revisa que "
+                   "esté bien leído.")
+
+
+def texto_del_pon(pon) -> str:
+    """«OLT-X7 · tarjeta 1 · puerto 3 (CTO 56)», o vacio sin PON. La OLT por
+    su nombre: es como la conoce la oficina."""
+    if not isinstance(pon, dict) or not pon.get("olt"):
+        return ""
+    olt = pon.get("nombre_olt") or f"OLT {pon['olt']}"
+    texto = f"{olt} · tarjeta {pon.get('tarjeta', '')} · puerto {pon.get('puerto', '')}"
+    return f"{texto} ({pon['caja']})" if pon.get("caja") else texto
+
+
 def es_caja_sin_marca(caja) -> bool:
     """La anotada con la casilla, o escrita a mano igual (la app 1.0.38 no
     tiene la casilla, y el tecnico la escribia)."""
@@ -80,6 +99,10 @@ class CensoDeCaja(BaseModel):
                               related_name="censos_de_caja")
     caja = models.CharField(max_length=120)
     estado = models.CharField(max_length=20, choices=ESTADOS, default=CONSULTANDO)
+    #  EL PON DE LA CAJA (03/12/2026): `{olt, nombre_olt, tarjeta, puerto, caja}`
+    #  que el motor saco de los clientes activos y suspendidos. Topologia de la
+    #  red, no de una persona. Nulo = no se pudo definir.
+    pon_de_la_caja = models.JSONField(null=True, blank=True)
     hecho_por = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL,
                                   related_name="censos_de_caja")
 
@@ -88,9 +111,11 @@ class CensoDeCaja(BaseModel):
         ordering = ("-created_at",)
 
     def para_el_tecnico(self) -> dict:
+        pon = texto_del_pon(self.pon_de_la_caja)
         return {"id": str(self.id), "caja": self.caja, "estado": self.estado,
                 "estado_etiqueta": self.get_estado_display(),
                 "hecho_en": self.created_at.isoformat() if self.created_at else None,
+                "pon_de_la_caja": f"Puerto PON de la caja: {pon}" if pon else "",
                 "precintos": [l.para_el_tecnico() for l in self.lineas.all()]}
 
     def para_la_oficina(self) -> dict:
@@ -135,6 +160,12 @@ class LineaDeCenso(BaseModel):
     limpiada_por = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL,
                                      related_name="lineas_de_censo_limpiadas")
     limpiada_en = models.DateTimeField(null=True, blank=True)
+    #  LAS SEÑALES (03/12/2026). No cambian el veredicto: avisan. Vacio = el
+    #  motor no las mando. La similitud es un numero sin PII, para elegir el
+    #  umbral midiendo (`medir_direcciones_del_censo`); no va al telefono.
+    pon = models.CharField(max_length=12, blank=True, default="")
+    direccion = models.CharField(max_length=12, blank=True, default="")
+    similitud_de_direccion = models.FloatField(null=True, blank=True)
 
     class Meta:
         db_table = "campo_linea_de_censo"
@@ -148,14 +179,21 @@ class LineaDeCenso(BaseModel):
         #  error suyo (el usuario, 03/12/2026, con la caja sin marca).
         if self.motivo == "otra_caja" and es_caja_sin_marca(self.censo.caja):
             motivo = MOTIVO_SIN_MARCA
+        #  Un aviso, el del PON primero: es el que mas pesa (la red no miente
+        #  sobre en que puerto esta una ONU).
+        aviso = (AVISO_OTRO_PON if self.pon == OTRO_PON
+                 else AVISO_DIRECCION if self.direccion == NO_SE_PARECE else "")
         return {"id": str(self.id), "precinto": self.precinto, "veredicto": self.veredicto,
                 "veredicto_etiqueta": self.get_veredicto_display(),
-                "motivo": motivo, "usada": self.usada}
+                "motivo": motivo, "aviso": aviso, "usada": self.usada}
 
     def para_la_oficina(self) -> dict:
         from campo.services.inventario import nombre_de
 
-        return {**self.para_el_tecnico(), "motivo_clave": self.motivo,
+        pon = texto_del_pon(self.censo.pon_de_la_caja)
+        donde = (f"Búscalo en {pon.split(' (')[0]}: es el cliente de ese puerto que no "
+                 "tiene precinto cargado." if pon and self.motivo == "sin_cliente" else "")
+        return {**self.para_el_tecnico(), "motivo_clave": self.motivo, "donde_buscar": donde,
                 "servicios": list(self.servicios or []), "estados": list(self.estados or []),
                 "limpieza": self.limpieza,
                 "limpiada_por": nombre_de(self.limpiada_por) if self.limpiada_por else "",
@@ -265,11 +303,30 @@ def consultar(c: CensoDeCaja, precintos: list) -> None:
             censo=c, orden_en_el_censo=i, precinto=str(p.get("precinto") or "")[:32],
             veredicto=veredicto, motivo=str(p.get("motivo") or "")[:24],
             servicios=[str(s)[:32] for s in (p.get("servicios") or [])][:10],
-            estados=[str(s)[:40] for s in (p.get("estados") or [])][:10]))
+            estados=[str(s)[:40] for s in (p.get("estados") or [])][:10],
+            #  Una señal que no reconozco es «sin dato», como un veredicto
+            #  raro no es «libre»: el motor y esto se despliegan por separado.
+            pon=_señal(p.get("pon"), (COINCIDE, OTRO_PON)),
+            direccion=_señal(p.get("direccion"), (SE_PARECE, NO_SE_PARECE)),
+            similitud_de_direccion=_numero_de_0_a_1(p.get("similitud_de_direccion"))))
     LineaDeCenso.objects.filter(censo=c).delete()
     LineaDeCenso.objects.bulk_create(lineas)
     c.estado = CensoDeCaja.LISTO
-    c.save(update_fields=["estado", "updated_at"])
+    pon = datos.get("pon_de_la_caja")
+    c.pon_de_la_caja = ({k: str(pon.get(k) or "")[:60] for k in
+                         ("olt", "nombre_olt", "tarjeta", "puerto", "caja")}
+                        if isinstance(pon, dict) and pon.get("olt") else None)
+    c.save(update_fields=["estado", "pon_de_la_caja", "updated_at"])
+
+
+def _señal(valor, validas: tuple[str, ...]) -> str:
+    return valor if valor in validas else SIN_DATO
+
+
+def _numero_de_0_a_1(valor) -> float | None:
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    return float(valor) if 0 <= valor <= 1 else None
 
 
 def ultimo(orden) -> CensoDeCaja | None:

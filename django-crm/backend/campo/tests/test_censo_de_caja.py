@@ -313,3 +313,81 @@ def test_e4_la_config_del_PON_y_la_direccion_LLEGA_al_motor(admin_client, motor)
     _, _, cuerpo = motor["pedidos"][-1]
     assert cuerpo["estados_con_onu"] == ["Activo"]
     assert cuerpo["umbral_de_direccion"] == 0.25
+
+
+# =========================================================================== #
+#  G. EL PON Y LA DIRECCION  --  03/12/2026
+# =========================================================================== #
+PON = {"olt": "3", "nombre_olt": "OLT-X7", "tarjeta": "1", "puerto": "3", "caja": "CTO 56"}
+CON_SEÑALES = {"disponible": True, "pon_de_la_caja": PON, "precintos": [
+    {"precinto": "9429", "veredicto": "libre", "motivo": "cancelado", "pon": "sin_dato",
+     "direccion": "no_se_parece", "similitud_de_direccion": 0.08, "servicios": ["1"]},
+    {"precinto": "0123", "veredicto": "ocupado", "motivo": "en_uso", "pon": "otro_pon",
+     "direccion": "se_parece", "similitud_de_direccion": 0.5, "servicios": ["2"]},
+    {"precinto": "5555", "veredicto": "revisar", "motivo": "sin_cliente", "pon": "raro",
+     "direccion": "???", "similitud_de_direccion": "x"},
+]}
+
+
+def test_g1_se_guardan_las_señales_y_lo_raro_queda_SIN_DATO(orden, user_profile, motor):
+    motor["respuesta"] = (200, CON_SEÑALES)
+    c = _pedir_y_consultar(orden, user_profile, motor, ["9429", "0123", "5555"])
+    assert c.pon_de_la_caja == PON
+    lineas = {l.precinto: l for l in c.lineas.all()}
+    assert (lineas["9429"].pon, lineas["9429"].direccion, lineas["9429"].similitud_de_direccion) == (
+        "sin_dato", "no_se_parece", 0.08)
+    assert lineas["0123"].pon == "otro_pon"
+    assert (lineas["5555"].pon, lineas["5555"].direccion, lineas["5555"].similitud_de_direccion) == (
+        "sin_dato", "sin_dato", None), "un valor que no reconozco no es una señal"
+
+
+def test_g2_el_tecnico_ve_el_aviso_y_el_PON_pero_NO_la_similitud(orden, user_profile, motor):
+    motor["respuesta"] = (200, CON_SEÑALES)
+    c = _pedir_y_consultar(orden, user_profile, motor, ["9429", "0123", "5555"])
+    d = c.para_el_tecnico()
+    assert d["pon_de_la_caja"] == "Puerto PON de la caja: OLT-X7 · tarjeta 1 · puerto 3 (CTO 56)"
+    avisos = {p["precinto"]: p["aviso"] for p in d["precintos"]}
+    assert avisos["0123"] == C.AVISO_OTRO_PON
+    assert avisos["9429"] == C.AVISO_DIRECCION, "también en el precinto libre"
+    assert avisos["5555"] == ""
+    assert "similitud" not in str(d)
+
+
+def test_g3_la_oficina_sabe_DONDE_BUSCAR_el_precinto_sin_cliente(orden, user_profile, motor):
+    motor["respuesta"] = (200, CON_SEÑALES)
+    c = _pedir_y_consultar(orden, user_profile, motor, ["9429", "0123", "5555"])
+    lineas = {p["precinto"]: p for p in c.para_la_oficina()["precintos"]}
+    assert lineas["5555"]["donde_buscar"] == (
+        "Búscalo en OLT-X7 · tarjeta 1 · puerto 3: es el cliente de ese puerto que no "
+        "tiene precinto cargado.")
+    assert lineas["9429"]["donde_buscar"] == "", "solo en el que no tiene cliente"
+    sin_pon = {**CON_SEÑALES, "pon_de_la_caja": None}
+    motor["respuesta"] = (200, sin_pon)
+    c = _pedir_y_consultar(orden, user_profile, motor, ["9429", "0123", "5555"])
+    assert {p["precinto"]: p["donde_buscar"] for p in c.para_la_oficina()["precintos"]}["5555"] == ""
+    assert c.para_el_tecnico()["pon_de_la_caja"] == ""
+
+
+def test_g4_el_texto_del_PON_sin_caja_ni_nombre_de_OLT():
+    assert C.texto_del_pon(None) == ""
+    assert C.texto_del_pon({"olt": "3", "nombre_olt": "", "tarjeta": "1", "puerto": "3",
+                            "caja": ""}) == "OLT 3 · tarjeta 1 · puerto 3"
+
+
+def test_g5_medir_direcciones_imprime_cortes_y_NINGUNA_direccion(orden, user_profile, motor):
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    salida = StringIO()
+    call_command("medir_direcciones_del_censo", stdout=salida)
+    assert "sin censos con dirección" in salida.getvalue()
+    motor["respuesta"] = (200, CON_SEÑALES)
+    _pedir_y_consultar(orden, user_profile, motor, ["9429", "0123", "5555"])
+    salida = StringIO()
+    call_command("medir_direcciones_del_censo", stdout=salida)
+    texto = salida.getvalue()
+    for corte in ("0.20", "0.25", "0.30"):
+        assert corte in texto
+    assert "usados" in texto and "resto" in texto
+    assert "Candelaria" not in texto and "9429" not in texto
