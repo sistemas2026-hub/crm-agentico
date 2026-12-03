@@ -272,7 +272,10 @@ def _pon_de(herr, config, tenant: str, sn: str) -> dict | None:
         return None
 
     def campo(nombre: str) -> str:
-        return " ".join(str(_del_proveedor(crudo, nombre) or "").split()) if nombre else ""
+        #  `None` es vacio; el CERO no: la tarjeta 0 existe (medido el
+        #  03/12/2026), y `0 or ""` la borraria si llegara como numero.
+        valor = _del_proveedor(crudo, nombre) if nombre else None
+        return " ".join(("" if valor is None else str(valor)).split())
 
     pon = {"olt": campo(pp.campo_olt), "nombre_olt": campo(pp.campo_nombre_olt),
            "tarjeta": campo(pp.campo_tarjeta), "puerto": campo(pp.campo_puerto),

@@ -711,7 +711,9 @@ _BANDERAS_DE_SISTEMA = ("invocable_por_servicio", "responde_ticket_operativo",
                         #  invocables por un servicio.
                         "crea_cliente", "busca_cliente_por_ip", "lee_tarea",
                         #  La del censo de caja (02/12/2026), por lo mismo.
-                        "busca_cliente_por_precinto",
+                        #  Y la del PON (03/12/2026, revision de PII): su
+                        #  respuesta cruda trae nombre, direccion y contraseña.
+                        "busca_cliente_por_precinto", "lee_pon_de_onu",
                         #  Las de autorizar una ONU (26/11/2026), por lo mismo.
                         "busca_onu_sin_autorizar", "autoriza_onu", "lee_onu",
                         "lista_zonas_de_red", "lista_perfiles_de_velocidad",

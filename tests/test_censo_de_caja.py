@@ -91,7 +91,9 @@ def _falso(herr, args, tenant, variables_tenant=None):
         sn = args.get("sn_onu")
         llamadas_onu.append(sn)
         if sn == "ROMPE_ONU":
-            raise TimeoutError("SmartOLT no contesto")
+            #  Como un cliente HTTP de verdad: el mensaje trae la URL, y en
+            #  ella el serial.
+            raise TimeoutError(f"no contesto https://x.smartolt.com/api/onu/get_onu_details/{sn}")
         if sn not in ONUS:
             raise ValueError("400 Invalid parameters")
         return copy.deepcopy(ONUS[sn])
@@ -231,6 +233,7 @@ afirmar(C.clasificar([{"id_servicio": 1, "estado": "Cancelado", "password_cpe": 
         "y el campo presente pero vacío sí es caja vacía (44 % medido)")
 
 print("\n10. la configuración del PON y de la dirección (03/12/2026)")
+from nucleo.config.editor import _es_de_sistema as editor_es_de_sistema  # noqa: E402
 afirmar(CONFIG.censo_de_caja.estados_con_onu == ["Activo", "Suspendido"],
         "en la semilla, activos y suspendidos tienen ONU")
 afirmar(CONFIG.censo_de_caja.umbral_de_direccion is None,
@@ -259,6 +262,8 @@ try:
 except Exception as e:                                           # noqa: BLE001
     afirmar("leer_pon_de_onu" in str(e), "ningún rol del modelo puede leer el PON del censo",
             str(e)[:300])
+afirmar(editor_es_de_sistema(herr_pon),
+        "/agentes NO la ofrece para un agente: es una herramienta del sistema (revisión de PII)")
 for umbral, vale in ((0, True), (0.25, True), (1, True), (1.5, False), (-0.1, False)):
     try:
         schema.CensoDeCaja(umbral_de_direccion=umbral)
@@ -317,10 +322,29 @@ afirmar(r1["pon_de_la_caja"] is None and p["A1"] == "sin_dato",
 r2, p = pones(["A1", "A2", "B1", "B2"])
 afirmar(r2["pon_de_la_caja"] is None and set(p.values()) == {"sin_dato"},
         "dos contra dos: sin PON de la caja", str(p))
-_, p = pones(["A1", "A2", "A3", "G1", "F1"])
+import contextlib                                                # noqa: E402
+import io                                                        # noqa: E402
+
+log = io.StringIO()
+with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+    _, p = pones(["A1", "A2", "A3", "G1", "F1"])
+afirmar("no se pudo leer el PON" in log.getvalue(), "el fallo de SmartOLT queda en el log",
+        log.getvalue()[:200])
+afirmar("ROMPE_ONU" not in log.getvalue() and "smartolt.com" not in log.getvalue(),
+        "y el log NO lleva el serial ni la URL (revisión de PII)", log.getvalue()[:300])
 afirmar(p["G1"] == "sin_dato" and p["A1"] == "coincide",
         "SmartOLT no contesta para uno: ese queda sin_dato y los demás siguen", str(p))
 afirmar(p["F1"] == "sin_dato", "una ONU sin tarjeta es sin_dato, no un PON roto que coincida", str(p))
+#  La tarjeta 0 existe (medido el 03/12/2026: la ONU de prueba esta en la
+#  tarjeta «0»). Si un dia llega como NUMERO, `0 or ""` la borraria.
+for i, sn in enumerate(("HWTCN0000001", "HWTCN0000002", "HWTCN0000003")):
+    PROVEEDOR[f"N{i}"] = _activo(500 + i, sn)
+    ONUS[sn] = {**_onu("4", "0", "10"), "olt_id": 4, "board": 0, "port": 10}
+r, p = pones(["N0", "N1", "N2"])
+afirmar(r["pon_de_la_caja"] is not None and r["pon_de_la_caja"]["tarjeta"] == "0"
+        and set(p.values()) == {"coincide"},
+        "la tarjeta 0 que llega como número es la tarjeta «0», no un PON a medias",
+        str(r["pon_de_la_caja"]))
 llamadas_onu.clear()
 pones(["A1", "E1", "A2", "A3"])
 afirmar(llamadas_onu.count("HWTC00000001") == 1, "el mismo serial se consulta UNA vez",

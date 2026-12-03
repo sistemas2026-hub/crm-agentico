@@ -253,6 +253,12 @@ que las dos formas conviven y van a seguir conviviendo.
 
 | `authorization_date` | timestamp | 🟢 Sin riesgo |
 
+**Medido el 03/12/2026** (ONU del servicio de prueba 5832, verificador-de-api, para el censo con PON):
+`olt_id`, `board` y `port` llegan como **cadenas** (`'4'`, `'0'`, `'10'`), no como enteros. **`board`
+puede ser `'0'`**: un `valor or ""` sobre un entero lo borraría, así que se tratan siempre como texto
+(`censo_de_caja._pon_de`). `odb_name` existe entre las 87 claves, pero esta ONU lo trae `""`: que el
+campo exista no quiere decir que la ONU tenga caja cargada.
+
 **`get_onu_signal/{sn}` es el candidato natural para `cliente_final`**: devuelve
 `onu_signal` (clasificación en texto), `onu_signal_1310`, `onu_signal_1490` —
 nada de nombre, dirección, ni topología. Más limpio que filtrar
