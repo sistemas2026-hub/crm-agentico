@@ -33,6 +33,32 @@ describe('leer', () => {
     expect(d.error).toBe('');
   });
 
+  //  03/12/2026, medido en producción: la lectura copiaba solo cuatro campos y
+  //  la pantalla mostraba «Estados con ONU» vacío con la config cargada. Peor
+  //  que verse mal: «Guardar» mandaba ese vacío y APAGABA el PON del censo.
+  it('el PON y la dirección llegan a la pantalla tal como los tiene el motor', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (/** @type {string} */ ruta) => ruta.endsWith('configuracion/')
+      ? { estados_que_liberan: ['Cancelado'], cajas_sin_dato: [], estados_con_onu: ['Activo', 'Suspendido'],
+          umbral_de_direccion: 0, tiene_el_pon: true, tiene_la_busqueda: true, disponible: true }
+      : { censos: [], por_limpiar: [] });
+    const d = /** @type {any} */ (await load(cookies));
+    expect(d.configuracion.estados_con_onu).toEqual(['Activo', 'Suspendido']);
+    expect(d.configuracion.umbral_de_direccion).toBe(0);   // 0 es un umbral, no «sin umbral»
+    expect(d.configuracion.tiene_el_pon).toBe(true);
+  });
+
+  it('sin umbral el motor manda null, y la pantalla lo recibe null', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (/** @type {string} */ ruta) => ruta.endsWith('configuracion/')
+      ? { estados_que_liberan: [], cajas_sin_dato: [], umbral_de_direccion: null }
+      : { censos: [], por_limpiar: [] });
+    const d = /** @type {any} */ (await load(cookies));
+    expect(d.configuracion.umbral_de_direccion).toBeNull();
+    expect(d.configuracion.estados_con_onu).toEqual([]);
+    expect(d.configuracion.tiene_el_pon).toBe(false);
+  });
+
   it('si la API falla NO dice «nada por limpiar» callado: dice el error', async () => {
     apiRequest.mockReset();
     apiRequest.mockRejectedValue(Object.assign(new Error('x'), { status: 500, body: { detail: 'Se cayó' } }));
