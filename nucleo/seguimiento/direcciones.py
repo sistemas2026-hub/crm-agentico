@@ -62,17 +62,26 @@ def similitud(a: frozenset[str], b: frozenset[str]) -> float:
     return len(a & b) / len(a | b)
 
 
-def parecidos(direcciones: list[str | None]) -> list[float | None]:
+def parecidos(direcciones: list[str | None],
+              grupos: list | None = None) -> list[float | None]:
     """Por cada direccion, cuanto se parece a la MAS parecida de las demas.
 
-    None para una direccion vacia, y para todas si la caja tiene menos de
-    `MINIMO_DE_DIRECCIONES` que digan algo.
+    Con `grupos` (uno por direccion), solo se compara contra las de OTRO
+    grupo, y el minimo se cuenta en grupos: en el censo, un grupo es un
+    precinto, y sus filas son el mismo puerto (auditoria independiente,
+    03/12/2026: un cliente recontratado en la misma casa se parecia a si
+    mismo, 1,0, y ensuciaba la medicion del umbral).
+
+    None para una direccion vacia, y para todas si hay menos de
+    `MINIMO_DE_DIRECCIONES` (o grupos) que digan algo.
     """
+    grupos = list(range(len(direcciones))) if grupos is None else list(grupos)
     normales = [normalizar(d) for d in direcciones]
     utiles = [i for i, n in enumerate(normales) if n]
-    if len(utiles) < MINIMO_DE_DIRECCIONES:
+    if len({grupos[i] for i in utiles}) < MINIMO_DE_DIRECCIONES:
         return [None] * len(direcciones)
     salida: list[float | None] = [None] * len(direcciones)
     for i in utiles:
-        salida[i] = max(similitud(normales[i], normales[j]) for j in utiles if j != i)
+        salida[i] = max(similitud(normales[i], normales[j])
+                        for j in utiles if grupos[j] != grupos[i])
     return salida

@@ -66,6 +66,15 @@ p = D.parecidos(["calle 5 # 10-20", "", "calle 5 # 10-30", "calle 5 # 10-40"])
 afirmar(p[1] is None and all(isinstance(x, float) for x in (p[0], p[2], p[3])),
         "una vacía entre otras: ella None, las demás con número", str(p))
 
+print("\n4. con grupos: las del mismo grupo (el mismo precinto) no se comparan entre sí")
+dirs = ["calle 5 # 10-20 la candelaria", "calle 5 # 10-30 la candelaria",
+        "cr 80 # 120-15 villa del rey", "cr 80 # 120-15 villa del rey"]
+p = D.parecidos(dirs, grupos=["1", "2", "MAL", "MAL"])
+afirmar(p[2] < 0.25 and p[3] < 0.25, "dos filas iguales del mismo precinto no se parecen a sí mismas",
+        str(p))
+afirmar(D.parecidos(dirs[:3] + [dirs[1]], grupos=["1", "2", "2", "2"]) == [None] * 4,
+        "dos grupos no alcanzan, aunque sean cuatro filas")
+
 print()
 if fallos:
     print(f"[FALLA] {len(fallos)} comprobacion(es) no pasaron.")

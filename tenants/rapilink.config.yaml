@@ -6979,6 +6979,9 @@ herramientas:
     # vivo, agosto 2026), y entre ellas hay clientes activos.
     reintentar_identificador_como:
       sn_onu: gpon_hex
+    # 5 s y no los 15 del ejecutor (auditoria independiente, 03/12/2026): el
+    # censo entero espera 150 s, y get_onu_details tarda 0,6 a 1,5 s.
+    timeout_segundos: 5
     lee_pon_de_onu: true
     parametros_de_pon:
       argumento_serial: sn_onu

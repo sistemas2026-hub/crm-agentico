@@ -354,8 +354,11 @@ for i in range(30):
     ONUS[f"HWTCT{i:07d}"] = _onu("3", "1", "3")
 llamadas_onu.clear()
 pones([f"T{i}" for i in range(30)])
-afirmar(len(llamadas_onu) <= C.MAXIMO_DE_CONSULTAS_ONU == 24,
-        "como mucho 24 consultas a SmartOLT por censo", str(len(llamadas_onu)))
+#  PETICIONES, NO LLAMADAS (auditoria independiente, 03/12/2026): con el
+#  reintento en hexadecimal cada llamada puede ser DOS peticiones a SmartOLT.
+afirmar(len(llamadas_onu) * 2 <= C.MAXIMO_DE_PETICIONES_ONU == 24,
+        "como mucho 24 PETICIONES a SmartOLT por censo, contando el reintento hexadecimal",
+        str(len(llamadas_onu)))
 llamadas_onu.clear()
 r, p = pones(["A1", "A2", "A3"], config=SIN_ONU)
 afirmar(not llamadas_onu and r["pon_de_la_caja"] is None,
@@ -364,6 +367,54 @@ r, _ = pones(["A1", "A2", "A3", "B1"])
 texto = repr(r)
 for dato in ("HWTC0000000", "NOMBRE SECRETO", "no sale"):
     afirmar(dato not in texto, f"no sale «{dato}»", texto[:300])
+
+print("\n11b. lo que encontró la auditoría independiente (03/12/2026)")
+herr_pon_cfg = C.herramienta_de_pon(CONFIG)
+afirmar(herr_pon_cfg.timeout_segundos == 5,
+        "cada petición del PON espera como mucho 5 s (no los 15 del ejecutor)")
+#  C1: SmartOLT COLGADO (no caido rapido). Un reloj falso avanza 10 s por
+#  consulta: el censo corta por presupuesto y los veredictos salen igual.
+reloj = [0.0]
+ahora_real = C._ahora
+C._ahora = lambda: reloj[0]
+ejecutar_lento = ejecutor_http.ejecutar
+
+
+def _lento(herr, args, tenant, variables_tenant=None):
+    if getattr(herr, "lee_pon_de_onu", False):
+        reloj[0] += 10
+    return ejecutar_lento(herr, args, tenant, variables_tenant)
+
+
+ejecutor_http.ejecutar = _lento
+llamadas_onu.clear()
+r = C.censar(CONFIG, "rapilink", CAJA, [f"T{i}" for i in range(30)])
+ejecutor_http.ejecutar = ejecutar_lento
+C._ahora = ahora_real
+afirmar(len(llamadas_onu) <= C.PRESUPUESTO_SMARTOLT_SEGUNDOS // 10 + 1,
+        "con SmartOLT lento se corta por TIEMPO TOTAL, no se espera a 24", str(len(llamadas_onu)))
+afirmar(len(r["precintos"]) == 30 and all(x["veredicto"] == "ocupado" for x in r["precintos"]),
+        "y los 30 veredictos de WispHub salen igual")
+#  Y si SmartOLT no reconoce nada, 3 fallos seguidos cortan.
+for i in range(10):
+    PROVEEDOR[f"U{i}"] = _activo(600 + i, f"DESCONOCIDA{i:04d}")
+llamadas_onu.clear()
+pones([f"U{i}" for i in range(10)])
+afirmar(len(llamadas_onu) == 3, "3 fallos seguidos de SmartOLT cortan las consultas",
+        str(len(llamadas_onu)))
+#  I2: la mayoria cuenta PRECINTOS (puertos de la caja), no ONUs. Un precinto
+#  mal leido con 4 clientes de otra caja no impone su PON.
+for i, sn in enumerate(("HWTCP0000001", "HWTCP0000002", "HWTCP0000003")):
+    PROVEEDOR[f"P{i}"] = _activo(700 + i, sn)
+    ONUS[sn] = _onu("3", "1", "3")
+PROVEEDOR["MAL"] = sum((_activo(710 + i, f"HWTCM000000{i}") for i in range(4)), [])
+for i in range(4):
+    ONUS[f"HWTCM000000{i}"] = _onu("3", "1", "9")
+r, p = pones(["P0", "P1", "P2", "MAL"])
+afirmar((r["pon_de_la_caja"] or {}).get("puerto") == "3",
+        "el PON de la caja lo deciden 3 precintos, no las 4 ONUs de uno solo",
+        str(r["pon_de_la_caja"]))
+afirmar(p["MAL"] == "otro_pon" and p["P0"] == "coincide", "y el mal leído es el marcado", str(p))
 
 print("\n12. la dirección, entre los clientes de la caja (03/12/2026)")
 
@@ -406,6 +457,17 @@ CERO = CONFIG.model_copy(deep=True)
 CERO.censo_de_caja.umbral_de_direccion = 0
 _, d = direcciones(CERO)
 afirmar("no_se_parece" not in {v[0] for v in d.values()}, "con umbral 0 nadie «no se parece»", str(d))
+#  M1 (auditoria): dos filas del MISMO precinto no se comparan entre si. Un
+#  cliente recontratado en la misma casa no «se parece» a si mismo.
+PROVEEDOR["ZZ"] = (_con_direccion(6, "Cancelado", "Carrera 80 # 120-15 Villa del Rey")
+                   + _con_direccion(7, "Activo", "Carrera 80 # 120-15 Villa del Rey"))
+r = C.censar(CON_UMBRAL, "rapilink", CAJA, ["Z1", "Z2", "Z3", "ZZ"])
+dz = {x["precinto"]: (x["direccion"], x["similitud_de_direccion"]) for x in r["precintos"]}
+afirmar(dz["ZZ"][0] == "no_se_parece", "un precinto con dos filas de otra zona: no_se_parece",
+        str(dz))
+r = C.censar(CON_UMBRAL, "rapilink", CAJA, ["Z1", "ZZ"])
+afirmar(all(x["similitud_de_direccion"] is None for x in r["precintos"]),
+        "dos precintos son dos, aunque sean tres filas: no se decide")
 r = C.censar(CON_UMBRAL, "rapilink", CAJA, ["Z1", "Z2"])
 afirmar(all(x["direccion"] == "sin_dato" and x["similitud_de_direccion"] is None
             for x in r["precintos"]), "con dos direcciones no se decide")

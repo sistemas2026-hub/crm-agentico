@@ -41,6 +41,8 @@ ser una contraseña de verdad.
 """
 from __future__ import annotations
 
+import time
+
 LIBRE, OCUPADO, REVISAR, NO_SE_PUDO = "libre", "ocupado", "revisar", "no_se_pudo"
 
 #: Cuantos precintos por censo. Una caja tiene 8, 16 o 32 puertos; mas que esto
@@ -231,7 +233,10 @@ def _sumar_direccion(config, pb, filas_de: dict, salida: list[dict]) -> None:
             textos.append(_del_proveedor(f, pb.campo_direccion))
     umbral = config.censo_de_caja.umbral_de_direccion
     peor: dict[str, float] = {}
-    for p, valor in zip(dueños, direcciones.parecidos(textos)):
+    #  Agrupadas por precinto (auditoria independiente): las filas de un mismo
+    #  precinto --un cliente recontratado en la misma casa-- no se comparan
+    #  entre si, porque se parecerian a si mismas.
+    for p, valor in zip(dueños, direcciones.parecidos(textos, grupos=dueños)):
         if valor is not None:
             peor[p] = min(valor, peor.get(p, 1.0))
     for x in salida:
@@ -243,11 +248,23 @@ def _sumar_direccion(config, pb, filas_de: dict, salida: list[dict]) -> None:
             x["direccion"] = NO_SE_PARECE if valor < umbral else SE_PARECE
 
 
-#: Cuantas ONUs se le preguntan a la red por censo (03/12/2026). El proveedor
-#: de la primera empresa da 1.000 consultas por hora COMPARTIDAS con todo el
-#: asistente; un censo de 48 precintos no puede gastar 48.
-MAXIMO_DE_CONSULTAS_ONU = 24
+#: Cuantas PETICIONES se le hacen a la red por censo (03/12/2026). El
+#: proveedor de la primera empresa da 1.000 por hora COMPARTIDAS con todo el
+#: asistente; un censo de 48 precintos no puede gastar 48. Son peticiones y no
+#: llamadas (auditoria independiente): con el reintento en hexadecimal una
+#: llamada puede ser dos, y un tope que contara llamadas dejaba pasar 48.
+MAXIMO_DE_PETICIONES_ONU = 24
+#: El censo espera al motor 150 s del lado de la plataforma, y si se pasa se
+#: pierden TAMBIEN los veredictos, que ya estaban. SmartOLT colgado (no caido
+#: rapido) con 24 consultas de 15 s eran 360 s (auditoria independiente).
+#: Esto es lo que se le da a la red, en total; lo que no entra queda sin_dato.
+PRESUPUESTO_SMARTOLT_SEGUNDOS = 40
+#: Fallos seguidos que cortan: la red no esta contestando, y seguir solo gasta
+#: cupo y tiempo.
+FALLOS_SEGUIDOS_QUE_CORTAN = 3
 COINCIDE, OTRO_PON, SIN_DATO = "coincide", "otro_pon", "sin_dato"
+
+_ahora = time.monotonic
 
 
 def _pon_de(herr, config, tenant: str, sn: str) -> dict | None:
@@ -293,9 +310,13 @@ def _clave(pon: dict) -> tuple[str, str, str]:
 def _sumar_pon(config, tenant: str, pb, filas_de: dict, salida: list[dict]) -> dict | None:
     """Pone `pon` en cada precinto de `salida` y devuelve el PON de la caja.
 
-    El PON de la caja es el que comparte la MAYORIA ESTRICTA de los clientes
-    con PON leido, y solo si son al menos 2. Sin eso, la caja no tiene PON y
-    nadie «no coincide»: un dato que falta nunca se lee como sospechoso.
+    El PON de la caja es el que comparte la MAYORIA ESTRICTA de los
+    PRECINTOS con PON leido, y solo si son al menos 2. Un precinto vota si
+    todas sus ONUs leidas estan en el mismo PON; uno con ONUs en PON distintos
+    no vota. Por precinto y no por ONU (auditoria independiente): un precinto
+    mal leido con cuatro clientes de otra caja imponia su PON y marcaba a los
+    buenos. Sin mayoria, la caja no tiene PON y nadie «no coincide»: un dato
+    que falta nunca se lee como sospechoso.
     """
     from nucleo.seguimiento.alta_de_cliente import _del_proveedor, _llano
 
@@ -306,7 +327,9 @@ def _sumar_pon(config, tenant: str, pb, filas_de: dict, salida: list[dict]) -> d
     if herr is None or not con_onu or not pb.campo_sn_onu:
         return None
 
-    #  Cada serial UNA vez, y como mucho MAXIMO_DE_CONSULTAS_ONU.
+    #  Cada serial UNA vez, con tope de peticiones, de tiempo y de fallos.
+    por_llamada = 2 if getattr(herr, "reintentar_identificador_como", None) else 1
+    inicio, peticiones, fallos_seguidos = _ahora(), 0, 0
     pon_de_sn: dict[str, dict | None] = {}
     sns_de: dict[str, list[str]] = {}
     for p, filas in filas_de.items():
@@ -317,19 +340,30 @@ def _sumar_pon(config, tenant: str, pb, filas_de: dict, salida: list[dict]) -> d
             if not sn:
                 continue
             sns_de.setdefault(p, []).append(sn)
-            if sn not in pon_de_sn and len(pon_de_sn) < MAXIMO_DE_CONSULTAS_ONU:
-                pon_de_sn[sn] = _pon_de(herr, config, tenant, sn)
+            if (sn in pon_de_sn or peticiones + por_llamada > MAXIMO_DE_PETICIONES_ONU
+                    or fallos_seguidos >= FALLOS_SEGUIDOS_QUE_CORTAN
+                    or _ahora() - inicio > PRESUPUESTO_SMARTOLT_SEGUNDOS):
+                continue
+            peticiones += por_llamada
+            pon_de_sn[sn] = _pon_de(herr, config, tenant, sn)
+            fallos_seguidos = 0 if pon_de_sn[sn] is not None else fallos_seguidos + 1
 
-    leidos = [pon for pon in pon_de_sn.values() if pon is not None]
+    #  El voto de cada precinto: su PON, si todas sus ONUs leidas coinciden.
+    votos: list[tuple] = []
+    for p, sns in sns_de.items():
+        claves = {_clave(pon_de_sn[sn]) for sn in sns if pon_de_sn.get(sn) is not None}
+        if len(claves) == 1:
+            votos.append(next(iter(claves)))
     cuenta: dict[tuple, int] = {}
-    for pon in leidos:
-        cuenta[_clave(pon)] = cuenta.get(_clave(pon), 0) + 1
+    for clave in votos:
+        cuenta[clave] = cuenta.get(clave, 0) + 1
     if not cuenta:
         return None
     ganador, veces = max(cuenta.items(), key=lambda kv: kv[1])
-    if len(leidos) < 2 or veces * 2 <= len(leidos):
+    if len(votos) < 2 or veces * 2 <= len(votos):
         return None
 
+    leidos = [pon for pon in pon_de_sn.values() if pon is not None]
     cajas: dict[str, int] = {}
     nombre_olt = ""
     for pon in leidos:

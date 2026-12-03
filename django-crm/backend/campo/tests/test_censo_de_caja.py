@@ -391,3 +391,14 @@ def test_g5_medir_direcciones_imprime_cortes_y_NINGUNA_direccion(orden, user_pro
         assert corte in texto
     assert "usados" in texto and "resto" in texto
     assert "Candelaria" not in texto and "9429" not in texto
+
+
+def test_g6_BUSCALO_EN_no_pierde_tarjeta_y_puerto_si_la_OLT_tiene_parentesis(orden, user_profile,
+                                                                            motor):
+    """Auditoria independiente: se armaba cortando el texto en el primer « («."""
+    motor["respuesta"] = (200, {**CON_SEÑALES, "pon_de_la_caja": {
+        **PON, "nombre_olt": "OLT-RAPILINK (SEDE 2)"}})
+    c = _pedir_y_consultar(orden, user_profile, motor, ["9429", "0123", "5555"])
+    lineas = {p["precinto"]: p for p in c.para_la_oficina()["precintos"]}
+    assert lineas["5555"]["donde_buscar"].startswith(
+        "Búscalo en OLT-RAPILINK (SEDE 2) · tarjeta 1 · puerto 3:")

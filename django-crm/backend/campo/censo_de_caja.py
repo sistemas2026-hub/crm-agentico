@@ -160,8 +160,9 @@ class LineaDeCenso(BaseModel):
     limpiada_por = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL,
                                      related_name="lineas_de_censo_limpiadas")
     limpiada_en = models.DateTimeField(null=True, blank=True)
-    #  LAS SEÑALES (03/12/2026). No cambian el veredicto: avisan. Vacio = el
-    #  motor no las mando. La similitud es un numero sin PII, para elegir el
+    #  LAS SEÑALES (03/12/2026). No cambian el veredicto: avisan. Una que el
+    #  motor no mando, o que no se reconoce, se guarda «sin_dato»; vacio queda
+    #  solo en las lineas anteriores a esto. La similitud es un numero sin PII, para elegir el
     #  umbral midiendo (`medir_direcciones_del_censo`); no va al telefono.
     pon = models.CharField(max_length=12, blank=True, default="")
     direccion = models.CharField(max_length=12, blank=True, default="")
@@ -190,8 +191,12 @@ class LineaDeCenso(BaseModel):
     def para_la_oficina(self) -> dict:
         from campo.services.inventario import nombre_de
 
-        pon = texto_del_pon(self.censo.pon_de_la_caja)
-        donde = (f"Búscalo en {pon.split(' (')[0]}: es el cliente de ese puerto que no "
+        #  Sin la caja, armado desde el dato y no cortando el texto: un nombre
+        #  de OLT con « (» perdia tarjeta y puerto (auditoria independiente).
+        pon_de_la_caja = self.censo.pon_de_la_caja
+        pon = texto_del_pon({**pon_de_la_caja, "caja": ""}
+                            if isinstance(pon_de_la_caja, dict) else None)
+        donde = (f"Búscalo en {pon}: es el cliente de ese puerto que no "
                  "tiene precinto cargado." if pon and self.motivo == "sin_cliente" else "")
         return {**self.para_el_tecnico(), "motivo_clave": self.motivo, "donde_buscar": donde,
                 "servicios": list(self.servicios or []), "estados": list(self.estados or []),
