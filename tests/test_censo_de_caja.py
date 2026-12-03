@@ -190,6 +190,61 @@ afirmar(C.clasificar([{"id_servicio": 1, "estado": "Cancelado", "password_cpe": 
                      CONFIG.censo_de_caja) == ("libre", "cancelado"),
         "y el campo presente pero vacío sí es caja vacía (44 % medido)")
 
+print("\n10. la configuración del PON y de la dirección (03/12/2026)")
+afirmar(CONFIG.censo_de_caja.estados_con_onu == ["Activo", "Suspendido"],
+        "en la semilla, activos y suspendidos tienen ONU")
+afirmar(CONFIG.censo_de_caja.umbral_de_direccion is None,
+        "el aviso de dirección sale APAGADO: sin umbral por defecto")
+herr_pon = next((h for h in CONFIG.herramientas if h.lee_pon_de_onu), None)
+afirmar(herr_pon is not None and herr_pon.parametros_de_pon.campo_tarjeta == "board",
+        "la herramienta del PON se encuentra por su marca y sabe dónde viene la tarjeta")
+afirmar(C.herramienta_de_pon(CONFIG) is herr_pon, "y el motor la encuentra por la marca")
+afirmar(pb.campo_sn_onu == "sn_onu" and pb.campo_direccion == "direccion",
+        "la búsqueda por precinto sabe dónde vienen el serial y la dirección")
+base_pon = herr_pon.model_dump() if herr_pon else {}
+for cambio, dice in (({"parametros_de_pon": None}, "van juntos"),
+                     ({"metodo": "POST"}, "no es GET"),
+                     ({"solo_lectura": False, "requiere_confirmacion": True}, "solo lectura")):
+    try:
+        schema.Herramienta.model_validate({**base_pon, **cambio})
+        afirmar(False, f"el esquema rechaza la del PON con {cambio}")
+    except Exception as e:                                       # noqa: BLE001
+        afirmar(dice in str(e), f"el esquema rechaza la del PON con {cambio}", str(e)[:200])
+crudo = CONFIG.model_dump()
+rol = next(iter(crudo["roles"]))
+crudo["roles"][rol]["puede_consultar"] = [*crudo["roles"][rol]["puede_consultar"], "leer_pon_de_onu"]
+try:
+    schema.TenantConfig.model_validate(crudo)
+    afirmar(False, "ningún rol del modelo puede leer el PON del censo")
+except Exception as e:                                           # noqa: BLE001
+    afirmar("leer_pon_de_onu" in str(e), "ningún rol del modelo puede leer el PON del censo",
+            str(e)[:300])
+for umbral, vale in ((0, True), (0.25, True), (1, True), (1.5, False), (-0.1, False)):
+    try:
+        schema.CensoDeCaja(umbral_de_direccion=umbral)
+        afirmar(vale, f"umbral {umbral} {'se acepta' if vale else 'se rechaza'}")
+    except Exception:                                            # noqa: BLE001
+        afirmar(not vale, f"umbral {umbral} {'se acepta' if vale else 'se rechaza'}")
+try:
+    schema.CensoDeCaja(estados_con_onu=["Activo", "activo"])
+    afirmar(False, "estados con ONU repetidos se rechazan")
+except Exception:                                                # noqa: BLE001
+    afirmar(True, "estados con ONU repetidos se rechazan")
+from nucleo.config import editor                                 # noqa: E402
+doc: dict = {}
+editor._mutar_censo_de_caja(doc, {"umbral_de_direccion": 0.25, "estados_con_onu": ["Activo"]})
+afirmar(doc["censo_de_caja"] == {"umbral_de_direccion": 0.25, "estados_con_onu": ["Activo"]},
+        "el editor guarda el umbral y los estados con ONU", str(doc))
+editor._mutar_censo_de_caja(doc, {"umbral_de_direccion": None})
+afirmar(doc["censo_de_caja"]["umbral_de_direccion"] is None, "y el umbral se puede apagar")
+for valores, dice in (({"umbral_de_direccion": "x"}, "numero"), ({"otra": 1}, "no se pueden cambiar"),
+                      ({"umbral_de_direccion": True}, "numero")):
+    try:
+        editor._mutar_censo_de_caja({}, valores)
+        afirmar(False, f"el editor rechaza {valores}")
+    except editor.ErrorEdicion as e:
+        afirmar(dice in str(e), f"el editor rechaza {valores}", str(e))
+
 print()
 if fallos:
     print(f"[FALLA] {len(fallos)} comprobacion(es) no pasaron.")

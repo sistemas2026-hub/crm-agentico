@@ -6592,6 +6592,10 @@ herramientas:
       campo_id: id_servicio
       campo_estado: estado
       campo_caja: password_cpe
+      # El PON y la direccion (03/12/2026). Vienen en la misma fila: no hace
+      # falta otra consulta. Se usan dentro del motor y no salen.
+      campo_sn_onu: sn_onu
+      campo_direccion: direccion
 
   - nombre: buscar_instalacion_por_ip
     tipo: http
@@ -6952,6 +6956,37 @@ herramientas:
     auth_header: X-Token
     extraer_de: onu_details
     lee_onu: true
+
+  - nombre: leer_pon_de_onu
+    tipo: http
+    descripcion: >
+      En que OLT, tarjeta y puerto PON esta la ONU de un cliente, y en que caja
+      la tiene SmartOLT. La usa el censo de una caja llena (03/12/2026) con los
+      clientes activos y suspendidos de la caja. No la llama el modelo.
+    solo_lectura: true
+    # Una herramienta PROPIA y no `consultar_topologia_ont` (la llama el modelo
+    # desde soporte) ni `leer_onu_autorizada` (sumarle el reintento cambiaria
+    # «Activar ONU»): un cambio del lado de cualquiera no rompe el censo.
+    roles_permitidos: [administracion]
+    base_url_ref: SMARTOLT_SUBDOMINIO
+    endpoint: /api/onu/get_onu_details/{sn_onu}
+    metodo: GET
+    auth_ref: SMARTOLT_API_KEY
+    auth_esquema: ""
+    auth_header: X-Token
+    extraer_de: onu_details
+    # 68 de 4.966 ONUs solo responden con el serial en hexadecimal (medido en
+    # vivo, agosto 2026), y entre ellas hay clientes activos.
+    reintentar_identificador_como:
+      sn_onu: gpon_hex
+    lee_pon_de_onu: true
+    parametros_de_pon:
+      argumento_serial: sn_onu
+      campo_olt: olt_id
+      campo_nombre_olt: olt_name
+      campo_tarjeta: board
+      campo_puerto: port
+      campo_caja: odb_name
 
   - nombre: listar_zonas_de_smartolt
     tipo: http
@@ -8630,3 +8665,8 @@ aviso_de_suspension:
 censo_de_caja:
   estados_que_liberan: [Cancelado]
   cajas_sin_dato: [CAJA NO MARCADA]
+  # El PON de la caja (03/12/2026): se lee la ONU de los activos y suspendidos.
+  # El usuario: «solo los activos y suspendidos, porque cancelado no va a
+  # salir» en SmartOLT. El umbral de direccion NO va aca: sale apagado y se
+  # elige midiendo censos reales (medir_direcciones_del_censo).
+  estados_con_onu: [Activo, Suspendido]

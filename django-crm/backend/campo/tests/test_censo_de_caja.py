@@ -300,3 +300,16 @@ def test_f2_CON_MARCA_el_otra_caja_sigue_como_siempre(orden, user_profile, motor
     c = _pedir_y_consultar(orden, user_profile, motor)
     linea = c.lineas.get(precinto="7777").para_el_tecnico()
     assert linea["motivo"] == C.LineaDeCenso.MOTIVOS["otra_caja"]
+
+
+def test_e4_la_config_del_PON_y_la_direccion_LLEGA_al_motor(admin_client, motor):
+    """03/12/2026: sin esto la pantalla las mandaba y el backend las tiraba."""
+    url = "/api/campo/censos-de-caja/configuracion/"
+    motor["config"] = (200, {"estados_con_onu": ["Activo"], "umbral_de_direccion": 0.25,
+                             "disponible": True})
+    r = admin_client.put(url, {"estados_con_onu": ["Activo"], "umbral_de_direccion": 0.25},
+                         format="json")
+    assert r.status_code == 200
+    _, _, cuerpo = motor["pedidos"][-1]
+    assert cuerpo["estados_con_onu"] == ["Activo"]
+    assert cuerpo["umbral_de_direccion"] == 0.25

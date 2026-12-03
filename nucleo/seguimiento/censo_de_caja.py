@@ -62,6 +62,12 @@ def herramienta(config):
                  if getattr(h, "busca_cliente_por_precinto", False)), None)
 
 
+def herramienta_de_pon(config):
+    """La que lee en que puerto PON esta una ONU, POR SU MARCA (03/12/2026)."""
+    return next((h for h in (config.herramientas or [])
+                 if getattr(h, "lee_pon_de_onu", False)), None)
+
+
 def disponible(config) -> bool:
     """Si esta empresa puede censar: la herramienta Y los estados que liberan."""
     censo = getattr(config, "censo_de_caja", None)

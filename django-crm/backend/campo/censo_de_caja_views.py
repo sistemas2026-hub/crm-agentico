@@ -121,7 +121,9 @@ class ConfiguracionDelCensoView(APIView):
         if prohibido is not None:
             return prohibido
         datos = request.data if isinstance(request.data, dict) else {}
-        valores = {k: datos[k] for k in ("estados_que_liberan", "cajas_sin_dato") if k in datos}
+        valores = {k: datos[k] for k in ("estados_que_liberan", "cajas_sin_dato",
+                                         "estados_con_onu", "umbral_de_direccion")
+                   if k in datos}
         if not valores:
             return Response({"detail": "No llegó nada que guardar."},
                             status=status.HTTP_400_BAD_REQUEST)

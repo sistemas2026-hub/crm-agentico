@@ -1389,11 +1389,45 @@ class ParametrosDeBusquedaPorPrecinto(Base):
     #: entonces esta comparacion es un oraculo de igualdad: dejalo vacio
     #: (revisor de PII, 02/12/2026).
     campo_caja: str = ""
+    #: EL CENSO CON SMARTOLT Y DIRECCIONES (03/12/2026). Donde vienen el
+    #: serial de la ONU y la direccion del cliente en cada fila. Vacio = esa
+    #: señal no se calcula. Los dos se usan en memoria dentro del motor y no
+    #: salen: ni el serial ni la direccion (ver censo_de_caja.censar).
+    campo_sn_onu: str = ""
+    campo_direccion: str = ""
 
     @model_validator(mode="after")
     def _con_nombres(self):
         if not self.filtro.strip() or not self.campo_id.strip() or not self.campo_estado.strip():
             raise ValueError("faltan 'filtro', 'campo_id' o 'campo_estado'")
+        return self
+
+
+class ParametrosDePon(Base):
+    """Como se lee en ESTE proveedor en que puerto PON esta una ONU (03/12/2026).
+
+    El censo de una caja llena busca el PON de los clientes activos y
+    suspendidos de la caja: el que comparten casi todos es el de la caja, y un
+    precinto en otro PON probablemente esta mal leido. Los nombres son del
+    proveedor: en la primera empresa, SmartOLT `get_onu_details`.
+    """
+
+    #: El argumento de la herramienta que lleva el serial de la ONU.
+    argumento_serial: str
+    #: En la respuesta: la OLT (id estable), su nombre para mostrar, la
+    #: tarjeta, el puerto, y el nombre de la caja si el proveedor lo tiene.
+    campo_olt: str
+    campo_nombre_olt: str = ""
+    campo_tarjeta: str
+    campo_puerto: str
+    campo_caja: str = ""
+
+    @model_validator(mode="after")
+    def _con_nombres(self):
+        if not all(x.strip() for x in (self.argumento_serial, self.campo_olt,
+                                         self.campo_tarjeta, self.campo_puerto)):
+            raise ValueError("faltan 'argumento_serial', 'campo_olt', 'campo_tarjeta' "
+                             "o 'campo_puerto'")
         return self
 
 
@@ -1978,6 +2012,10 @@ class Herramienta(Base):
     #: dispara el backend cuando el tecnico manda el censo; no el modelo.
     busca_cliente_por_precinto: bool = False
     parametros_de_busqueda_por_precinto: ParametrosDeBusquedaPorPrecinto | None = None
+    #: Y EN QUE PUERTO PON ESTA LA ONU de un cliente (03/12/2026), para el
+    #: mismo censo. Solo lee; no es de ningun agente.
+    lee_pon_de_onu: bool = False
+    parametros_de_pon: ParametrosDePon | None = None
     lee_tarea: bool = False
     parametros_de_tarea: ParametrosDeTarea | None = None
     #: Pasa a cliente una instalacion (26/11/2026). La escritura que da
@@ -2881,6 +2919,7 @@ class Herramienta(Base):
                  "busca un cliente por su IP"),
                 ("busca_cliente_por_precinto", "parametros_de_busqueda_por_precinto",
                  "busca el cliente de un precinto"),
+                ("lee_pon_de_onu", "parametros_de_pon", "lee el PON de una ONU"),
                 ("lee_tarea", "parametros_de_tarea", "lee una tarea"),
                 ("activa_servicio", "parametros_de_activacion",
                  "pasa una instalacion a cliente"),
@@ -2909,7 +2948,7 @@ class Herramienta(Base):
         #  dueño de cualquier precinto a quien tenga el token.
         if ((self.crea_cliente or self.busca_cliente_por_ip or self.lee_tarea
              or self.activa_servicio or self.completa_cliente_activado
-             or self.busca_cliente_por_precinto)
+             or self.busca_cliente_por_precinto or self.lee_pon_de_onu)
                 and self.invocable_por_servicio):
             raise ValueError(
                 f"'{self.nombre}' es una herramienta del alta y no puede ser "
@@ -2918,10 +2957,11 @@ class Herramienta(Base):
         #  Y LA DEL CENSO, POR GET (auditoria de frontera, 02/12/2026): la
         #  frontera la trata como lectura por `solo_lectura`, y nada impedia
         #  declararla con otro metodo.
-        if self.busca_cliente_por_precinto and (self.metodo or "GET").upper() != "GET":
-            raise ValueError(f"'{self.nombre}' busca por precinto y no es GET: solo lee.")
+        if ((self.busca_cliente_por_precinto or self.lee_pon_de_onu)
+                and (self.metodo or "GET").upper() != "GET"):
+            raise ValueError(f"'{self.nombre}' es una lectura del censo y no es GET: solo lee.")
         if (self.busca_cliente_por_ip or self.lee_tarea
-                or self.busca_cliente_por_precinto) and not self.solo_lectura:
+                or self.busca_cliente_por_precinto or self.lee_pon_de_onu) and not self.solo_lectura:
             raise ValueError(
                 f"'{self.nombre}' es una lectura del alta y no se declara de "
                 f"solo lectura.")
@@ -4993,8 +5033,18 @@ class CensoDeCaja(Base):
     #: Los textos de caja que dicen que NO se sabe la caja --en la primera
     #: empresa, «CAJA NO MARCADA»--: cuentan como caja vacia, no como otra.
     cajas_sin_dato: list[str] = Field(default_factory=list)
+    #: EL PON Y LA DIRECCION (03/12/2026). Que estados tienen ONU en el
+    #: proveedor de la red: de esos clientes se lee el PON. El usuario: «solo
+    #: los activos y suspendidos, porque cancelado no va a salir». Sin valor
+    #: por defecto: vacia = no se consulta (falla cerrado).
+    estados_con_onu: list[str] = Field(default_factory=list)
+    #: Debajo de esta similitud (0 a 1) la direccion de un cliente «no se
+    #: parece» a las de la caja. SIN VALOR POR DEFECTO a proposito: vacio = no
+    #: hay aviso de direccion. Se elige midiendo censos reales
+    #: (`medir_direcciones_del_censo`), no adivinando.
+    umbral_de_direccion: float | None = Field(default=None, ge=0, le=1)
 
-    @field_validator("estados_que_liberan", "cajas_sin_dato")
+    @field_validator("estados_que_liberan", "cajas_sin_dato", "estados_con_onu")
     @classmethod
     def _sin_vacios(cls, v):
         import re
@@ -5790,7 +5840,7 @@ class TenantConfig(Base):
             # identidad verificada, a quien elija la IP.
             del_alta = sorted(h.nombre for h in self.herramientas
                               if (h.crea_cliente or h.busca_cliente_por_ip or h.lee_tarea
-                                  or h.busca_cliente_por_precinto
+                                  or h.busca_cliente_por_precinto or h.lee_pon_de_onu
                                   or h.activa_servicio or h.completa_cliente_activado
                                   or h.busca_onu_sin_autorizar or h.autoriza_onu
                                   or h.lee_onu or h.lista_zonas_de_red

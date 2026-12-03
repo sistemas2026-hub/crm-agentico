@@ -1955,16 +1955,23 @@ def guardar_limites_suspension(tenant: str, valores: dict) -> TenantConfig:
 
 
 #: Lo que la pantalla del censo de caja puede cambiar (02/12/2026).
-CENSO_DE_CAJA = ("estados_que_liberan", "cajas_sin_dato")
+CENSO_DE_CAJA = ("estados_que_liberan", "cajas_sin_dato", "estados_con_onu",
+                 "umbral_de_direccion")
 
 
 def _mutar_censo_de_caja(doc: dict, valores: dict) -> None:
-    """Solo las listas del censo. Que no haya repetidos lo valida CensoDeCaja;
-    una lista que no es lista no llega al esquema."""
+    """Las listas del censo y el umbral de direccion (03/12/2026). Que no haya
+    repetidos y que el umbral vaya de 0 a 1 lo valida CensoDeCaja; lo que no
+    es del tipo no llega al esquema."""
     fuera = sorted(set(valores) - set(CENSO_DE_CAJA))
     if fuera:
         raise ErrorEdicion("no se pueden cambiar desde aca: " + ", ".join(fuera))
     for k, v in valores.items():
+        if k == "umbral_de_direccion":
+            #  `bool` es un `int` en Python: sin excluirlo, «True» seria 1.
+            if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
+                raise ErrorEdicion(f"'{k}' va como un numero de 0 a 1, o vacio.")
+            continue
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
             raise ErrorEdicion(f"'{k}' va como una lista de textos.")
     seccion = dict(doc.get("censo_de_caja") or {})

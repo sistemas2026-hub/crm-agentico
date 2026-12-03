@@ -6584,6 +6584,10 @@ def _censo_json(config) -> dict:
     c = config.censo_de_caja
     return {"estados_que_liberan": list(c.estados_que_liberan),
             "cajas_sin_dato": list(c.cajas_sin_dato),
+            #  El PON y la direccion (03/12/2026).
+            "estados_con_onu": list(c.estados_con_onu),
+            "umbral_de_direccion": c.umbral_de_direccion,
+            "tiene_el_pon": censo_de_caja.herramienta_de_pon(config) is not None,
             #  Si la empresa tiene como buscar un precinto: sin eso, la lista
             #  de estados no alcanza y la app no ofrece el censo.
             "tiene_la_busqueda": censo_de_caja.herramienta(config) is not None,
