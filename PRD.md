@@ -2652,6 +2652,13 @@ Decisiones del usuario:
   - una guarda del log que muere si se loguea el serial.
 - `verificador-de-api`, en vivo con la ONU de prueba: `olt_id`, `olt_name`, `board` y `port` existen y llegan como texto. La tarjeta puede ser «0»: se corrigió el caso en que llega como número. `odb_name` existe pero puede venir vacío.
 
+**Lo que cambió la auditoría independiente.** Todas las pruebas falseaban el ejecutor entero, así que no veían ni el tiempo, ni el reintento, ni los precintos con varias filas. Arreglos, cada uno con una prueba que se probó revirtiendo el arreglo en una copia:
+- **SmartOLT colgado** podía hacer salir el censo entero como «no se pudo»: 24 consultas de 15 s contra 150 s de espera. Ahora hay un **presupuesto de 40 s**, 5 s por petición y corte después de 3 fallos seguidos.
+- **El tope cuenta peticiones, no llamadas.** Con el reintento hexadecimal, una llamada son dos.
+- **La mayoría cuenta precintos, no ONUs.** Un precinto mal leído con 4 clientes de otra caja imponía su PON y marcaba a los buenos.
+- **Las filas de un mismo precinto no comparan su dirección entre sí.** Un cliente recontratado en la misma casa se parecía a sí mismo, con 1,0, y ensuciaba la medición del umbral.
+- **«Búscalo en…» se arma desde el dato.** Antes se armaba cortando texto, y perdía tarjeta y puerto si el nombre de la OLT tenía paréntesis.
+
 **NO VERIFICADO:**
 - Que la fila de WispHub `?usuario_cpe=` traiga `sn_onu` y `direccion`. No hubo clave de WispHub en el entorno de prueba: 403. `sn_onu` tiene antecedente medido en el listado; `direccion` no. Si no vinieran, las dos señales salen `sin_dato` y los veredictos no cambian.
 - La pantalla en el teléfono y en el navegador.
