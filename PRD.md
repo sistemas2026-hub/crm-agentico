@@ -2865,3 +2865,23 @@ La respuesta trae `ordenes_movidas` y `ordenes_en_otra_version`, y el aviso dice
 - Suite completa de la app: 463 de 466. Los tres rojos son de e2e: e2e_jornada pasa sola dos veces; e2e_002 falla 1 de 3 también en la base `4abbf286` y en esta rama, después de borrar su base de prueba vieja.
 - Una mutación sobre una copia montada, sin tocar el worktree, apagó el aviso de rehacer la foto, y su prueba murió.
 - `flutter analyze`: solo la advertencia previa de `respuestas!`.
+
+**LAS AUTORIZACIONES DE LA PERSONA NUEVA, EN UNA LEYENDA AL FIRMAR (04/12/2026).**
+- **Qué pidió el usuario, al probar la 1.0.44:** «quitar los botones de autorización y consulta de datos».
+- **Por qué no se quitaron sin más:**
+  - El servidor rechaza el contrato a nombre de otra persona sin el habeas data.
+  - El PDF es el consentimiento de esa persona (Ley 1581).
+- **Opciones que se le dieron:**
+  - leyenda con las dos autorizaciones;
+  - leyenda solo con el habeas data;
+  - quitarlas del todo, que exigía cambiar el servidor y dejaba el PDF sin autorización.
+- **Qué eligió:** la leyenda con las dos.
+- **Qué hace ahora la app:**
+  - En lugar de las casillas, arriba de la firma dice «Al firmar, esta persona:» y lista los textos que manda el servidor, con el nombre de la empresa.
+  - Envía las dos autorizaciones como aceptadas.
+- **Consecuencia:** las centrales de riesgo pasan de opcionales a incluidas en la firma.
+- **El servidor no cambia.** El PDF sigue diciendo «aceptadas por el suscriptor al firmar».
+- **Verificado:**
+  - `contrato_screen_test`: 32/32. La prueba se cambió a la conducta nueva (sin casillas, la leyenda, se firma sin tocar nada, las dos en `true`) y se vio fallar antes del cambio.
+  - Con `instalacion_en_la_ejecucion_test`, 53 en verde.
+  - `flutter analyze`: sin avisos.

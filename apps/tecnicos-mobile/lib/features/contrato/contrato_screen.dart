@@ -308,7 +308,6 @@ class _EstadoContrato extends State<ContratoScreen> {
   bool _otraPersona = false;
   final Map<String, String> _deLaSolicitud = <String, String>{};
   String _tipoDelOtro = '';
-  final Map<String, bool> _aceptadas = <String, bool>{};
   //  LA FOTO COTEJA LO ESCRITO (04/12/2026): lo leído de cada foto, el valor
   //  que el técnico decidió dejar por dato (el aviso vuelve si lo cambia), y
   //  el documento que puso la foto.
@@ -690,10 +689,11 @@ class _EstadoContrato extends State<ContratoScreen> {
           if (a is Map && (a['id'] ?? '').toString().isNotEmpty) Map<String, dynamic>.from(a),
       ];
 
-  /// Las que la persona nueva TIENE que aceptar para firmar a su nombre.
-  bool get _aceptoLasObligatorias => _autorizacionesDelOtro
-      .where((Map<String, dynamic> a) => a['obligatoria'] == true)
-      .every((Map<String, dynamic> a) => _aceptadas[a['id']] == true);
+  //  LA PERSONA NUEVA AUTORIZA AL FIRMAR (04/12/2026). Eran casillas; el
+  //  usuario pidió quitarlas y eligió una leyenda arriba de la firma que las
+  //  nombra todas: firmar debajo de ella es aceptarlas, y se mandan todas
+  //  aceptadas. El servidor sigue exigiendo el habeas data, y el PDF dice que
+  //  se aceptó al firmar.
 
   /// El técnico tocó «A nombre de otra persona»: nombre, apellido y documento
   /// quedan vacíos para escribir los de la persona nueva (lo de la solicitud
@@ -705,7 +705,6 @@ class _EstadoContrato extends State<ContratoScreen> {
         _campos[c]?.clear();
       }
       _tipoDelOtro = _tiposDeDocumento.isEmpty ? '' : _tiposDeDocumento.first;
-      _aceptadas.clear();
       _otraPersona = true;
     });
   }
@@ -715,7 +714,6 @@ class _EstadoContrato extends State<ContratoScreen> {
       for (final String c in _datosDelTitular) {
         _campos[c]?.text = _deLaSolicitud[c] ?? '';
       }
-      _aceptadas.clear();
       _otraPersona = false;
     });
   }
@@ -777,7 +775,7 @@ class _EstadoContrato extends State<ContratoScreen> {
       (_campos['numero_documento']?.text.trim().isNotEmpty ?? false) &&
       (_campos['direccion']?.text.trim().isNotEmpty ?? false) &&
       _plan.text.trim().isNotEmpty &&
-      (!_otraPersona || (_tipoDelOtro.isNotEmpty && _aceptoLasObligatorias));
+      (!_otraPersona || _tipoDelOtro.isNotEmpty);
 
   Future<void> _crear() async {
     setState(() {
@@ -800,7 +798,7 @@ class _EstadoContrato extends State<ContratoScreen> {
         'titular': 'otro',
         'autorizaciones': <String, bool>{
           for (final Map<String, dynamic> a in _autorizacionesDelOtro)
-            a['id'].toString(): _aceptadas[a['id']] == true,
+            a['id'].toString(): true,
         },
       },
       'plan': _plan.text.trim(),
@@ -979,15 +977,15 @@ class _EstadoContrato extends State<ContratoScreen> {
         children: <Widget>[
           const SizedBox(height: AppSpacing.xs),
           const _Rotulo('Lo que autoriza esta persona'),
+          const SizedBox(height: AppSpacing.xs),
+          Text('Al firmar, esta persona:',
+              style: AppTypography.etiquetaGrande.copyWith(color: AppColors.onSurface)),
           for (final Map<String, dynamic> a in _autorizacionesDelOtro)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.xs),
-              child: _Autorizacion(
+              child: DexterFilaDeDato(
+                icono: Icons.verified_user_outlined,
                 texto: (a['texto'] ?? '').toString(),
-                obligatoria: a['obligatoria'] == true,
-                aceptada: _aceptadas[a['id']] == true,
-                alTocar: () => setState(() =>
-                    _aceptadas[a['id'].toString()] = !(_aceptadas[a['id']] ?? false)),
               ),
             ),
         ],
@@ -1477,7 +1475,6 @@ class _EstadoContrato extends State<ContratoScreen> {
       if (_campos['direccion']?.text.trim().isEmpty ?? true) 'la dirección',
       if (_plan.text.trim().isEmpty) 'el plan',
       if (_idZona == null) 'el servidor',
-      if (_otraPersona && !_aceptoLasObligatorias) 'que la persona autorice sus datos',
       if (!_firmaEnElProveedor && _trazo.vacio) 'la firma del cliente',
     ];
     return f.isEmpty ? '' : 'Falta ${f.join(', ')}.';
@@ -1541,62 +1538,6 @@ class _OpcionDeServidor extends StatelessWidget {
                   child: Text(nombre,
                       style: AppTypography.etiquetaGrande.copyWith(
                           color: elegido ? AppColors.secondary : AppColors.onSurface)),
-                ),
-              ]),
-            ),
-          ),
-        ),
-      );
-}
-
-/// Una autorización que la persona acepta tocándola. Como un servidor: la
-/// marcada con el azul de acción y un borde, que se ve al sol.
-class _Autorizacion extends StatelessWidget {
-  const _Autorizacion({
-    required this.texto,
-    required this.obligatoria,
-    required this.aceptada,
-    required this.alTocar,
-  });
-  final String texto;
-  final bool obligatoria;
-  final bool aceptada;
-  final VoidCallback alTocar;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-        checked: aceptada,
-        child: Material(
-          color: aceptada ? AppColors.infoFondo : AppColors.surfaceContainerLow,
-          borderRadius: AppRadius.brTarjeta,
-          child: InkWell(
-            onTap: alTocar,
-            borderRadius: AppRadius.brTarjeta,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: AppSpacing.objetivoTactil),
-              padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-              decoration: BoxDecoration(
-                borderRadius: AppRadius.brTarjeta,
-                border: Border.all(
-                  color: aceptada ? AppColors.secondary : AppColors.surfaceContainerHigh,
-                  width: 1.5,
-                ),
-              ),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
-                Icon(aceptada ? Icons.check_box : Icons.check_box_outline_blank,
-                    size: 22, color: aceptada ? AppColors.secondary : AppColors.outline),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
-                    Text(texto, style: AppTypography.cuerpoChico.copyWith(color: AppColors.onSurface)),
-                    if (obligatoria)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text('Obligatoria para firmar a su nombre',
-                            style: AppTypography.etiquetaChica.copyWith(color: AppColors.outline)),
-                      ),
-                  ]),
                 ),
               ]),
             ),

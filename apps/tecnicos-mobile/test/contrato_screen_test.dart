@@ -427,7 +427,7 @@ void main() {
   //  llegue y el contrato se hace a nombre de otra persona, pero los otros
   //  datos siguen igual: solo cambiarían el nombre, el apellido y la cédula».
   // ========================================================================
-  testWidgets('A NOMBRE DE OTRA PERSONA: cambian nombre y documento, lo demás sigue, y sin autorizar no se firma',
+  testWidgets('A NOMBRE DE OTRA PERSONA: cambian nombre y documento, lo demás sigue, y autoriza AL FIRMAR',
       (WidgetTester t) async {
     _telefonoAlto(t);
     final _ApiFalsa api = _ApiFalsa(lectura: _conOtroTitular());
@@ -450,12 +450,15 @@ void main() {
     await t.tap(find.text('SERVIDOR 2'));
     await t.drag(find.byType(LienzoDeFirma), const Offset(140, -40));
     await t.pump();
-    expect(_boton(t).onPressed, isNull, reason: 'sin que autorice sus datos no se firma a su nombre');
-    expect(find.textContaining('que la persona autorice sus datos'), findsOneWidget);
-
-    await t.tap(find.textContaining('el tratamiento de sus datos'));
-    await t.pump();
-    expect(_boton(t).onPressed, isNotNull);
+    //  SIN CASILLAS (el usuario, 04/12/2026: «quitar los botones de
+    //  autorización y consulta de datos»; eligió la leyenda al firmar). Las
+    //  dos se leen arriba de la firma, y firmar es aceptarlas.
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.text('Al firmar, esta persona:'), findsOneWidget);
+    expect(find.textContaining('el tratamiento de sus datos'), findsOneWidget);
+    expect(find.textContaining('centrales de riesgo'), findsOneWidget);
+    expect(find.textContaining('que la persona autorice sus datos'), findsNothing);
+    expect(_boton(t).onPressed, isNotNull, reason: 'no hay nada que tocar para autorizar');
     await t.runAsync(() async {
       await t.tap(find.text('Crear el contrato'));
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -464,7 +467,7 @@ void main() {
 
     final Map<String, dynamic> e = api.enviado!;
     expect(e['titular'], 'otro');
-    expect(e['autorizaciones'], <String, bool>{'habeas_data': true, 'centrales_de_riesgo': false});
+    expect(e['autorizaciones'], <String, bool>{'habeas_data': true, 'centrales_de_riesgo': true});
     final Map<dynamic, dynamic> c = e['cliente'] as Map<dynamic, dynamic>;
     expect(<dynamic>[c['nombre'], c['apellido'], c['numero_documento']],
         <String>['Carlos', 'Pérez Díaz', '72111222']);
