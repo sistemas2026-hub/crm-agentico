@@ -137,8 +137,19 @@
     //  Activar la ONU en la red con el serial del paso (26/11/2026).
     { id: 'onu', texto: 'Activar la ONU' },
     //  «La caja está llena»: el censo de los precintos (02/12/2026).
-    { id: 'censo', texto: 'Censo de caja llena' }
+    { id: 'censo', texto: 'Censo de caja llena' },
+    //  «Comprobar conexión» (04/12/2026): si la plantilla reparte bloques por
+    //  paso y no le da uno, no sale.
+    { id: 'conexion', texto: 'Comprobar conexión' }
   ];
+  /** La lista para marcar de una verificación, un ítem por renglón (04/12/2026). */
+  /** @param {any} c */
+  const listaTexto = (c) => (c.lista ?? []).join('\n');
+  /** @param {any} c @param {string} texto */
+  function ponerLista(c, texto) {
+    const items = texto.split('\n').map((x) => x.trim()).filter(Boolean);
+    c.lista = items.length ? items : undefined;
+  }
   /** Los pasos que tiene la plantilla, en el orden en que aparecen. */
   let pasosDeLaPlantilla = $derived.by(() => {
     if (!borrador) return [];
@@ -609,6 +620,23 @@
               <!-- «Otro» con texto (18/10/2026): la opción la agrega la
                    plataforma; al elegirla, el técnico tiene que escribir qué fue. -->
               <label class="snoc-body-sm"><input type="checkbox" bind:checked={c.permite_otro} /> Permitir «Otro» con texto (el técnico escribe qué fue)</label>
+            {:else if c.tipo === 'checklist'}
+              <!-- LAS VERIFICACIONES MÁS CLARAS (04/12/2026): sin «No aplica»,
+                   con su propio botón, con lista para marcar o marcada sola
+                   con el contrato. El valor guardado sigue siendo «Hecho». -->
+              <label class="snoc-body-sm"><input type="checkbox" bind:checked={c.sin_no_aplica} /> Sin «No aplica» (solo se puede marcar hecho)</label>
+              <label class="snoc-campo-grupo"><span class="snoc-label">Texto del botón (opcional, por ejemplo «Informado»)</span><input class="snoc-campo" bind:value={c.texto_del_boton} maxlength="40" /></label>
+              <label class="snoc-campo-grupo">
+                <span class="snoc-label">Lista para marcar (opcional, una por renglón, de 2 a 8): al marcar todas queda hecho</span>
+                <textarea class="snoc-campo" rows="3" value={listaTexto(c)} oninput={(ev) => ponerLista(c, ev.currentTarget.value)}></textarea>
+              </label>
+              <label class="snoc-campo-grupo" style="max-width:20rem;">
+                <span class="snoc-label">Se marca solo con</span>
+                <select class="snoc-campo" bind:value={c.se_marca_con}>
+                  <option value={undefined}>—</option>
+                  <option value="contrato">el contrato confirmado</option>
+                </select>
+              </label>
             {/if}
             <div class="pl-par">
               <label class="snoc-campo-grupo"><span class="snoc-label">Ayuda para el técnico (opcional)</span><input class="snoc-campo" bind:value={c.ayuda} maxlength="400" /></label>
@@ -752,7 +780,7 @@
                 {c.titulo || '(sin nombre)'}{c.obligatorio ? ' *' : ''}
                 <span class="snoc-secundario">
                   · {tipoTexto(c.tipo)}{c.tipo === 'numero' && c.unidad ? ` en ${c.unidad}` : ''}
-                  {#if c.tipo === 'checklist'}(Hecho / No aplica){/if}
+                  {#if c.tipo === 'checklist'}({c.se_marca_con ? 'se marca sola con el contrato' : (c.lista ?? []).length ? `lista de ${c.lista.length}` : c.sin_no_aplica ? (c.texto_del_boton || 'Hecho') : 'Hecho / No aplica'}){/if}
                   {#if c.tipo === 'seleccion'}({(c.opciones ?? []).length} opciones{c.permite_otro ? ' + Otro' : ''}){/if}
                 </span>
               </div>
