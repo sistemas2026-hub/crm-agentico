@@ -153,12 +153,26 @@ class FormularioDeCampo extends StatelessWidget {
           contenido: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              _opciones(
-                campo.opciones,
-                clave,
-                campo.valor?.toString(),
-                campo.motivoDelError,
-              ),
+              //  LAS VERIFICACIONES COMO LAS DECLARA LA PLANTILLA (04/12/2026).
+              if (campo.esVerificacion && campo.seMarcaCon.isNotEmpty)
+                _SeMarcaSola(hecho: campo.valor?.toString() == 'Hecho')
+              else if (campo.esVerificacion && campo.lista.isNotEmpty)
+                _ListaParaMarcar(
+                  key: ValueKey<String>('lista-$clave'),
+                  items: campo.lista,
+                  hecho: campo.valor?.toString() == 'Hecho',
+                  alCompletar: () => alCambiar(clave, 'Hecho'),
+                )
+              else
+                _opciones(
+                  campo.opciones,
+                  clave,
+                  campo.valor?.toString(),
+                  campo.motivoDelError,
+                  etiquetas: campo.esVerificacion && campo.textoDelBoton.isNotEmpty
+                      ? <String, String>{'Hecho': campo.textoDelBoton}
+                      : const <String, String>{},
+                ),
               // «OTRO» CON TEXTO (18/10/2026): al elegirlo aparece la caja
               // para escribir qué fue. Lo escrito se guarda al lado del campo.
               if (campo.eligioOtro) ...<Widget>[
@@ -329,6 +343,13 @@ class FormularioDeCampo extends StatelessWidget {
             ],
           ],
         ),
+        //  LA AYUDA, DEBAJO DE SU TÍTULO Y ANTES DE LOS BOTONES (04/12/2026).
+        //  El usuario: «que las leyendas explicativas indiquen bien a qué hacen
+        //  referencia». Abajo de los botones quedaba pegada al dato SIGUIENTE.
+        if (ayuda != null && ayuda.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 2),
+          Text(ayuda, style: AppTypography.etiquetaChica),
+        ],
         const SizedBox(height: AppSpacing.sm),
         contenido,
         // El motivo va pegado al campo, no en un resumen al final.
@@ -353,10 +374,6 @@ class FormularioDeCampo extends StatelessWidget {
             ],
           ),
         ],
-        if (ayuda != null && ayuda.isNotEmpty) ...<Widget>[
-          const SizedBox(height: AppSpacing.xs),
-          Text(ayuda, style: AppTypography.etiquetaChica),
-        ],
       ],
     );
   }
@@ -368,8 +385,11 @@ class FormularioDeCampo extends StatelessWidget {
     List<String> opciones,
     String clave,
     String? valorActual,
-    String motivoDelError,
-  ) {
+    String motivoDelError, {
+    //  Lo que DICE cada botón, si no es la opción misma (04/12/2026): «Hecho»
+    //  que se lee «Informado». Se guarda la opción, no la etiqueta.
+    Map<String, String> etiquetas = const <String, String>{},
+  }) {
     if (opciones.isEmpty) {
       // Antes decía "Sin opciones definidas", que le habla al programador.
       // Quien lee esto está en la calle y necesita saber dos cosas: que no es
@@ -416,7 +436,7 @@ class FormularioDeCampo extends StatelessWidget {
                 child: j < grupo.length
                     ? _BotonOpcion(
                         key: Key('opcion-$clave-${grupo[j]}'),
-                        texto: grupo[j].toString(),
+                        texto: etiquetas[grupo[j].toString()] ?? grupo[j].toString(),
                         seleccionado: grupo[j].toString() == valorActual,
                         alTocar: () => alCambiar(clave, grupo[j].toString()),
                       )
@@ -705,9 +725,17 @@ class _BotonOpcion extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    //  BOTONES QUE SE VEN BOTONES (04/12/2026, el usuario: «mejorar el diseño
+    //  de los botones, que se vea más presentable»). Sin elegir: fondo claro
+    //  con borde, para que se lea que se puede tocar. Elegido: lleno y con ✓.
     return Material(
-      color: seleccionado ? AppColors.primary : AppColors.surfaceContainer,
-      borderRadius: AppRadius.brTarjeta,
+      color: seleccionado ? AppColors.primary : AppColors.surfaceContainerLowest,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.brTarjeta,
+        side: seleccionado
+            ? BorderSide.none
+            : const BorderSide(color: AppColors.outlineVariant, width: 1.2),
+      ),
       child: InkWell(
         borderRadius: AppRadius.brTarjeta,
         onTap: alTocar,
@@ -866,6 +894,117 @@ class _EstadoAvisoDelPrecinto extends State<_AvisoDelPrecinto> {
             : 'La foto no muestra ese precinto: revísalo',
         alUsar: r.propuesta == null ? null : () => widget.alUsar(r.propuesta!),
         alDejar: () => setState(() => _dejado = valor),
+      ),
+    );
+  }
+}
+
+/// UNA VERIFICACIÓN QUE SE MARCA SOLA (04/12/2026): el contrato. Sin botones:
+/// dice qué espera, o que ya está. La marca la pone la pantalla de ejecución
+/// cuando la orden tiene contrato.
+class _SeMarcaSola extends StatelessWidget {
+  const _SeMarcaSola({required this.hecho});
+
+  final bool hecho;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color color = hecho ? AppColors.exito : AppColors.textoSecundario;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: AppRadius.brTarjeta,
+        border: Border.all(color: AppColors.outlineVariant),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(hecho ? Icons.check_circle : Icons.schedule, size: 20, color: color),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              hecho
+                  ? 'Hecho: el contrato está confirmado'
+                  : 'Pendiente: se marca solo cuando confirmes el contrato',
+              style: AppTypography.cuerpoChico.copyWith(color: color, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// UNA LISTA PARA MARCAR (04/12/2026). El usuario: «el equipo configurado que
+/// sea un checklist … y que al final de marcar el checklist se auto presione
+/// hecho». Lo marcado a medias vive en la pantalla; al marcar el último se
+/// guarda «Hecho». Ya hecho, queda fijo: un «Hecho» vacío el servidor lo
+/// rechazaría, y una verificación nunca se pudo des-hacer.
+class _ListaParaMarcar extends StatefulWidget {
+  const _ListaParaMarcar({
+    super.key,
+    required this.items,
+    required this.hecho,
+    required this.alCompletar,
+  });
+
+  final List<String> items;
+  final bool hecho;
+  final VoidCallback alCompletar;
+
+  @override
+  State<_ListaParaMarcar> createState() => _EstadoListaParaMarcar();
+}
+
+class _EstadoListaParaMarcar extends State<_ListaParaMarcar> {
+  final Set<int> _marcados = <int>{};
+
+  void _tocar(int i) {
+    if (widget.hecho) return;
+    setState(() => _marcados.contains(i) ? _marcados.remove(i) : _marcados.add(i));
+    if (_marcados.length == widget.items.length) widget.alCompletar();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: AppRadius.brTarjeta,
+        border: Border.all(color: widget.hecho ? AppColors.exito : AppColors.outlineVariant),
+      ),
+      child: Column(
+        children: <Widget>[
+          for (int i = 0; i < widget.items.length; i++)
+            InkWell(
+              onTap: () => _tocar(i),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: AppSpacing.objetivoTactil),
+                child: Row(
+                  children: <Widget>[
+                    Checkbox(
+                      value: widget.hecho || _marcados.contains(i),
+                      onChanged: widget.hecho ? null : (_) => _tocar(i),
+                    ),
+                    Expanded(
+                      child: Text('${i + 1}. ${widget.items[i]}', style: AppTypography.cuerpo),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (widget.hecho)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.sm),
+              child: Row(
+                children: <Widget>[
+                  const Icon(Icons.check_circle, size: 18, color: AppColors.exito),
+                  const SizedBox(width: AppSpacing.xs),
+                  Text('Hecho', style: AppTypography.etiqueta.copyWith(color: AppColors.exito)),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
