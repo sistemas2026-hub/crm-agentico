@@ -53,7 +53,10 @@ function clasesUsadas() {
 describe('las clases de diseño de inventario', () => {
   it('cada clase de token que el marcado usa está definida en inventario.css', () => {
     const faltan = [...clasesUsadas()]
-      .filter(([t]) => !definidas.has(t) && !definidas.has(t.split(':').at(-1) ?? ''))
+      // Con prefijo (`hover:`, `focus:`, `disabled:`…) tiene que estar definida
+      // CON el prefijo: Tailwind no genera la variante de una clase que no es
+      // suya, así que `hover:bg-surface-container` sin su regla no hace nada.
+      .filter(([t]) => !definidas.has(t))
       .map(([t, en]) => `${t} (${[...en].join(', ')})`);
     expect(faltan).toEqual([]);
   });

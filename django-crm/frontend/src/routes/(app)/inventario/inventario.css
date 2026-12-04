@@ -350,3 +350,17 @@
 .inv .bg-outline-variant\/40 { background-color: color-mix(in srgb, var(--inv-outline-variant) 40%, transparent); }
 .inv .border-outline-variant\/30 { border-color: color-mix(in srgb, var(--inv-outline-variant) 30%, transparent); }
 .inv .gap-x-space-lg { column-gap: 1rem; }
+
+/* Variantes (hover:, file:, disabled:) de clases de token. Tailwind no las
+   genera para una clase que no es suya, así que sin estas reglas no hacían
+   nada: el botón «Elegir archivo» de la foto de un material salía con el
+   estilo del navegador (04/12). */
+.inv .hover\:bg-primary-fixed\/40:hover { background-color: color-mix(in srgb, var(--inv-primary-fixed) 40%, transparent); }
+.inv .hover\:text-tertiary:hover { color: var(--inv-tertiary); }
+.inv .disabled\:text-outline:disabled { color: var(--inv-outline); }
+.inv .file\:px-space-md::file-selector-button { padding-left: 0.75rem; padding-right: 0.75rem; }
+.inv .file\:bg-surface-container::file-selector-button { background-color: var(--inv-surface-container); }
+.inv .file\:text-on-surface::file-selector-button { color: var(--inv-on-surface); }
+.inv .file\:font-body-sm::file-selector-button { font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+.inv .file\:text-body-sm::file-selector-button { font-size: 0.75rem; line-height: 1rem; font-weight: 400; }
+.inv .hover\:file\:bg-surface-container-high:hover::file-selector-button { background-color: var(--inv-surface-container-high); }

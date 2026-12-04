@@ -16,13 +16,14 @@
    *
    * EL FILTRO DE FECHAS ES REAL
    * La API ya aceptaba `desde` y `hasta`; el cliente del frontend no los mandaba.
-   * Ahora sí, así que el rango del diseño acota de verdad. «Exportar CSV» no
-   * existe todavía y queda marcado.
+   * Ahora sí, así que el rango del diseño acota de verdad. «Exportar CSV»
+   * descarga las filas que se ven, para Excel en español (04/12/2026).
    */
 
   //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
   import { cantidad } from './cantidad.js';
   import { fechaCorta } from './ficha.js';
+  import { aCsv, nombreDeArchivo } from './csv.js';
 
   /** @type {{ reporte: any, internas: any[] }} */
   let { reporte, internas } = $props();
@@ -75,6 +76,47 @@
     return `?${q}&/resolverPedido`;
   }
 
+  /**
+   * Descarga lo que se está viendo (04/12/2026). El botón existía deshabilitado
+   * desde el diseño; el CSV se arma acá con las mismas filas, sin otra consulta.
+   */
+  function descargar() {
+    const blob = new Blob([aCsv(filas)], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nombreDeArchivo(cual, reporte?.desde ?? '', reporte?.hasta ?? '');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /** «Hoy» en Bogotá como AAAA-MM-DD, que es lo que esperan los campos de fecha. */
+  function hoyEnBogota() {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
+  }
+
+  /** Los períodos de un clic: lo que se pide casi siempre, sin abrir dos calendarios. */
+  let periodos = $derived.by(() => {
+    const hoy = hoyEnBogota();
+    const [a, m] = hoy.split('-').map(Number);
+    const d = (/** @type {number} */ y, /** @type {number} */ mo, /** @type {number} */ di) =>
+      new Date(Date.UTC(y, mo - 1, di)).toISOString().slice(0, 10);
+    const hace7 = new Date(`${hoy}T12:00:00Z`);
+    hace7.setUTCDate(hace7.getUTCDate() - 6);
+    return [
+      { texto: 'Últimos 7 días', desde: hace7.toISOString().slice(0, 10), hasta: hoy },
+      { texto: 'Este mes', desde: d(a, m, 1), hasta: hoy },
+      { texto: 'Mes pasado', desde: d(a, m - 1, 1), hasta: d(a, m, 0) }
+    ];
+  });
+
+  /** @param {string} desde @param {string} hasta */
+  function enlacePeriodo(desde, hasta) {
+    return `?${new URLSearchParams({ ver: 'reportes', de: cual, desde, hasta })}`;
+  }
+
   /** En hora de Bogotá (04/12): el ISO llega en UTC. @param {string|null} iso */
   function fecha(iso) {
     return fechaCorta(iso) || '—';
@@ -83,11 +125,11 @@
 
 <!-- ============ SUB-NAVEGACIÓN ============ -->
 <div class="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-wrap items-center justify-between gap-space-md">
-  <nav class="flex items-center gap-space-md">
+  <nav class="flex flex-wrap items-center gap-space-xs">
     {#each REPORTES as r (r.id)}
       <a
         href={enlaceReporte(r.id)}
-        class="h-9 px-space-md inline-flex items-center gap-space-xs rounded font-body-sm text-body-sm transition-colors {cual ===
+        class="h-9 px-space-md inline-flex items-center gap-space-xs rounded font-body-sm text-body-sm whitespace-nowrap transition-colors {cual ===
         r.id
           ? 'bg-primary-fixed text-on-primary-fixed font-semibold'
           : 'text-secondary hover:text-on-surface hover:bg-surface-container-low'}"
@@ -104,10 +146,10 @@
     </span>
     <button
       type="button"
-      disabled
-      data-sin-dato="exportar-csv"
-      class="h-9 px-space-md bg-surface-container-lowest text-outline rounded font-body-sm text-body-sm font-medium shadow-sm inline-flex items-center gap-1"
-      title="Pendiente: todavía no hay exportación a CSV"
+      onclick={descargar}
+      disabled={filas.length === 0}
+      class="h-9 px-space-md bg-surface-container-lowest text-on-surface hover:bg-surface-container-low disabled:text-outline disabled:cursor-not-allowed rounded font-body-sm text-body-sm font-medium shadow-sm inline-flex items-center gap-1 transition-colors"
+      title={filas.length === 0 ? 'No hay filas para exportar' : 'Descarga estas filas para abrirlas en Excel'}
     >
       <span class="material-symbols-outlined text-[16px]">file_download</span>
       <span>Exportar CSV</span>
@@ -161,14 +203,24 @@
       Limpiar
     </a>
 
-    <!-- El filtro por depósito: el reporte agrupa por material o por persona en
-         toda la empresa, no por ubicación. La API no lo acepta. -->
-    <div class="flex flex-col gap-space-xs ml-auto" data-sin-dato="filtro-por-deposito">
+    <!-- Los períodos de un clic (04/12). Antes estaba acá un recuadro
+         «Depósito: toda la empresa» que parecía un filtro y no hacía nada: el
+         reporte agrupa en toda la empresa y la API no filtra por ubicación. -->
+    <div class="flex flex-col gap-space-xs ml-auto">
       <span class="font-table-header text-table-header text-on-surface-variant uppercase tracking-wider">
-        Depósito
+        {reporte?.desde || reporte?.hasta ? 'Período elegido' : 'Mostrando todo el historial'}
       </span>
-      <div class="h-10 px-3 flex items-center bg-surface-container-low rounded font-body-md text-body-md text-secondary">
-        toda la empresa
+      <div class="flex flex-wrap gap-space-xs">
+        {#each periodos as p (p.texto)}
+          {@const elegido = reporte?.desde === p.desde && reporte?.hasta === p.hasta}
+          <a
+            href={enlacePeriodo(p.desde, p.hasta)}
+            aria-current={elegido ? 'true' : undefined}
+            class="h-10 px-space-md inline-flex items-center rounded font-body-sm text-body-sm whitespace-nowrap transition-colors {elegido
+              ? 'bg-primary-fixed text-on-primary-fixed font-semibold'
+              : 'bg-surface-container-low text-on-surface hover:bg-surface-container'}"
+          >{p.texto}</a>
+        {/each}
       </div>
     </div>
   </form>
