@@ -433,4 +433,28 @@ void main() {
       expect(cierre.puedeCerrar, isTrue);
     });
   });
+
+  //  «FALTA» NOMBRA EL DATO (04/12/2026). El usuario: «cuando en un paso le
+  //  falte algo, le indique cuál es el campo que falta». Antes decía
+  //  «Falta: Datos del trabajo · Evidencia fotográfica».
+  group('«Falta» nombra cada dato y cada foto', () {
+    final List<Map<String, dynamic>> fotos = <Map<String, dynamic>>[
+      <String, dynamic>{'id': 'cedula', 'titulo': 'Cédula por delante', 'obligatorio': true},
+      <String, dynamic>{'id': 'opcional', 'titulo': 'Opcional', 'obligatorio': false},
+    ];
+    test('los datos vacíos y las fotos obligatorias, por nombre', () {
+      final CierreDeOrden c = evaluar(camposSinLlenar: <String>['Valor de la instalación'],
+          requisitos: fotos);
+      expect(textoDeLoQueFalta(c.bloqueantes), 'Valor de la instalación · Cédula por delante');
+    });
+    test('con más de tres, se nombran tres y «y N más»', () {
+      final CierreDeOrden c = evaluar(
+          camposSinLlenar: <String>['Uno', 'Dos', 'Tres', 'Cuatro', 'Cinco']);
+      expect(textoDeLoQueFalta(c.bloqueantes), 'Uno · Dos · Tres y 2 más');
+    });
+    test('un requisito sin nombres (la firma) se nombra por su título', () {
+      final CierreDeOrden c = evaluar(exigeFirma: true);
+      expect(textoDeLoQueFalta(c.bloqueantes), contains('Firma'));
+    });
+  });
 }

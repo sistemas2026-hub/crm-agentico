@@ -2313,7 +2313,9 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
             child: Text(
               // Se nombra QUE falta, no cuantos. «Te faltan 2» obliga a bajar
               // igual para saber cuales, que es justo lo que esto evita.
-              'Falta: ${faltan.map((RequisitoDeCierre r) => r.titulo).join(' · ')}',
+              //  Y por NOMBRE (04/12/2026): «Falta: Cédula por delante · Valor
+              //  de la instalación», no «Datos del trabajo · Evidencia».
+              'Falta: ${textoDeLoQueFalta(faltan)}',
               style: AppTypography.cuerpoChico.copyWith(
                 color: tinta,
                 fontWeight: FontWeight.w600,

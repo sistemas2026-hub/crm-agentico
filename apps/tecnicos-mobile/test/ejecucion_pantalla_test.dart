@@ -305,7 +305,9 @@ void main() {
       // El checklist objeta, y nombra el campo cuando es uno solo.
       expect(
         find.text('Falta: Potencia óptica en el equipo del cliente'),
-        findsOneWidget,
+        //  Dos: el checklist y el aviso de arriba, que desde el 04/12/2026
+        //  tambien nombra el dato. Los dos dicen lo mismo.
+        findsNWidgets(2),
       );
 
       // …y el botón también, nombrando qué falta.
@@ -335,7 +337,9 @@ void main() {
 
       expect(
         find.text('Falta: Potencia óptica en el equipo del cliente'),
-        findsOneWidget,
+        //  Dos: el checklist y el aviso de arriba, que desde el 04/12/2026
+        //  tambien nombra el dato. Los dos dicen lo mismo.
+        findsNWidgets(2),
         reason: 'un valor que no sirve cuenta como faltante, no como hecho',
       );
 
@@ -541,7 +545,7 @@ void main() {
       // Y DENTRO del bloque de ese campo: debajo de su rotulo, no flotando
       // arriba de todo el formulario.
       final double elRotulo =
-          t.getTopLeft(find.textContaining('Potencia óptica en el equipo')).dy;
+          t.getTopLeft(find.textContaining('Potencia óptica en el equipo').last).dy;
       expect(laDeLaOlt, greaterThan(elRotulo));
     });
 

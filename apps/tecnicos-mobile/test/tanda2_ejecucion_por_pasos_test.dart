@@ -27,6 +27,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' show join;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'package:campo/features/ejecucion/widgets/formulario_de_campo.dart';
+
 import 'apoyo/fuente_de_ejecucion_falsa.dart';
 
 const List<Map<String, dynamic>> _pasos = <Map<String, dynamic>>[
@@ -230,13 +232,16 @@ void main() {
       expect(find.text('2. Solución'), findsNothing,
           reason: 'el paso que no está abierto es solo su círculo');
       expect(find.textContaining('Medición al llegar'), findsWidgets);
-      expect(find.textContaining('Qué se cambió'), findsNothing);
+      //  Dentro del FORMULARIO: el aviso de arriba si lo nombra (04/12/2026).
+      expect(find.descendant(of: find.byType(FormularioDeCampo),
+          matching: find.textContaining('Qué se cambió', findRichText: true)), findsNothing);
       expect(find.text('Finalizar'), findsNothing);
 
       await t.tap(find.text('Siguiente paso'));
       await t.pumpAndSettle();
       expect(find.textContaining('Qué se cambió'), findsWidgets);
-      expect(find.textContaining('Medición al llegar'), findsNothing);
+      expect(find.descendant(of: find.byType(FormularioDeCampo),
+          matching: find.textContaining('Medición al llegar', findRichText: true)), findsNothing);
       expect(find.text('Finalizar'), findsOneWidget);
 
       await t.tap(find.text('Anterior'));

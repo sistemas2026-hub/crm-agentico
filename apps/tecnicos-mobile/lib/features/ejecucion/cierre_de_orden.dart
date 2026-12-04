@@ -43,17 +43,34 @@ enum EstadoDeRequisito {
   conConflicto,
 }
 
+/// Lo que falta, por nombre, para el aviso de arriba (04/12/2026): cada dato y
+/// cada foto, y si son más de tres, «y N más». Un requisito sin nombres (la
+/// firma, el material) se nombra por su título.
+String textoDeLoQueFalta(List<RequisitoDeCierre> bloqueantes) {
+  final List<String> nombres = <String>[
+    for (final RequisitoDeCierre r in bloqueantes)
+      ...(r.faltantes.isEmpty ? <String>[r.titulo] : r.faltantes),
+  ];
+  if (nombres.length <= 3) return nombres.join(' · ');
+  return '${nombres.take(3).join(' · ')} y ${nombres.length - 3} más';
+}
+
 /// Una línea del checklist.
 class RequisitoDeCierre {
   const RequisitoDeCierre({
     required this.titulo,
     required this.estado,
     this.detalle = '',
+    this.faltantes = const <String>[],
   });
 
   final String titulo;
   final EstadoDeRequisito estado;
   final String detalle;
+
+  /// QUÉ falta, por nombre: cada dato y cada foto (04/12/2026, el usuario:
+  /// «que le indique cuál es el campo que falta»). Vacío: se nombra el título.
+  final List<String> faltantes;
 
   bool get bloquea => estado == EstadoDeRequisito.pendiente;
 }
@@ -182,6 +199,7 @@ class CierreDeOrden {
       lineas.add(RequisitoDeCierre(
         titulo: 'Datos del trabajo',
         estado: EstadoDeRequisito.pendiente,
+        faltantes: camposObligatoriosSinLlenar,
         detalle: camposObligatoriosSinLlenar.length == 1
             ? 'Falta: ${camposObligatoriosSinLlenar.first}'
             : 'Faltan ${camposObligatoriosSinLlenar.length} campos',
@@ -200,11 +218,12 @@ class CierreDeOrden {
     //  solo contaran las obligatorias, una foto opcional devuelta dejaria
     //  cerrar y el servidor rechazaria el cierre, que es el defecto que esto
     //  viene a arreglar.
-    final obligatoriasPendientes = pendientes
+    final List<dynamic> fotosQueFaltan = pendientes
         .where((req) =>
             (req as Map)['obligatorio'] == true ||
             devuelto.exigeNueva(req['id']))
-        .length;
+        .toList();
+    final obligatoriasPendientes = fotosQueFaltan.length;
 
     if (requisitosDeFoto.isEmpty) {
       lineas.add(const RequisitoDeCierre(
@@ -216,6 +235,10 @@ class CierreDeOrden {
       lineas.add(RequisitoDeCierre(
         titulo: 'Evidencia fotográfica',
         estado: EstadoDeRequisito.pendiente,
+        faltantes: <String>[
+          for (final dynamic r in fotosQueFaltan)
+            ((r as Map)['titulo'] ?? r['id'] ?? 'Una foto').toString(),
+        ],
         detalle: obligatoriasPendientes == 1
             ? 'Falta 1 foto obligatoria'
             : 'Faltan $obligatoriasPendientes fotos obligatorias',
