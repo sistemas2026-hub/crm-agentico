@@ -101,6 +101,15 @@ TIPOS_VALIDOS = {t[0] for t in TIPOS}
 #: validan igual (ver la cabecera). Estas son sus dos respuestas.
 OPCIONES_CHECKLIST = ["Hecho", "No aplica"]
 
+#: LAS VERIFICACIONES MÁS CLARAS  --  04/12/2026. El usuario, con la orden de
+#: instalación en la mano: quitar el «No aplica», «un solo botón de informado»,
+#: el equipo configurado como checklist que se marca solo al terminar, y el
+#: contrato que se marca solo. Ver SPEC/objetivos/pasos-de-instalacion-mas-claros.md.
+#: Con qué se puede marcar sola una verificación.
+SE_MARCA_CON = ("contrato",)
+#: Cuántos sub-ítems puede tener una lista para marcar.
+MIN_LISTA, MAX_LISTA = 2, 8
+
 #: Topes para que una plantilla siga siendo algo que se llena en una casa.
 MAX_CAMPOS = 40
 MAX_EVIDENCIAS = 20
@@ -122,7 +131,10 @@ MAX_FOTOS_POR_REPORTE = 5
 #: no el codigo: otra empresa los llamara distinto. Un paso sin botones no
 #: los muestra; una plantilla donde NINGUN paso los declara, los muestra al
 #: final de todos, como hasta hoy.
-BOTONES_DE_PASO = ("contrato", "reportar", "ip", "onu", "censo")
+#: `conexion` (04/12/2026): «Comprobar conexión». El usuario, en la
+#: instalación: «lo de probar conexión quitarlo». Si la plantilla reparte
+#: bloques por paso y no le da uno, no sale; si no reparte, sale donde siempre.
+BOTONES_DE_PASO = ("contrato", "reportar", "ip", "onu", "censo", "conexion")
 #  `censo` (02/12/2026): «La caja está llena», el censo de los precintos de la
 #  caja para ocupar el puerto de un cliente cancelado (campo/censo_de_caja.py).
 #  `onu` (26/11/2026): «Activar ONU» en la red, con el serial del paso.
@@ -441,6 +453,42 @@ COTEJAR = ("documento", "direccion", "precinto")
 COTEJAR_UNA_VEZ = ("direccion", "precinto")
 
 
+def _verificacion(c: dict, salida: dict, reglas: dict, titulo: str) -> None:
+    """Las cuatro claves de una verificación (04/12/2026). Cada una se escribe
+    solo si se declara: sin ellas, la verificación es «Hecho / No aplica» como
+    siempre. El VALOR sigue siendo «Hecho»: `texto_del_boton` lo cambia la app."""
+    if bool(c.get("sin_no_aplica")):
+        salida["sin_no_aplica"] = True
+        reglas["options"] = ["Hecho"]
+    texto = _texto(c.get("texto_del_boton"), "el texto del botón", obligatorio=False, largo=40)
+    if texto:
+        salida["texto_del_boton"] = texto
+    lista_in = c.get("lista")
+    if lista_in:
+        if not isinstance(lista_in, list):
+            raise ErrorPlantilla("LISTA_INVALIDA", f"«{titulo}»: la lista no se entiende.")
+        lista = []
+        for x in lista_in:
+            x = _texto(x, "un ítem de la lista", obligatorio=False, largo=80)
+            if x and x not in lista:
+                lista.append(x)
+        if not MIN_LISTA <= len(lista) <= MAX_LISTA:
+            raise ErrorPlantilla("LISTA_INVALIDA",
+                                 f"«{titulo}»: la lista para marcar lleva de {MIN_LISTA} "
+                                 f"a {MAX_LISTA} ítems.")
+        salida["lista"] = lista
+    se_marca = str(c.get("se_marca_con") or "").strip()
+    if se_marca:
+        if se_marca not in SE_MARCA_CON:
+            raise ErrorPlantilla("VERIFICACION_INVALIDA",
+                                 f"«{titulo}»: no se sabe marcarla sola con «{se_marca}».")
+        if salida.get("lista"):
+            raise ErrorPlantilla("VERIFICACION_INVALIDA",
+                                 f"«{titulo}»: o se marca con una lista, o sola con el "
+                                 f"{se_marca}; las dos no.")
+        salida["se_marca_con"] = se_marca
+
+
 def _es_no(opcion) -> bool:
     """«No», sin importar mayusculas ni espacios: la respuesta que dice que la
     caja NO esta marcada."""
@@ -636,6 +684,7 @@ def componer(definicion: dict) -> dict:
             salida["tipo"] = "seleccion"
             salida["presentacion"] = CHECKLIST
             reglas["options"] = list(OPCIONES_CHECKLIST)
+            _verificacion(c, salida, reglas, titulo)
 
         salida["reglas"] = reglas
         ayuda = _texto(c.get("ayuda"), "la ayuda", obligatorio=False,
@@ -967,6 +1016,11 @@ def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
             opciones = list(reglas.get("options") or c.get("opciones") or [])
             if c.get("presentacion") == CHECKLIST:
                 fila["tipo"] = CHECKLIST
+                #  Las claves de la verificación (04/12/2026): sin leerlas,
+                #  guardar desde el editor las borraría.
+                for k in ("sin_no_aplica", "texto_del_boton", "lista", "se_marca_con"):
+                    if c.get(k):
+                        fila[k] = c[k]
             else:
                 permite_otro = bool(c.get("permite_otro"))
                 fila.update(tipo=SELECCION, permite_otro=permite_otro,
