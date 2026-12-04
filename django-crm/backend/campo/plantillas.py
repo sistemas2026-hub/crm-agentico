@@ -431,6 +431,16 @@ AL_PROVEEDOR = {"precinto_del_cliente": "texto", "marca_de_la_caja": "texto",
                 "caja_marcada": "seleccion"}
 
 
+#: CON QUE DATO SE COMPARA UNA FOTO  --  04/12/2026. El usuario: «que al
+#: montar la foto corrija o rectifique que esten bien escritos los datos» de
+#: la cedula, el recibo publico y el precinto. La app lee el texto de la foto
+#: en el telefono y avisa; aca solo se marca cual foto es cual. Por marca y no
+#: por titulo, como `solo_en_la_plataforma`. Ver SPEC/objetivos/cotejo-foto-datos.md.
+COTEJAR = ("documento", "direccion", "precinto")
+#: Las que van en UNA foto: la cedula tiene dos caras, el recibo y el precinto no.
+COTEJAR_UNA_VEZ = ("direccion", "precinto")
+
+
 def _es_no(opcion) -> bool:
     """«No», sin importar mayusculas ni espacios: la respuesta que dice que la
     caja NO esta marcada."""
@@ -670,7 +680,24 @@ def componer(definicion: dict) -> dict:
         #  marcada: sin la clave, la foto viaja como siempre.
         if bool(e.get("solo_en_la_plataforma")):
             salida["solo_en_la_plataforma"] = True
+        #  CON QUE SE COMPARA (04/12/2026). Se escribe solo si esta marcada.
+        cotejar = str(e.get("cotejar") or "").strip()
+        if cotejar:
+            if cotejar not in COTEJAR:
+                raise ErrorPlantilla("COTEJAR_INVALIDO",
+                                     f"«{titulo}»: no se sabe comparar esta foto con «{cotejar}».")
+            if cotejar in COTEJAR_UNA_VEZ and any(x.get("cotejar") == cotejar
+                                                  for x in evidencias):
+                raise ErrorPlantilla("COTEJAR_REPETIDO",
+                                     f"«{titulo}»: otra foto ya se compara con ese dato.")
+            salida["cotejar"] = cotejar
         evidencias.append(salida)
+    #  El precinto se compara contra SU dato: sin el, no hay con que.
+    if (any(x.get("cotejar") == "precinto" for x in evidencias)
+            and "precinto_del_cliente" not in al_proveedor_vistos):
+        raise ErrorPlantilla("COTEJAR_SIN_PRECINTO",
+                             "Una foto se compara con el precinto, pero ningún dato es "
+                             "«precinto del cliente».")
 
     _poner_botones(definicion.get("botones_por_paso"), pasos)
     _poner_condiciones(definicion.get("condiciones_de_botones"), pasos, campos)
@@ -970,6 +997,8 @@ def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
                            #  guardado desde el editor la borraria, y la
                            #  cedula volveria a viajar al ticket.
                            "solo_en_la_plataforma": bool(e.get("solo_en_la_plataforma", False)),
+                           #  Igual: sin leerla, guardar desde el editor la borraria.
+                           "cotejar": str(e.get("cotejar") or ""),
                            "paso": titulos_paso.get(e.get("paso"), "")})
 
     #  Las fotos de cada reporte. Un momento sin declarar se muestra con la
