@@ -290,6 +290,34 @@ def test_la_historia_de_una_serie_se_consulta(
     assert activo["cuadra_con_el_libro"] is True
 
 
+def test_la_serie_se_encuentra_sin_importar_mayusculas(admin_client, org_a, bodega, ont):
+    inv.registrar_entrada(org=org_a, material=ont, cantidad=1,
+                          ubicacion_destino=bodega, serie="HWTC-INVENT-77")
+    r = admin_client.get("/api/campo/inventario/serie/hwtc-invent-77/")
+    assert r.status_code == 200, r.content
+    assert r.json()["activos"][0]["serie"] == "HWTC-INVENT-77"
+
+
+def test_una_serie_que_no_esta_sugiere_las_parecidas(admin_client, org_a, bodega, ont):
+    for s in ("HWTC-AAA-4471", "HWTC-BBB-4471", "ZTEG-CCC-9000"):
+        inv.registrar_entrada(org=org_a, material=ont, cantidad=1,
+                              ubicacion_destino=bodega, serie=s)
+    r = admin_client.get("/api/campo/inventario/serie/4471/")
+    assert r.status_code == 404
+    assert [p["serie"] for p in r.json()["parecidas"]] == ["HWTC-AAA-4471", "HWTC-BBB-4471"]
+    assert r.json()["parecidas"][0]["material"] == "ONT Huawei"
+    # Con menos de cuatro caracteres no se sugiere nada: «4» trae media bodega.
+    assert admin_client.get("/api/campo/inventario/serie/447/").json()["parecidas"] == []
+
+
+def test_las_parecidas_no_cruzan_de_empresa(org_b_client, org_a, bodega, ont):
+    inv.registrar_entrada(org=org_a, material=ont, cantidad=1,
+                          ubicacion_destino=bodega, serie="HWTC-AAA-4471")
+    r = org_b_client.get("/api/campo/inventario/serie/4471/")
+    assert r.status_code == 404
+    assert r.json()["parecidas"] == []
+
+
 # ---------------------------------------------------------------------------
 # F9 -- el rol de bodeguero, en las DOS direcciones
 # ---------------------------------------------------------------------------

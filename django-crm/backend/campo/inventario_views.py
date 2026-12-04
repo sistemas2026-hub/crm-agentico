@@ -438,9 +438,29 @@ class HistoriaDeSerieView(APIView):
 
     def get(self, request, serie):
         org = request.profile.org
+        serie = (serie or "").strip()
         activos = ActivoSerializado.objects.filter(org=org, serie=serie)
         if not activos.exists():
-            raise Http404("No hay ningun aparato con esa serie en esta empresa.")
+            # SIN DISTINGUIR MAYUSCULAS (04/12): la pantalla muestra el campo
+            # en mayusculas pero manda lo que se tipeo, asi que «hwtc…» daba
+            # «no esta en el sistema» con el aparato en la bodega.
+            activos = ActivoSerializado.objects.filter(org=org, serie__iexact=serie)
+        if not activos.exists():
+            # Y si no esta, las que se le parecen: quien tiene el aparato en la
+            # mano suele leer los ultimos digitos de la etiqueta, no los doce.
+            parecidas = []
+            if len(serie) >= 4:
+                parecidas = [
+                    {"serie": a.serie, "material": a.material.nombre}
+                    for a in ActivoSerializado.objects.filter(
+                        org=org, serie__icontains=serie
+                    ).select_related("material").order_by("serie")[:8]
+                ]
+            return Response(
+                {"detail": "No hay ningun aparato con esa serie en esta empresa.",
+                 "parecidas": parecidas},
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         salida = []
         for activo in activos.select_related("material"):

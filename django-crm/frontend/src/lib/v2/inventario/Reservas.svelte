@@ -43,10 +43,15 @@
 
   //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
   import { cantidad } from './cantidad.js';
+  import { fechaCorta } from './ficha.js';
 
-  /** @param {string|null} iso */
+  /**
+   * En hora de Bogotá (04/12). Cortaba el ISO tal cual, que llega en UTC: una
+   * reserva que vence a medianoche decía «05:00».
+   * @param {string|null} iso
+   */
   function fecha(iso) {
-    return iso ? iso.slice(0, 16).replace('T', ' ') : null;
+    return iso ? fechaCorta(iso) || null : null;
   }
 
   /** ¿Esta reserva ya pasó su plazo? Se calcula al pintar, no se guarda. */

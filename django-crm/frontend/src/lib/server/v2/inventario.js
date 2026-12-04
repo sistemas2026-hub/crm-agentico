@@ -121,7 +121,7 @@ export async function crearUbicacion(ctx, cuerpo) {
  *
  * @param {{cookies: any}} ctx
  * @param {string} serie
- * @returns {Promise<{ activos: any[], error: boolean, noExiste: boolean }>}
+ * @returns {Promise<{ activos: any[], error: boolean, noExiste: boolean, parecidas?: {serie: string, material: string}[] }>}
  */
 export async function leerSerie(ctx, serie) {
   try {
@@ -143,7 +143,10 @@ export async function leerSerie(ctx, serie) {
     // `lib/api-helpers.js` ya dejó documentado al agregar `failure.status`:
     // olfatear la prosa para recuperar un número que estaba ahí al lado.
     const noExiste = e?.status === 404;
-    return { activos: [], error: !noExiste, noExiste };
+    // Las series que se le parecen (04/12): quien tiene el aparato en la mano
+    // suele leer los últimos dígitos de la etiqueta, no los doce.
+    const parecidas = noExiste && Array.isArray(e?.body?.parecidas) ? e.body.parecidas : [];
+    return { activos: [], error: !noExiste, noExiste, parecidas };
   }
 }
 

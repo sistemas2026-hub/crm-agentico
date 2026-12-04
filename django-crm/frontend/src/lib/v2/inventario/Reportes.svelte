@@ -22,6 +22,7 @@
 
   //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
   import { cantidad } from './cantidad.js';
+  import { fechaCorta } from './ficha.js';
 
   /** @type {{ reporte: any, internas: any[] }} */
   let { reporte, internas } = $props();
@@ -74,9 +75,9 @@
     return `?${q}&/resolverPedido`;
   }
 
-  /** @param {string|null} iso */
+  /** En hora de Bogotá (04/12): el ISO llega en UTC. @param {string|null} iso */
   function fecha(iso) {
-    return iso ? iso.slice(0, 16).replace('T', ' ') : '—';
+    return fechaCorta(iso) || '—';
   }
 </script>
 
