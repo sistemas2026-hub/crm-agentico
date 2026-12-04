@@ -2681,3 +2681,51 @@ Decisiones del usuario:
       - **Por fuera:** `motor.dexteragente.com` publica solo `/canales/whatsapp`. Esa ruta contesta 403 sin `verify_token`, y `/interno/censo/configuracion` da el 404 de Traefik.
       - **Por dentro:** en el contenedor del motor, `MOTOR_SERVICE_TOKEN` está PUESTA, y un pedido sin `X-Servicio-Token` a `/interno/censo/configuracion` da **401**.
       - No se probó un recorrido de ruta (`..%2F`) contra el dominio público: el entorno de la sesión lo bloqueó. Aunque pasara, chocaría con el 401.
+
+### 8.63 DECISIÓN — La foto coteja lo escrito: cédula, recibo y precinto, leídos en el teléfono (04/12/2026)
+
+**El pedido.** El usuario: «cómo hacemos para que al momento de montar la foto corrija o rectifique que estén bien escritos los datos» … «y igual con el precinto» … «me refiero a cédula, recibo público y precinto». El serial de la ONU queda fuera: ya se lee con el lector de códigos, y el usuario dijo que para eso «está bien».
+
+**Qué se decidió.** El diseño y el plan están en `SPEC/objetivos/cotejo-foto-datos.md` y `.plan.md`, aprobados por el usuario.
+
+Decisiones del usuario:
+- **Enfoque A:** el texto se lee **en el teléfono**, sin red y sin mandar la imagen a nadie.
+- **Con el recibo se coteja la dirección.**
+- **A nombre de otra persona**, la cédula fotografiada es la del titular nuevo.
+
+**Cómo vive.**
+- **La plantilla.** Cada foto puede llevar `cotejar` (`documento` | `direccion` | `precinto`). La valida `campo/plantillas.py`, como `solo_en_la_plataforma`, y no se reconoce por el título. Reglas:
+  - `direccion` y `precinto` van una sola vez;
+  - `precinto` exige un dato `precinto_del_cliente`.
+  - Se edita en Plantillas con el selector «Comparar con».
+- **La lectura.** `google_mlkit_text_recognition` 1.0.3, con el modelo latino **incluido** en la app (`com.google.mlkit:text-recognition`): lee sin señal.
+  - El texto leído vive solo en memoria. No va a la base local, ni a la sincronización, ni a ningún log.
+  - Una foto sin la marca no se lee.
+- **La comparación.** Es código, no modelo (`lib/core/cotejo/cotejo_de_foto.dart`):
+  - **Números:** se juntan los dígitos que la foto trae partidos («1.098.765.432»). La foto propone un número solo si hay **una** candidata a ≤2 dígitos en el documento, o a ≤1 en el precinto, donde el cero de adelante cuenta.
+  - **Nombre:** se busca palabra por palabra, sin tildes ni eñes.
+  - **Dirección:** se usan las abreviaturas de `nucleo/seguimiento/direcciones.py`, y al menos la mitad de las palabras tiene que estar en el recibo.
+  - Ante la duda se responde «no se pudo leer», nunca un aviso dudoso.
+- **Lo que ve el técnico.** Debajo del documento, del nombre y de la dirección en el contrato, y debajo del precinto en el formulario:
+  - «La cédula dice …», con [Usar el de la foto] y [Dejar el mío];
+  - «Coincide con …»;
+  - o, en gris, «No se pudo leer la foto: revísalo a mano».
+  - Si el documento lo corrigió la foto, en lugar de empujar a «A nombre de otra persona» dice «Corregido con la foto de la cédula».
+  - **Nunca corrige solo y nunca frena la confirmación ni el cierre.**
+- **No se coteja:** NIT, pasaporte, un número con letras, ni una foto que no esté en este teléfono.
+
+**VERIFICADO (04/12/2026):**
+- Backend: la marca se escribe, se lee y sobrevive a guardar sin tocar. 118 pruebas de plantillas en verde.
+- El esquema viaja entero al teléfono (`serializers.get_schema`).
+- Editor: compila sin avisos; vitest de plantillas 27/27.
+- App: 12 pruebas de comparación, 5 de lectura (con un lector falso), 9 del contrato y 5 del precinto, todas vistas fallar primero.
+- Suite completa de la app: 3 rojos e2e intermitentes, que no causó este cambio:
+  - `e2e_003` pasa solo;
+  - `e2e_002` falla 1 de 3 veces **igual** sin este cambio (medido 3+3 sobre la base).
+- Un aviso vacío rompía «A NOMBRE DE OTRA PERSONA», porque `DexterBloque` separa cada hijo. Se corrigió con elementos opcionales.
+- La primera compilación de release falló en R8 (`Missing class …chinese/japanese/korean/devanagari`): el plugin los declara `compileOnly`. Se arregló con `android/app/proguard-rules.pro`.
+- **APK 1.0.42: 109,9 MB, contra 78,8 MB de la 1.0.41 (+31 MB).** Es el modelo latino incluido, con su librería nativa por cada arquitectura.
+
+**NO VERIFICADO:**
+- La lectura **en un teléfono real**, con una cédula, un recibo y un precinto de verdad: cuántas fotos no se leen y cuántos avisos son falsos. Las constantes (≤2 dígitos, ≤1, la mitad de la dirección) se afinan con ese uso.
+- Que la plantilla de producción tenga las marcas: no se ponen solas. Las marca una persona en Plantillas, y las órdenes abiertas toman la versión nueva con `repuntar_plantilla`.
