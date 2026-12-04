@@ -20,6 +20,22 @@ void main() {
     expect(direccionDelRecibo('Dirección:\nCRA 5 # 10-20\nBarrio'), 'CRA 5 # 10-20');
   });
 
+  //  REVISIÓN FINAL (04/12/2026): la primera «Dirección» no siempre es la del
+  //  cliente.
+  test('la dirección de la empresa en el encabezado no gana: vale la que sigue al nombre', () {
+    expect(direccionDelRecibo('GASES S.A.\nDirección: Cra 57 # 99A-65 Barranquilla\n'
+        'DATOS DEL CONTRATO\nNombre:  PEDRO PEREZ\nDirección:  KR 1 CL 2 - 3'), 'KR 1 CL 2 - 3');
+  });
+
+  test('«Dirección electrónica» y «de cobro» no son la del servicio', () {
+    expect(direccionDelRecibo('Dirección electrónica: pqr2024@empresa.co'), isNull);
+    expect(direccionDelRecibo('Dirección de cobro: CRA 5 # 10-20'), isNull);
+  });
+
+  test('el valor termina donde empieza la columna de al lado', () {
+    expect(direccionDelRecibo('Dirección:  KR 1 CL 2 - 3  Estrato: 3'), 'KR 1 CL 2 - 3');
+  });
+
   test('sin número no es una dirección', () {
     expect(direccionDelRecibo('Dirección: ver al respaldo'), isNull);
     expect(direccionDelRecibo('FOTO BORROSA'), isNull);

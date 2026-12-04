@@ -494,7 +494,9 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     //  nombre de Mario, y Mario es el cliente con que se crean los tickets de
     //  prueba». La orden de una instalación se abre sobre un cliente DE PASO:
     //  quien pidió es el de la solicitud, el mismo que lee el contrato. Sin
-    //  señal no hay nombre, y eso es mejor que uno equivocado.
+    //  señal no hay nombre, y eso es mejor que uno equivocado. Solo en una
+    //  orden con contrato: las demás no tienen a quién nombrar.
+    if (!_pasos.any((PasoDeEjecucion p) => p.muestra('contrato', _valoresFormulario))) return;
     try {
       final RespuestaDelServidor r = await widget.apiDelContrato.leer(widget.ordenId);
       final dynamic cliente = (r.cuerpo?['borrador'] as Map?)?['cliente'];

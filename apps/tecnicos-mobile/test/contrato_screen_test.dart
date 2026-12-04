@@ -595,6 +595,17 @@ void main() {
       expect(find.text('Leído de la cédula: revisalo'), findsNothing);
     });
 
+    //  REVISIÓN FINAL (04/12/2026): con la firma en WispHub no se firma en el
+    //  teléfono. Lo que se acepta, se acepta al confirmar, delante del técnico.
+    testWidgets('firma en WispHub: la leyenda dice «al confirmar», no «al firmar»', (WidgetTester t) async {
+      _telefonoAlto(t);
+      final Map<String, dynamic> l = _conOtroTitular()..['firma_en_el_proveedor'] = true;
+      await t.pumpWidget(montarParaOtro(_ApiFalsa(lectura: l), <String, String>{}));
+      await t.pumpAndSettle();
+      expect(find.text('Al confirmar el contrato, esta persona:'), findsOneWidget);
+      expect(find.text('Al firmar, esta persona:'), findsNothing);
+    });
+
     testWidgets('elegido «otra persona» sin foto: abre así, vacío para escribir', (WidgetTester t) async {
       _telefonoAlto(t);
       await t.pumpWidget(montarParaOtro(_ApiFalsa(lectura: _conOtroTitular()), <String, String>{}));

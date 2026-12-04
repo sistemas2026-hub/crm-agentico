@@ -1000,7 +1000,9 @@ class _EstadoContrato extends State<ContratoScreen> {
           const SizedBox(height: AppSpacing.xs),
           const _Rotulo('Lo que autoriza esta persona'),
           const SizedBox(height: AppSpacing.xs),
-          Text('Al firmar, esta persona:',
+          //  Con la firma en WispHub no se firma en el teléfono: se acepta al
+          //  confirmar, delante del técnico (revisión final, 04/12/2026).
+          Text(_firmaEnElProveedor ? 'Al confirmar el contrato, esta persona:' : 'Al firmar, esta persona:',
               style: AppTypography.etiquetaGrande.copyWith(color: AppColors.onSurface)),
           for (final Map<String, dynamic> a in _autorizacionesDelOtro)
             Padding(
