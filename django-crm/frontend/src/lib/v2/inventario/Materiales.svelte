@@ -23,6 +23,7 @@
    * los que explican una existencia.
    */
   import { enhance } from '$app/forms';
+  import { tick } from 'svelte';
 
   /** @type {{ catalogo: any[], form: any }} */
   let { catalogo, form } = $props();
@@ -38,6 +39,15 @@
   /** Del material que se está editando: de esto dependen los bloqueos. */
   let conMovimientos = $state(false);
   let verBajas = $state(false);
+  /**
+   * El formulario se abre al pedirlo (04/12/2026). Estaba siempre a la
+   * derecha y se llevaba un tercio del ancho: los códigos se partían en dos
+   * líneas y la columna de acciones quedaba cortada en el borde.
+   */
+  let formAbierto = $state(false);
+  let busqueda = $state('');
+  /** @type {HTMLElement | undefined} */
+  let panel = $state();
   /**
    * Qué fila está preguntando «¿seguro?».
    *
@@ -58,7 +68,31 @@
 
   let activos = $derived((catalogo ?? []).filter((m) => m.activo));
   let bajas = $derived((catalogo ?? []).filter((m) => !m.activo));
-  let mostrados = $derived(verBajas ? (catalogo ?? []) : activos);
+  /** @param {string} t */
+  const plano = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  let mostrados = $derived.by(() => {
+    const base = verBajas ? (catalogo ?? []) : activos;
+    const q = plano(busqueda.trim());
+    return q ? base.filter((m) => plano(`${m.codigo} ${m.nombre} ${m.categoria ?? ''}`).includes(q)) : base;
+  });
+
+  /** Abre el formulario y lo trae a la vista: en pantallas angostas queda debajo de la lista. */
+  async function abrirFormulario() {
+    formAbierto = true;
+    await tick();
+    panel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function cerrarFormulario() {
+    formAbierto = false;
+    editando = '';
+  }
+
+  /** @type {import('@sveltejs/kit').SubmitFunction} */
+  const alGuardar = () => async ({ result, update }) => {
+    await update();
+    if (result.type === 'success') cerrarFormulario();
+  };
 
   function nuevo() {
     editando = '';
@@ -69,6 +103,7 @@
     unidad = 'unidades';
     deA = '1';
     conMovimientos = false;
+    abrirFormulario();
   }
 
   /** @param {any} m */
@@ -81,6 +116,7 @@
     unidad = m.unidad;
     deA = m.se_entrega_de_a ?? '1';
     conMovimientos = m.tiene_movimientos === true;
+    abrirFormulario();
   }
 
   const MOTIVO = 'Este campo no puede modificarse porque el material ya tiene movimientos registrados.';
@@ -143,7 +179,7 @@
 
 <div class="grid grid-cols-1 xl:grid-cols-12 gap-space-lg items-start">
   <!-- ============ LA LISTA ============ -->
-  <section class="xl:col-span-7 bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
+  <section class="{formAbierto ? 'xl:col-span-7' : 'xl:col-span-12'} bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden">
     <div class="p-space-lg flex flex-wrap items-center justify-between gap-space-md">
       <div>
         <h2 class="font-headline-sm text-headline-sm text-on-surface">Catálogo</h2>
@@ -151,7 +187,17 @@
           {activos.length} en uso{bajas.length ? ` · ${bajas.length} dados de baja` : ''}
         </p>
       </div>
-      <div class="flex items-center gap-space-sm">
+      <div class="flex flex-wrap items-center gap-space-sm">
+        <label class="h-9 w-64 max-w-full flex items-center gap-space-xs px-3 bg-surface-container-low rounded">
+          <span class="material-symbols-outlined text-[18px] text-secondary">search</span>
+          <span class="sr-only">Buscar material</span>
+          <input
+            type="search"
+            bind:value={busqueda}
+            placeholder="Buscar código o nombre…"
+            class="flex-1 min-w-0 bg-transparent border-0 outline-none font-body-sm text-body-sm text-on-surface"
+          />
+        </label>
         {#if bajas.length}
           <button
             type="button"
@@ -181,14 +227,22 @@
             <th class="py-2.5 px-space-lg w-16"></th>
             <th class="py-2.5 px-space-lg w-44">Código</th>
             <th class="py-2.5 px-space-lg">Material</th>
-            <th class="py-2.5 px-space-lg w-32">Clase</th>
-            <th class="py-2.5 px-space-lg w-28">Unidad</th>
-            <th class="py-2.5 px-space-lg w-40">Estado</th>
+            {#if !formAbierto}
+              <th class="py-2.5 px-space-lg w-32">Clase</th>
+              <th class="py-2.5 px-space-lg w-28">Unidad</th>
+              <th class="py-2.5 px-space-lg w-40">Estado</th>
+            {/if}
             <th class="py-2.5 px-space-lg w-48"></th>
           </tr>
         </thead>
         <tbody>
-          {#if mostrados.length === 0}
+          {#if mostrados.length === 0 && busqueda.trim()}
+            <tr>
+              <td colspan="7" class="py-space-lg px-space-lg font-body-md text-body-md text-secondary">
+                Nada coincide con «{busqueda}».
+              </td>
+            </tr>
+          {:else if mostrados.length === 0}
             <tr>
               <td colspan="7" class="py-space-lg px-space-lg font-body-md text-body-md text-secondary">
                 Todavía no hay materiales en el catálogo. Hasta que exista al menos uno no
@@ -227,7 +281,7 @@
                   </div>
                 {/if}
               </td>
-              <td class="py-space-md px-space-lg font-label-code text-label-code font-semibold {m.activo ? 'text-on-surface' : 'text-secondary'}">
+              <td class="py-space-md px-space-lg font-label-code text-label-code font-semibold whitespace-nowrap {m.activo ? 'text-on-surface' : 'text-secondary'}">
                 {m.codigo}
               </td>
               <td class="py-space-md px-space-lg">
@@ -237,7 +291,19 @@
                 {#if m.categoria}
                   <span class="font-body-sm text-body-sm text-secondary block">{m.categoria}</span>
                 {/if}
+                {#if formAbierto}
+                  <!-- Con el formulario abierto, clase, unidad y estado van acá
+                       abajo: tres columnas más no entran al lado del panel. -->
+                  <span class="font-body-sm text-body-sm text-secondary block">
+                    {CLASES.find((c) => c.id === m.clase)?.texto ?? m.clase} · {m.unidad}{!m.activo
+                      ? ' · dado de baja'
+                      : m.tiene_movimientos
+                        ? ' · con movimientos'
+                        : ''}
+                  </span>
+                {/if}
               </td>
+              {#if !formAbierto}
               <td class="py-space-md px-space-lg">
                 <span class="px-2 py-0.5 rounded font-body-sm text-body-sm bg-surface-container text-secondary">
                   {CLASES.find((c) => c.id === m.clase)?.texto ?? m.clase}
@@ -263,6 +329,7 @@
                   <span class="font-body-sm text-body-sm text-secondary">sin movimientos</span>
                 {/if}
               </td>
+              {/if}
               <td class="py-space-md px-space-lg">
                 <div class="flex items-center gap-space-xs justify-end">
                   <button
@@ -337,11 +404,12 @@
   </section>
 
   <!-- ============ ALTA Y EDICIÓN ============ -->
-  <section class="xl:col-span-5">
+  {#if formAbierto}
+  <section bind:this={panel} class="xl:col-span-5">
     <form
       method="POST"
       action="?/material"
-      use:enhance
+      use:enhance={alGuardar}
       class="bg-surface-container-lowest rounded-xl shadow-sm p-space-lg flex flex-col gap-space-md max-w-[520px]"
     >
       <input type="hidden" name="material_id" value={editando} />
@@ -519,15 +587,13 @@
       {/if}
 
       <div class="flex items-center justify-end gap-space-sm pt-space-xs">
-        {#if editando}
-          <button
-            type="button"
-            onclick={nuevo}
-            class="h-10 px-space-md bg-surface-container-lowest hover:bg-surface-container text-secondary rounded font-body-sm text-body-sm font-medium transition-colors"
-          >
-            Cancelar
-          </button>
-        {/if}
+        <button
+          type="button"
+          onclick={cerrarFormulario}
+          class="h-10 px-space-md bg-surface-container-lowest hover:bg-surface-container text-secondary rounded font-body-sm text-body-sm font-medium transition-colors"
+        >
+          Cancelar
+        </button>
         <button
           type="submit"
           class="h-10 px-space-lg bg-primary-container hover:bg-primary text-on-primary rounded font-headline-sm text-body-md font-medium shadow-sm transition-colors flex items-center gap-space-xs"
@@ -619,4 +685,5 @@
       </form>
     {/if}
   </section>
+  {/if}
 </div>
