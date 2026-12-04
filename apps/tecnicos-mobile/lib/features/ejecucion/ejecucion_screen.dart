@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../../demo/field_mock_data.dart';
 import '../../core/storage/evidencia_storage_service.dart';
 import '../../core/storage/local_database.dart';
+import '../../core/cotejo/texto_de_las_fotos.dart';
 import '../../core/storage/ubicacion_de_captura.dart';
 import '../../core/marca/marca_de_agua_local.dart';
 import '../detalle_orden/acciones_orden.dart';
@@ -2681,6 +2682,17 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     );
   }
 
+  /// LA FOTO COTEJA LO ESCRITO (04/12/2026): el texto de las fotos de esta
+  /// orden que la plantilla marca para cotejar, leído en el teléfono. Lo usa
+  /// el contrato (documento, nombre, dirección) y el dato del precinto.
+  Future<Map<String, String>> _textoParaCotejar() async {
+    if (_orgId == null || _profileId == null) return <String, String>{};
+    return TextoDeLasFotos(
+      evidenciasDeLaOrden: () => _baseParaHojas.getEvidenciasOrden(
+          orgId: _orgId!, profileId: _profileId!, ordenId: widget.ordenId),
+    ).leer(_evidenciasRequisitos);
+  }
+
   /// El botón del contrato de una instalación.
   ///
   /// Hasta el 26/11/2026 era una franja arriba de todo («Contrato del
@@ -2689,7 +2701,8 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
   Widget _accesoAlContrato() {
     final String titulo = 'OT #${_orden?['numero'] ?? ''}';
     void abrir() => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => ContratoScreen(ordenId: widget.ordenId, titulo: titulo),
+          builder: (_) => ContratoScreen(
+              ordenId: widget.ordenId, titulo: titulo, textoParaCotejar: _textoParaCotejar),
         ));
     //  UNA TARJETA COMO LAS DEMÁS, NO UNA FRANJA (el usuario, 26/11/2026:
     //  «con diseño bien, que no se vea genérico»). El mismo fondo, borde y

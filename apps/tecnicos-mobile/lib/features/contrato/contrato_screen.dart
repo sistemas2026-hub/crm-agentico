@@ -39,6 +39,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/api_endpoints.dart';
+import '../../core/cotejo/aviso_de_cotejo.dart';
+import '../../core/cotejo/cotejo_de_foto.dart';
 import '../../core/storage/ubicacion_de_captura.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/dexter_bloques.dart';
@@ -212,11 +214,17 @@ class ContratoScreen extends StatefulWidget {
     required this.titulo,
     this.api = const ApiDelContrato(),
     this.abrirFirma = abrirFirmaDentroDeLaApp,
+    this.textoParaCotejar,
   });
 
   final String ordenId;
   final String titulo;
   final ApiDelContrato api;
+
+  /// LA FOTO COTEJA LO ESCRITO (04/12/2026): el texto que el teléfono leyó de
+  /// las fotos marcadas, por marca (`documento`, `direccion`). Nulo o vacío:
+  /// no se coteja nada y no se dice nada. Ver `core/cotejo/`.
+  final Future<Map<String, String>> Function()? textoParaCotejar;
 
   /// Cómo se abre el enlace de firma: DENTRO de la app y sin dejar rastro
   /// (27/11/2026). Reemplazable en pruebas.
@@ -294,12 +302,112 @@ class _EstadoContrato extends State<ContratoScreen> {
   final Map<String, String> _deLaSolicitud = <String, String>{};
   String _tipoDelOtro = '';
   final Map<String, bool> _aceptadas = <String, bool>{};
+  //  LA FOTO COTEJA LO ESCRITO (04/12/2026): lo leído de cada foto, el valor
+  //  que el técnico decidió dejar por dato (el aviso vuelve si lo cambia), y
+  //  el documento que puso la foto.
+  Map<String, String> _fotos = <String, String>{};
+  final Map<String, String> _dejados = <String, String>{};
+  String? _corregidoConFoto;
 
   @override
   void initState() {
     super.initState();
     _trazo.addListener(_redibujar);
     _cargar();
+    _leerFotos();
+  }
+
+  Future<void> _leerFotos() async {
+    final Future<Map<String, String>> Function()? leer = widget.textoParaCotejar;
+    if (leer == null) return;
+    try {
+      final Map<String, String> fotos = await leer();
+      if (mounted) setState(() => _fotos = fotos);
+    } catch (_) {
+      //  Sin cotejo no se pierde nada: el contrato sigue igual que antes.
+    }
+  }
+
+  /// El tipo de documento de quien firma: el de la persona nueva, o el que
+  /// trae el borrador (el de la solicitud viaja aparte, en `tipo_documento`).
+  String get _tipoActual {
+    if (_otraPersona) return _tipoDelOtro;
+    for (final String t in <String>[(_borrador?['tipo_documento'] ?? '').toString(), _tipoDocumento]) {
+      if (t.trim().isNotEmpty) return t;
+    }
+    return 'CC';
+  }
+
+  /// Solo una cédula se coteja: un NIT, un pasaporte, no (diseño, 04/12/2026).
+  static bool _esCedula(String tipo) {
+    final String u = tipo.trim().toUpperCase();
+    return u == 'CC' || u == 'CE' || u.contains('CÉDULA') || u.contains('CEDULA');
+  }
+
+  bool get _corregidoPorFoto =>
+      _corregidoConFoto != null &&
+      mismoDocumento(_campos['numero_documento']?.text ?? '', _corregidoConFoto!);
+
+  Widget? _avisoDelDocumento() {
+    final String? texto = _fotos['documento'];
+    final String escrito = (_campos['numero_documento']?.text ?? '').trim();
+    if (texto == null ||
+        !_esCedula(_tipoActual) ||
+        !RegExp(r'^\d+$').hasMatch(escrito) ||
+        _corregidoPorFoto ||
+        _dejados['numero_documento'] == escrito) {
+      return null;
+    }
+    final ResultadoDeCotejo r = cotejarNumero(escrito, texto,
+        minimoDeDigitos: digitosMinimosDocumento, maximoDeDiferencias: diferenciasDocumento);
+    return AvisoDeCotejo(
+      resultado: r,
+      textoCoincide: 'Coincide con la cédula',
+      textoNoCoincide: r.propuesta != null
+          ? 'La cédula dice ${r.propuesta}'
+          : 'La cédula no muestra ese número: revísalo',
+      alUsar: r.propuesta == null
+          ? null
+          : () => setState(() {
+                _campos['numero_documento']!.text = r.propuesta!;
+                _corregidoConFoto = r.propuesta;
+              }),
+      alDejar: () => setState(() => _dejados['numero_documento'] = escrito),
+    );
+  }
+
+  Widget? _avisoDelNombre() {
+    final String? texto = _fotos['documento'];
+    final String nombre = _campos['nombre']?.text ?? '';
+    final String apellido = _campos['apellido']?.text ?? '';
+    final String clave = '$nombre|$apellido';
+    if (texto == null ||
+        !_esCedula(_tipoActual) ||
+        '$nombre$apellido'.trim().isEmpty ||
+        _dejados['nombre'] == clave) {
+      return null;
+    }
+    final ResultadoDeCotejo r = cotejarNombre(nombre, apellido, texto);
+    return AvisoDeCotejo(
+      resultado: r,
+      textoCoincide: 'Coincide con la cédula',
+      textoNoCoincide: 'En la cédula no aparece «${r.faltan.join('», «')}»: revísalo',
+      alDejar: () => setState(() => _dejados['nombre'] = clave),
+    );
+  }
+
+  Widget? _avisoDeLaDireccion() {
+    final String? texto = _fotos['direccion'];
+    final String escrita = (_campos['direccion']?.text ?? '').trim();
+    if (texto == null || escrita.isEmpty || _dejados['direccion'] == escrita) {
+      return null;
+    }
+    return AvisoDeCotejo(
+      resultado: cotejarDireccion(escrita, texto),
+      textoCoincide: 'Coincide con el recibo',
+      textoNoCoincide: 'La dirección no coincide con la del recibo: revísala',
+      alDejar: () => setState(() => _dejados['direccion'] = escrita),
+    );
   }
 
   void _redibujar() {
@@ -1029,9 +1137,20 @@ class _EstadoContrato extends State<ContratoScreen> {
             //  «que salga nombre arriba y apellido abajo, completo»).
             _campo('nombre'),
             _campo('apellido'),
+            ?_avisoDelNombre(),
             if (_otraPersona) _tipoDeDocumento(),
             _dosCampos('numero_documento', 'telefono'),
-            if (!_otraPersona && _documentoDistinto && _paraOtroTitular != null)
+            ?_avisoDelDocumento(),
+            //  Lo corrigió la foto de la cédula: no es «otra persona», y se
+            //  dice así (la oficina lo ve igual como documento cambiado).
+            if (_corregidoPorFoto)
+              DexterFilaDeDato(
+                icono: Icons.photo_camera_outlined,
+                texto: 'Corregido con la foto de la cédula',
+                estilo: AppTypography.cuerpoChico.copyWith(color: AppColors.textoSecundario),
+                colorDelIcono: AppColors.textoSecundario,
+              ),
+            if (!_otraPersona && _documentoDistinto && _paraOtroTitular != null && !_corregidoPorFoto)
               DexterFilaDeDato(
                 icono: Icons.info_outline,
                 texto: 'Este no es el documento de la solicitud. Si el contrato va a '
@@ -1052,6 +1171,7 @@ class _EstadoContrato extends State<ContratoScreen> {
             ],
             _campo('correo'),
             _campo('direccion'),
+            ?_avisoDeLaDireccion(),
             _campo('barrio'),
             //  SIN «HABEAS DATA» NI «CENTRALES DE RIESGO» (el usuario,
             //  26/11/2026: «ya no es necesario»). Siguen en el contrato: el

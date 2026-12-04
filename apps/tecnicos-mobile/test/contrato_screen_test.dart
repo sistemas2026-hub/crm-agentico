@@ -520,6 +520,127 @@ void main() {
     expect(mismoDocumento('ab 123', 'AB123'), isTrue);
     expect(mismoDocumento('1043000001', '1043000000'), isFalse);
   });
+
+  // ========================================================================
+  //  LA FOTO COTEJA LO ESCRITO  --  04/12/2026. El usuario: «que al momento
+  //  de montar la foto corrija o rectifique que estén bien escritos los
+  //  datos». Avisa y el técnico elige: nunca corrige solo, nunca frena.
+  // ========================================================================
+  group('cotejo con las fotos', () {
+    //  Lo que el teléfono leyó de cada foto, ya leído.
+    const String cedulaBuena = 'REPUBLICA DE COLOMBIA\nNUMERO 1.043.000.000\nGOMEZ\nLAURA';
+    const String reciboBueno = 'FACTURA ENERGIA\nDIRECCION CARRERA 21 NO 45 12 VILLA ESTADIO';
+
+    Widget montarConFotos(ApiDelContrato api, Map<String, String> fotos) => MaterialApp(
+          home: ContratoScreen(
+              ordenId: 'o-1', titulo: 'OT #301', api: api, textoParaCotejar: () async => fotos),
+        );
+
+    testWidgets('todo coincide: lo dice, sin botones', (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarConFotos(_ApiFalsa(lectura: _conPlanes()),
+          <String, String>{'documento': cedulaBuena, 'direccion': reciboBueno}));
+      await t.pumpAndSettle();
+      expect(find.text('Coincide con la cédula'), findsNWidgets(2), reason: 'documento y nombre');
+      expect(find.text('Coincide con el recibo'), findsOneWidget);
+      expect(find.text('Usar el de la foto'), findsNothing);
+    });
+
+    testWidgets('documento mal escrito: la foto propone el suyo, y usarlo dice «Corregido con la foto»',
+        (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarConFotos(_ApiFalsa(lectura: _conPlanes()),
+          <String, String>{'documento': 'NUMERO 1.043.000.001\nGOMEZ LAURA'}));
+      await t.pumpAndSettle();
+      expect(find.text('La cédula dice 1043000001'), findsOneWidget);
+      await t.tap(find.text('Usar el de la foto'));
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(find.widgetWithText(TextField, 'Documento')).controller!.text,
+          '1043000001');
+      expect(find.text('Corregido con la foto de la cédula'), findsOneWidget);
+      expect(find.textContaining('no es el documento de la solicitud'), findsNothing,
+          reason: 'no empuja a «otra persona» cuando lo corrigió la foto');
+      expect(find.text('La cédula dice 1043000001'), findsNothing);
+    });
+
+    testWidgets('«Dejar el mío» lo esconde, y cambiar el valor lo vuelve a evaluar',
+        (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarConFotos(_ApiFalsa(lectura: _conPlanes()),
+          <String, String>{'documento': 'NUMERO 1.043.000.001\nGOMEZ LAURA'}));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Dejar el mío'));
+      await t.pumpAndSettle();
+      expect(find.text('La cédula dice 1043000001'), findsNothing);
+      await t.enterText(find.widgetWithText(TextField, 'Documento'), '1043000011');
+      await t.pumpAndSettle();
+      expect(find.text('La cédula dice 1043000001'), findsOneWidget);
+    });
+
+    testWidgets('nombre con una palabra que no está: se nombra, sin «Usar»', (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarConFotos(_ApiFalsa(lectura: _conPlanes()),
+          <String, String>{'documento': 'NUMERO 1.043.000.000\nAPELLIDOS GOMEZ\nNOMBRES'}));
+      await t.pumpAndSettle();
+      expect(find.text('En la cédula no aparece «LAURA»: revísalo'), findsOneWidget);
+      expect(find.text('Usar el de la foto'), findsNothing);
+    });
+
+    testWidgets('dirección que no es la del recibo', (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarConFotos(_ApiFalsa(lectura: _conPlanes()),
+          <String, String>{'direccion': 'FACTURA DE SERVICIO\nCALLE 80 # 12-40 BARRIO NORTE'}));
+      await t.pumpAndSettle();
+      expect(find.text('La dirección no coincide con la del recibo: revísala'), findsOneWidget);
+    });
+
+    testWidgets('pasaporte: el documento no se coteja', (WidgetTester t) async {
+      _telefonoAlto(t);
+      final Map<String, dynamic> l = _conPlanes();
+      (l['borrador'] as Map<String, dynamic>)['tipo_documento'] = 'Pasaporte';
+      await t.pumpWidget(montarConFotos(
+          _ApiFalsa(lectura: l), <String, String>{'documento': 'NUMERO 1.043.000.001'}));
+      await t.pumpAndSettle();
+      expect(find.textContaining('La cédula dice'), findsNothing);
+    });
+
+    testWidgets('a nombre de otra persona: coteja lo que se escribe para ella', (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarConFotos(_ApiFalsa(lectura: _conOtroTitular()),
+          <String, String>{'documento': 'NUMERO 72.111.222\nPEREZ DIAZ\nCARLOS'}));
+      await t.pumpAndSettle();
+      await t.tap(find.text('A nombre de otra persona'));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextField, 'Nombre'), 'Carlos');
+      await t.enterText(find.widgetWithText(TextField, 'Apellido'), 'Pérez Díaz');
+      await t.enterText(find.widgetWithText(TextField, 'Documento'), '72111223');
+      await t.pumpAndSettle();
+      expect(find.text('La cédula dice 72111222'), findsOneWidget);
+      expect(find.text('Coincide con la cédula'), findsOneWidget, reason: 'el nombre sí coincide');
+    });
+
+    testWidgets('sin foto en el teléfono no se dice nada', (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarConFotos(_ApiFalsa(lectura: _conPlanes()), <String, String>{}));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Coincide con'), findsNothing);
+      expect(find.textContaining('No se pudo leer la foto'), findsNothing);
+      expect(find.textContaining('La cédula dice'), findsNothing);
+    });
+
+    testWidgets('una foto que no se pudo leer lo dice en gris, y nada se frena', (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarConFotos(_ApiFalsa(lectura: _conPlanes()),
+          <String, String>{'direccion': 'BORROSA'}));
+      await t.pumpAndSettle();
+      expect(find.text('No se pudo leer la foto: revísalo a mano'), findsOneWidget);
+      final bool conAviso = _boton(t).onPressed == null;
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(_montar(_ApiFalsa(lectura: _conPlanes())));
+      await t.pumpAndSettle();
+      expect(_boton(t).onPressed == null, conAviso, reason: 'el aviso no cambia si se puede confirmar');
+    });
+  });
 }
 
 /// El servidor de hoy (26/11/2026): dice qué tipos de documento y qué
