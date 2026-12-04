@@ -51,4 +51,42 @@ void main() {
   test('dos números con puntos y ningún rótulo: no se adivina', () {
     expect(leerLaCedula('1.098.765.432\n52.111.222').numero, isNull);
   });
+
+  //  REVISIÓN FINAL (04/12/2026): un OCR desordenado ponía un valor en el campo
+  //  equivocado. Si el orden no es el de la cédula, los dos quedan NULOS.
+  group('un OCR desordenado no pone un nombre en el campo equivocado', () {
+    void sinNombres(String texto) {
+      final DatosDeLaCedula d = leerLaCedula(texto);
+      expect(d.apellidos, isNull, reason: texto);
+      expect(d.nombres, isNull, reason: texto);
+    }
+
+    test('amarilla con los dos valores antes de los dos rótulos',
+        () => sinNombres('PEREZ DIAZ\nCARLOS ANDRES\nAPELLIDOS\nNOMBRES'));
+    test('amarilla con el rótulo leído antes que su valor',
+        () => sinNombres('NUMERO 72.111.222\nAPELLIDOS\nPEREZ DIAZ\nNOMBRES\nCARLOS ANDRES'));
+    test('el rótulo de la cédula no es un apellido',
+        () => sinNombres('CEDULA\nDE CIUDADANIA\nAPELLIDOS'));
+
+    test('digital con «Apellidos» y «Surnames» partidos en dos líneas: lee bien', () {
+      final DatosDeLaCedula d = leerLaCedula(
+          'Apellidos\nSurnames\nPÉREZ GÓMEZ\nNombres\nGiven names\nJUAN');
+      expect(d.apellidos, 'PÉREZ GÓMEZ');
+      expect(d.nombres, 'JUAN');
+    });
+  });
+
+  test('un número suelto después del documento no se le pega', () {
+    expect(leerLaCedula('NUMERO 72.111.222 12').numero, '72111222');
+    //  Los grupos de tres separados por espacio sí son el documento.
+    expect(leerLaCedula('NUMERO 1 098 765 432').numero, '1098765432');
+    //  Más de diez cifras no es una cédula.
+    expect(leerLaCedula('NUMERO 1.234.567.890.123').numero, isNull);
+  });
+
+  test('otro rótulo de la cédula en el lugar del valor no es un nombre', () {
+    final DatosDeLaCedula d = leerLaCedula('FIRMA\nAPELLIDOS\nJUAN\nNOMBRES');
+    expect(d.apellidos, isNull);
+    expect(d.nombres, isNull);
+  });
 }

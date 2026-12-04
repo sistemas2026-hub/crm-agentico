@@ -227,6 +227,48 @@ void main() {
     expect(t.widget<ContratoScreen>(find.byType(ContratoScreen)).empezarConOtraPersona, isTrue);
   });
 
+  //  REVISIÓN FINAL (04/12/2026): «antes de poner la cédula» es antes de la
+  //  FOTO de la cédula, esté en el paso que esté, no en el paso del botón.
+  FuenteDeEjecucionFalsa conCedulaEnElPaso1({bool yaTomada = false}) => FuenteDeEjecucionFalsa(
+        tipoCodigo: 'ftth_instalacion',
+        requisitos: const <Map<String, dynamic>>[
+          <String, dynamic>{'id': 'foto_cedula', 'titulo': 'Foto de la cédula', 'tipo': 'foto',
+            'paso': 'paso_1', 'cotejar': 'documento'},
+        ],
+        evidencias: <Map<String, dynamic>>[
+          if (yaTomada) FuenteDeEjecucionFalsa.evidencia(requisitoId: 'foto_cedula'),
+        ],
+        campos: <Map<String, dynamic>>[_campo('a', 'paso_1'), _campo('b', 'paso_2')],
+        pasos: const <Map<String, dynamic>>[
+          <String, dynamic>{'id': 'paso_1', 'titulo': 'Documentos', 'botones': <String>[]},
+          <String, dynamic>{'id': 'paso_2', 'titulo': 'Contrato', 'botones': <String>['contrato']},
+        ],
+      )..seguimientoDado = _seguimiento();
+
+  testWidgets('la tarjeta del titular va en el paso de la FOTO de la cédula, arriba de ella',
+      (WidgetTester t) async {
+    _pantallaAlta(t);
+    await t.pumpWidget(_app(conCedulaEnElPaso1()));
+    await t.pumpAndSettle();
+    expect(find.text('Titular del contrato'), findsOneWidget);
+    expect(_alto(t, find.text('Titular del contrato')), lessThan(_alto(t, find.text('Foto de la cédula'))));
+
+    await t.tap(find.bySemanticsLabel(RegExp(r'^Paso 2(, completo)?$')));
+    await t.pumpAndSettle();
+    expect(find.text('Titular del contrato'), findsNothing, reason: 'una sola vez, donde está la foto');
+  });
+
+  testWidgets('elegir «Otra persona» con la foto de la cédula ya tomada avisa que se rehaga',
+      (WidgetTester t) async {
+    _pantallaAlta(t);
+    await t.pumpWidget(_app(conCedulaEnElPaso1(yaTomada: true)));
+    await t.pumpAndSettle();
+    expect(find.textContaining('tomala de nuevo'), findsNothing);
+    await t.tap(find.text('Otra persona'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('tomala de nuevo'), findsOneWidget);
+  });
+
   testWidgets('el titular elegido antes se lee al abrir la orden', (WidgetTester t) async {
     _pantallaAlta(t);
     final FuenteDeEjecucionFalsa f = _conBotonesPorPaso()..titularOtraPersona['ot-1'] = true;

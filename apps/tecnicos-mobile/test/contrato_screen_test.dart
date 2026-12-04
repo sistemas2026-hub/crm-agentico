@@ -560,6 +560,36 @@ void main() {
       expect(texto(t, 'Documento'), '72111222');
       expect(texto(t, 'Teléfono'), '3000000000', reason: 'lo demás sigue siendo de la solicitud');
       expect(find.text('Leído de la cédula: revisalo'), findsOneWidget);
+      //  REVISIÓN FINAL: lo leído de la foto, comparado contra la misma foto,
+      //  siempre «coincide». Ese verde no confirma nada y tapa el «revisalo».
+      expect(find.text('Coincide con la cédula'), findsNothing);
+    });
+
+    testWidgets('elegido «otra persona»: si el técnico cambia lo leído, la foto sí lo coteja',
+        (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarParaOtro(_ApiFalsa(lectura: _conOtroTitular()),
+          <String, String>{'documento': cedulaDeOtro}));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextField, 'Documento'), '72111223');
+      await t.pumpAndSettle();
+      expect(find.text('La cédula dice 72111222'), findsOneWidget);
+    });
+
+    testWidgets('elegido «otra persona»: volver a la solicitud apaga el «revisalo»',
+        (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarParaOtro(_ApiFalsa(lectura: _conOtroTitular()),
+          <String, String>{'documento': cedulaDeOtro}));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Volver a los datos de la solicitud'));
+      await t.pumpAndSettle();
+      //  Y de vuelta a «otra persona»: los campos quedan vacíos, y el aviso
+      //  de lo leído no puede seguir diciendo que hay algo que revisar.
+      await t.tap(find.text('A nombre de otra persona'));
+      await t.pumpAndSettle();
+      expect(texto(t, 'Nombre'), '');
+      expect(find.text('Leído de la cédula: revisalo'), findsNothing);
     });
 
     testWidgets('elegido «otra persona» sin foto: abre así, vacío para escribir', (WidgetTester t) async {

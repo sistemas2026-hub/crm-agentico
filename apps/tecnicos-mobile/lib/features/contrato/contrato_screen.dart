@@ -318,7 +318,15 @@ class _EstadoContrato extends State<ContratoScreen> {
   //  El titular elegido antes de la cédula (04/12/2026): si ya se prellenó, y
   //  si algo se llenó con lo leído (para decir «revisalo»).
   bool _prellenado = false;
-  bool _leidoDeLaCedula = false;
+  //  Lo que se puso en cada campo leyendo la foto. Mientras el campo siga
+  //  diciendo eso, compararlo contra la MISMA foto siempre «coincide»: ese
+  //  verde no confirma nada, así que no se muestra (revisión final, 04/12).
+  final Map<String, String> _deLaFoto = <String, String>{};
+
+  bool _sigueComoSeLeyo(String campo) =>
+      _deLaFoto.containsKey(campo) && (_campos[campo]?.text ?? '') == _deLaFoto[campo];
+
+  bool get _leidoDeLaCedula => _deLaFoto.keys.any(_sigueComoSeLeyo);
 
   @override
   void initState() {
@@ -367,6 +375,7 @@ class _EstadoContrato extends State<ContratoScreen> {
         !_esCedula(_tipoActual) ||
         !RegExp(r'^\d+$').hasMatch(escrito) ||
         _corregidoPorFoto ||
+        _sigueComoSeLeyo('numero_documento') ||
         _dejados['numero_documento'] == escrito) {
       return null;
     }
@@ -398,6 +407,7 @@ class _EstadoContrato extends State<ContratoScreen> {
     if (texto == null ||
         !_esCedula(_tipoActual) ||
         '$nombre$apellido'.trim().isEmpty ||
+        (_sigueComoSeLeyo('nombre') && _sigueComoSeLeyo('apellido')) ||
         _dejados['nombre'] == clave) {
       return null;
     }
@@ -531,7 +541,7 @@ class _EstadoContrato extends State<ContratoScreen> {
         final TextEditingController? c = _campos[e.key];
         if (e.value != null && c != null && c.text.trim().isEmpty) {
           c.text = e.value!;
-          _leidoDeLaCedula = true;
+          _deLaFoto[e.key] = e.value!;
         }
       }
     });

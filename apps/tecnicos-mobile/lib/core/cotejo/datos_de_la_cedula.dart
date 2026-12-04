@@ -25,17 +25,17 @@ DatosDeLaCedula leerLaCedula(String texto) {
     for (final String l in texto.split(RegExp(r'[\r\n]+')))
       if (l.trim().isNotEmpty) l.trim(),
   ];
-  return DatosDeLaCedula(
-    numero: _numero(texto),
-    apellidos: _valorDelRotulo(lineas, 'APELLIDOS'),
-    nombres: _valorDelRotulo(lineas, 'NOMBRES'),
-  );
+  final (String?, String?) nombres = _apellidosYNombres(lineas);
+  return DatosDeLaCedula(numero: _numero(texto), apellidos: nombres.$1, nombres: nombres.$2);
 }
 
 /// Lo que sigue a «NUMERO», «NÚMERO» o «NUIP»; si no hay rótulo, el ÚNICO
 /// número con puntos de miles de 6 a 10 dígitos. Dos posibles: no se adivina.
 String? _numero(String texto) {
-  final RegExpMatch? rotulado = RegExp(r'(?:N[UÚ]MERO|NUIP)\s*[:.]?\s*(\d[\d. ]{4,16}\d)',
+  //  Un espacio solo entre grupos de TRES dígitos: «72.111.222 12» es el
+  //  documento y un número suelto, no un documento de diez cifras.
+  final RegExpMatch? rotulado = RegExp(
+          r'(?:N[UÚ]MERO|NUIP)\s*[:.]?\s*(\d{1,3}(?:[. ]\d{3})+|\d{6,10})(?!\d)',
           caseSensitive: false)
       .firstMatch(texto);
   if (rotulado != null) {
@@ -49,22 +49,47 @@ String? _numero(String texto) {
   return sueltos.length == 1 ? sueltos.single : null;
 }
 
-/// El valor de un rótulo. En la cédula AMARILLA va ARRIBA («PEREZ GOMEZ» y
-/// debajo «APELLIDOS»); en la DIGITAL va ABAJO de un rótulo bilingüe
-/// («Apellidos / Surnames» y debajo «PÉREZ GÓMEZ»). El formato lo dice el
-/// rótulo: con «/» o en inglés, es la digital.
-String? _valorDelRotulo(List<String> lineas, String rotulo) {
-  for (int i = 0; i < lineas.length; i++) {
-    final String llano = _llano(lineas[i]);
-    if (!llano.contains(rotulo)) continue;
-    final bool digital = lineas[i].contains('/') ||
-        llano.contains('SURNAME') ||
-        llano.contains('GIVEN');
-    final int j = digital ? i + 1 : i - 1;
-    if (j < 0 || j >= lineas.length) return null;
-    return _comoNombre(lineas[j]);
+/// Apellidos y nombres, SOLO si las líneas vienen en el orden de la cédula.
+/// En la AMARILLA el valor va ARRIBA de su rótulo:
+///   PEREZ GOMEZ / APELLIDOS / JUAN CARLOS / NOMBRES
+/// En la DIGITAL va ABAJO de un rótulo bilingüe (en una línea o en dos):
+///   Apellidos / Surnames / PÉREZ GÓMEZ / Nombres / Given names / JUAN CARLOS
+/// El formato lo dice el rótulo: con «/» o en inglés, es la digital.
+///
+/// REVISIÓN FINAL (04/12/2026): mirar solo la línea vecina de cada rótulo
+/// ponía «CARLOS ANDRES» como apellido cuando el OCR leía los dos valores
+/// antes que los dos rótulos. Un nombre en el campo equivocado es peor que
+/// un campo vacío: si el orden no es exacto, los DOS quedan nulos.
+(String?, String?) _apellidosYNombres(List<String> crudas) {
+  //  Junta el rótulo en inglés partido en su propia línea con el de arriba.
+  final List<String> lineas = <String>[];
+  final List<bool> bilingue = <bool>[];
+  for (final String l in crudas) {
+    final String llano = _llano(l);
+    final bool soloIngles = RegExp(r'^(SURNAMES?|GIVEN NAMES?)$').hasMatch(llano);
+    if (soloIngles && lineas.isNotEmpty && _esRotuloDeNombre(lineas.last)) {
+      bilingue[bilingue.length - 1] = true;
+      continue;
+    }
+    lineas.add(l);
+    bilingue.add(l.contains('/') || llano.contains('SURNAME') || llano.contains('GIVEN'));
   }
-  return null;
+  final int a = lineas.indexWhere((String l) => _llano(l).contains('APELLIDOS'));
+  final int n = lineas.indexWhere((String l) => _llano(l).contains('NOMBRES'));
+  if (a < 0 || n != a + 2) return (null, null);
+  final bool digital = bilingue[a] || bilingue[n];
+  final int ia = digital ? a + 1 : a - 1;
+  final int iN = digital ? n + 1 : n - 1;
+  if (ia < 0 || iN >= lineas.length) return (null, null);
+  final String? apellidos = _comoNombre(lineas[ia]);
+  final String? nombres = _comoNombre(lineas[iN]);
+  if (apellidos == null || nombres == null) return (null, null);
+  return (apellidos, nombres);
+}
+
+bool _esRotuloDeNombre(String linea) {
+  final String llano = _llano(linea);
+  return llano.contains('APELLIDOS') || llano.contains('NOMBRES');
 }
 
 /// Solo letras y espacios, y que no sea otro rótulo de la cédula.
@@ -73,6 +98,7 @@ String? _comoNombre(String linea) {
   if (!RegExp(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' ]{2,}$").hasMatch(v)) return null;
   const List<String> rotulos = <String>[
     'APELLIDOS', 'NOMBRES', 'NUMERO', 'CEDULA', 'REPUBLICA', 'COLOMBIA', 'IDENTIFICACION', 'FIRMA',
+    'CIUDADANIA', 'SURNAME', 'GIVEN', 'NACIONALIDAD',
   ];
   final String llano = _llano(v);
   if (rotulos.any(llano.contains)) return null;

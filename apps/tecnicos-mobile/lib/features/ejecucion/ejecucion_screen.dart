@@ -179,6 +179,8 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
   Map<String, String> _textoDeFotos = <String, String>{};
   //  El titular del contrato elegido antes de la cédula (04/12/2026).
   bool _titularOtraPersona = false;
+  //  Se eligió «Otra persona» con la foto de la cédula ya tomada.
+  bool _cedulaAnteriorAlTitular = false;
   Map<String, dynamic> _valoresFormulario = {};
   List<Map<String, dynamic>> _evidenciasCapturadas = [];
 
@@ -490,9 +492,37 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
 
   Future<void> _elegirTitular(bool otraPersona) async {
     if (_orgId == null || _profileId == null) return;
-    setState(() => _titularOtraPersona = otraPersona);
+    setState(() {
+      _titularOtraPersona = otraPersona;
+      //  La foto ya estaba: puede ser la cédula de quien pidió el servicio.
+      _cedulaAnteriorAlTitular = otraPersona && _hayFotoDeLaCedula;
+    });
     await _fuente.guardarTitularDelContrato(
         orgId: _orgId!, profileId: _profileId!, ordenId: widget.ordenId, otraPersona: otraPersona);
+  }
+
+  /// Los requisitos de foto que la plantilla marca para cotejar la cédula.
+  bool _esFotoDeLaCedula(dynamic r) => r is Map && r['cotejar'] == 'documento';
+
+  bool get _hayFotoDeLaCedula {
+    final Set<String> ids = <String>{
+      for (final PasoDeEjecucion p in _pasos)
+        for (final dynamic r in p.evidencias)
+          if (_esFotoDeLaCedula(r)) (r as Map)['id'].toString(),
+    };
+    return _evidenciasCapturadas.any(
+        (Map<String, dynamic> e) => ids.contains(e['requisito_id']) && e['archivo_path'] != null);
+  }
+
+  /// Dónde va la tarjeta del titular: solo si la orden tiene contrato, en
+  /// el paso de la foto de la cédula; si la plantilla no la marca, en el
+  /// paso del contrato.
+  bool _llevaElTitular(List<PasoDeEjecucion> pasos, int indice) {
+    if (!pasos.any((PasoDeEjecucion p) => p.muestra('contrato', _valoresFormulario))) return false;
+    final int conCedula =
+        pasos.indexWhere((PasoDeEjecucion p) => p.evidencias.any(_esFotoDeLaCedula));
+    if (conCedula >= 0) return indice == conCedula;
+    return pasos[indice].muestra('contrato', _valoresFormulario);
   }
 
   /// EL CONTRATO MARCA SOLO SU VERIFICACIÓN (04/12/2026). El usuario: «el
@@ -2124,12 +2154,14 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
             conEncabezado: false,
             textoDelPrecinto: _textoDeFotos['precinto'],
           ),
-        //  EL TITULAR, ANTES DE LAS FOTOS (04/12/2026): en el paso del
-        //  contrato, para que la cédula que se fotografía sea la de quien firma.
-        if (paso.muestra('contrato', _valoresFormulario))
+        //  EL TITULAR, ANTES DE LAS FOTOS (04/12/2026): en el paso de la
+        //  FOTO de la cédula (o, sin ella, en el del contrato), para que la
+        //  cédula que se fotografía sea la de quien firma.
+        if (_llevaElTitular(pasos, actual))
           _TitularDelContrato(
             cliente: (_orden?['cliente_nombre'] ?? '').toString(),
             otraPersona: _titularOtraPersona,
+            cedulaYaTomada: _cedulaAnteriorAlTitular,
             alElegir: _elegirTitular,
           ),
         for (final dynamic r in paso.evidencias)
@@ -3117,10 +3149,12 @@ class _TitularDelContrato extends StatelessWidget {
     required this.cliente,
     required this.otraPersona,
     required this.alElegir,
+    this.cedulaYaTomada = false,
   });
 
   final String cliente;
   final bool otraPersona;
+  final bool cedulaYaTomada;
   final ValueChanged<bool> alElegir;
 
   @override
@@ -3147,6 +3181,12 @@ class _TitularDelContrato extends StatelessWidget {
               elegida: otraPersona,
               alTocar: () => alElegir(true),
             ),
+            if (otraPersona && cedulaYaTomada)
+              const DexterFilaDeDato(
+                icono: Icons.photo_camera_outlined,
+                texto: 'Ya tomaste la foto de la cédula: si es la de quien pidió el '
+                    'servicio, tomala de nuevo con la de la persona nueva.',
+              ),
           ],
         ),
       );
