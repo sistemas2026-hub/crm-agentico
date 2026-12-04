@@ -160,21 +160,81 @@ def mover_las_que_nadie_empezo(ordenes, vigente) -> int:
     return movidas
 
 
-def al_publicar(tipo) -> int:
-    """AL GUARDAR UNA VERSIÓN NUEVA, las órdenes abiertas que nadie empezó
-    pasan solas a ella (04/12/2026, el usuario: «que las actualizaciones
-    abarquen todas las órdenes actuales y nuevas»). Lo mismo que este comando
-    con `--aplicar`, sin tener que entrar al contenedor. Las empezadas
-    conservan su versión: lo escrito no se toca."""
+#: LAS ABIERTAS QUE EL TÉCNICO TODAVÍA NO TERMINÓ (04/12/2026). Son las que
+#: pasan solas a la versión nueva al guardar. Una completada en campo (o
+#: cerrada, o cancelada) se revisa con el formulario con que se hizo.
+NO_TERMINADAS = ("asignada", "en_camino", "en_sitio", "bloqueada", "correccion_requerida")
+
+
+def _respuestas_que_no_valen(esquema: dict, datos: dict) -> tuple[dict, list[str]]:
+    """`(datos_que_quedan, títulos_borrados)` contra `esquema`.
+
+    Una respuesta a un dato que SIGUE en la versión nueva se valida con el
+    mismo validador del servidor; si no pasa (un «No aplica» que ya no está,
+    una opción que se quitó), se quita y se nombra. La respuesta a un dato que
+    YA NO EXISTE se conserva tal cual: no se muestra ni se valida, y borrarla
+    sería perder lo escrito por nada.
+    """
+    from campo.services.validador import SUFIJO_OTRO, validar_campos_tecnicos
+
+    titulos = {c["id"]: (c.get("titulo") or c["id"])
+               for c in (esquema or {}).get("campos") or []
+               if isinstance(c, dict) and c.get("id")}
+    quedan, borrados = dict(datos or {}), []
+    for clave, valor in list(quedan.items()):
+        base = clave[:-len(SUFIJO_OTRO)] if clave.endswith(SUFIJO_OTRO) else clave
+        if base not in titulos or valor in (None, ""):
+            continue
+        _, errores = validar_campos_tecnicos(esquema, {clave: valor})
+        if errores:
+            quedan.pop(clave)
+            if clave in titulos:
+                borrados.append(titulos[clave])
+    return quedan, borrados
+
+
+def al_publicar(tipo) -> tuple[int, list[dict]]:
+    """AL GUARDAR UNA VERSIÓN NUEVA, todas las órdenes abiertas que el técnico
+    no terminó pasan a ella (04/12/2026, el usuario: «que al actualizar algo
+    en plantilla se aplique en todas las órdenes que la tengan cargada»).
+
+    Devuelve `(movidas, [{numero, datos: [títulos borrados]}])`. Lo respondido
+    se conserva si sigue valiendo; lo que la versión nueva no acepta se quita
+    y se nombra, para que el técnico lo responda otra vez.
+
+    SE TOMA CADA ORDEN BAJO BLOQUEO y se vuelve a mirar el estado: entre la
+    lista y el cambio el técnico pudo terminarla. `revision` no se toca (igual
+    que el comando): una escritura vieja del teléfono sobre un dato que cambió
+    la rechaza el validador, como cualquier valor inválido.
+    """
+    from django.db import transaction
+    from django.utils import timezone
+
     from campo import plantillas as P
+    from campo.models import OrdenTrabajo
 
     vigente = P.ultima_publicada(tipo)
     if vigente is None:
-        return 0
-    return mover_las_que_nadie_empezo(
-        [o for o in candidatas(tipo.org, tipo)
-         if o.tipo_trabajo_version_id != vigente.id and sin_empezar(o)],
-        vigente)
+        return 0, []
+    ids = list(OrdenTrabajo.objects
+               .filter(org=tipo.org, tipo_trabajo_version__work_type=tipo,
+                       estado_operativo__in=NO_TERMINADAS)
+               .exclude(tipo_trabajo_version=vigente)
+               .order_by("numero").values_list("pk", flat=True))
+    movidas, borradas = 0, []
+    for pk in ids:
+        with transaction.atomic():
+            fila = OrdenTrabajo.objects.select_for_update().get(pk=pk)
+            if (fila.tipo_trabajo_version_id == vigente.id
+                    or fila.estado_operativo not in NO_TERMINADAS):
+                continue
+            datos, borrados = _respuestas_que_no_valen(vigente.esquema, fila.datos)
+            (OrdenTrabajo.objects.filter(pk=fila.pk)
+             .update(tipo_trabajo_version=vigente, datos=datos, updated_at=timezone.now()))
+            movidas += 1
+            if borrados:
+                borradas.append({"numero": fila.numero, "datos": borrados})
+    return movidas, borradas
 
 
 class Command(BaseCommand):

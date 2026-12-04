@@ -158,39 +158,52 @@ def test_b4_crear_desde_cero(admin_client):
 # C · publicar cambia lo que viene, no lo que ya salio
 # ---------------------------------------------------------------------------
 
-def test_c_al_publicar_pasan_las_que_nadie_empezo_y_la_empezada_conserva_la_suya(
-        admin_client, org_a):
-    """04/12/2026, el usuario: «que las actualizaciones abarquen todas las
-    órdenes actuales y nuevas». Las que nadie empezó (asignada, sin datos, sin
-    fotos) pasan solas a la versión nueva al guardar; la que tiene algo
-    escrito conserva la suya: esas respuestas son las que no se tocan."""
+def test_c_al_publicar_pasan_todas_las_que_el_tecnico_no_termino(admin_client, org_a):
+    """04/12/2026, el usuario: «que al actualizar algo en plantilla se aplique
+    en todas las órdenes que la tengan cargada». Pasan las abiertas que el
+    técnico no terminó, EMPEZADAS O NO. Lo respondido se conserva si sigue
+    siendo válido; lo que la versión nueva no acepta se borra y se dice. La
+    que el técnico ya terminó conserva su versión."""
     tipo_id = admin_client.post(LISTA, {"base": "trabajo_general"},
                                 format="json").json()["id"]
-    v1 = WorkTypeVersion.objects.get(work_type_id=tipo_id)
-    for _ in range(2):
-        admin_client.post(CREAR_ORDEN, {"work_type_version_id": str(v1.id)},
-                          format="json")
-    empezada, sin_empezar = OrdenTrabajo.objects.filter(org=org_a).order_by("numero")
-    OrdenTrabajo.objects.filter(pk=empezada.pk).update(datos={"algo": "escrito"})
-
     definicion = admin_client.get(_una(tipo_id)).json()["definicion"]
-    definicion["evidencias"].append({"titulo": "Fachada", "obligatorio": False})
-    r = admin_client.post(_publicar(tipo_id), {"definicion": definicion},
-                          format="json")
-    assert r.status_code == 200, r.content
-    assert r.json()["cambio"] is True
-    assert r.json()["version"] == 2
-    #  Se dice cuántas pasaron y cuántas siguen en la anterior.
-    assert r.json()["ordenes_movidas"] == 1
-    assert r.json()["ordenes_en_otra_version"] == 1
+    definicion["campos"].append({"titulo": "Revisado", "tipo": "checklist", "obligatorio": False})
+    assert admin_client.post(_publicar(tipo_id), {"definicion": definicion},
+                             format="json").status_code == 200
+    v2 = WorkTypeVersion.objects.get(work_type_id=tipo_id, version=2)
+    revisado = next(c["id"] for c in v2.esquema["campos"] if c["titulo"] == "Revisado")
+    for _ in range(4):
+        admin_client.post(CREAR_ORDEN, {"work_type_version_id": str(v2.id)}, format="json")
+    vale, no_vale, terminada, sin_empezar = OrdenTrabajo.objects.filter(org=org_a).order_by("numero")
+    OrdenTrabajo.objects.filter(pk=vale.pk).update(
+        datos={revisado: "Hecho"}, estado_operativo=OrdenTrabajo.EN_SITIO)
+    OrdenTrabajo.objects.filter(pk=no_vale.pk).update(datos={revisado: "No aplica", "viejo": "x"})
+    OrdenTrabajo.objects.filter(pk=terminada.pk).update(
+        datos={revisado: "No aplica"}, estado_operativo=OrdenTrabajo.COMPLETADA_CAMPO)
 
-    empezada.refresh_from_db()
-    sin_empezar.refresh_from_db()
-    assert empezada.tipo_trabajo_version_id == v1.id, "lo escrito no se toca"
-    assert sin_empezar.tipo_trabajo_version.version == 2, "la que nadie empezó pasa sola"
+    #  La versión nueva le quita el «No aplica» a «Revisado».
+    definicion = admin_client.get(_una(tipo_id)).json()["definicion"]
+    next(c for c in definicion["campos"] if c["titulo"] == "Revisado")["sin_no_aplica"] = True
+    r = admin_client.post(_publicar(tipo_id), {"definicion": definicion}, format="json")
+    assert r.status_code == 200, r.content
+    assert r.json()["version"] == 3
+    assert r.json()["ordenes_movidas"] == 3
+    assert r.json()["ordenes_en_otra_version"] == 1
+    assert r.json()["respuestas_borradas"] == [{"numero": no_vale.numero, "datos": ["Revisado"]}]
+
+    for o in (vale, no_vale, terminada, sin_empezar):
+        o.refresh_from_db()
+    assert vale.tipo_trabajo_version.version == 3 and vale.datos == {revisado: "Hecho"}, \
+        "lo que sigue valiendo se conserva"
+    assert no_vale.tipo_trabajo_version.version == 3
+    assert no_vale.datos == {"viejo": "x"}, \
+        "se borra SOLO lo que la nueva no acepta; un dato que ya no existe se conserva"
+    assert terminada.tipo_trabajo_version.version == 2 and terminada.datos == {revisado: "No aplica"}, \
+        "la que el técnico terminó no se toca"
+    assert sin_empezar.tipo_trabajo_version.version == 3
     ofrecida = next(p for p in admin_client.get(DESPACHO).json()["plantillas"]
                     if p["codigo"] == "trabajo_general")
-    assert ofrecida["version"] == 2
+    assert ofrecida["version"] == 3
 
 
 # ---------------------------------------------------------------------------

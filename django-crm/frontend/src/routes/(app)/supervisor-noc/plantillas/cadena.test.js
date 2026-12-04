@@ -86,16 +86,28 @@ describe('publicar', () => {
       ordenes_movidas: 4, ordenes_en_otra_version: 3 });
     const r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
     expect(r.hecho).toContain('versión 2');
-    expect(r.hecho).toContain('4 órdenes abiertas que nadie había empezado pasaron a la nueva');
-    expect(r.hecho).toContain('3 siguen con la anterior porque ya tenían algo escrito');
+    expect(r.hecho).toContain('4 órdenes abiertas pasaron a la nueva');
+    expect(r.hecho).toContain('3 siguen con la anterior porque el técnico ya las terminó');
+  });
+
+  it('nombra las respuestas que la versión nueva no acepta, por orden', async () => {
+    apiRequest.mockResolvedValue({ cambio: true, version: 3, ordenes_movidas: 5,
+      ordenes_en_otra_version: 0,
+      respuestas_borradas: [{ numero: 575, datos: ['Contrato creado y firmado'] },
+        { numero: 568, datos: ['Revisado', 'Otro'] }] });
+    const r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
+    expect(r.hecho).toContain('En 2 órdenes se borró una respuesta que la nueva versión no acepta');
+    expect(r.hecho).toContain('#575 (Contrato creado y firmado)');
+    expect(r.hecho).toContain('#568 (Revisado, Otro)');
   });
 
   it('una sola, en singular; y sin ninguna, no se nombran', async () => {
     apiRequest.mockResolvedValue({ cambio: true, version: 2, ordenes_movidas: 1,
       ordenes_en_otra_version: 0 });
     let r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
-    expect(r.hecho).toContain('1 orden abierta que nadie había empezado pasó a la nueva');
+    expect(r.hecho).toContain('1 orden abierta pasó a la nueva');
     expect(r.hecho).not.toContain('siguen');
+    expect(r.hecho).not.toContain('se borró');
     apiRequest.mockResolvedValue({ cambio: true, version: 2, ordenes_movidas: 0,
       ordenes_en_otra_version: 0 });
     r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));

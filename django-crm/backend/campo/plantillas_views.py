@@ -264,10 +264,10 @@ class PublicarPlantillaView(APIView):
         #  LAS QUE NADIE EMPEZÓ PASAN SOLAS (04/12/2026, el usuario: «que las
         #  actualizaciones abarquen todas las órdenes actuales y nuevas»). Las
         #  empezadas conservan su versión, y se dice cuántas son.
-        movidas = 0
+        movidas, borradas = 0, []
         if cambio:
             from campo.management.commands.repuntar_plantilla import al_publicar
-            movidas = al_publicar(tipo)
+            movidas, borradas = al_publicar(tipo)
         vigente = P.ultima_publicada(tipo)
         en_otra = (OrdenTrabajo.objects
                    .filter(tipo_trabajo_version__work_type=tipo)
@@ -277,4 +277,5 @@ class PublicarPlantillaView(APIView):
         return Response({**_resumen(tipo), "cambio": cambio,
                          "ordenes_vivas": _ordenes_vivas(tipo),
                          "ordenes_movidas": movidas,
-                         "ordenes_en_otra_version": en_otra})
+                         "ordenes_en_otra_version": en_otra,
+                         "respuestas_borradas": borradas})

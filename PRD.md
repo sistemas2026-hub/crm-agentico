@@ -2811,3 +2811,12 @@ La respuesta trae `ordenes_movidas` y `ordenes_en_otra_version`, y el aviso dice
 - Una orden sin empezar pasa y una con datos se queda (`test_c_` de `test_plantillas_editables`).
 - El comando sigue igual (`test_repuntar_plantilla`): 118 en verde.
 - El aviso, en vitest: 28/28. Las dos pruebas nuevas fallan con el código anterior.
+
+**AMPLIADO EL MISMO DÍA: todas las que el técnico no terminó.** El usuario no aceptó que la empezada quedara atrás: «lo correcto sería que al actualizar algo en plantilla se aplique en todas las órdenes que la tengan cargada, sin hacer comando ni creando más órdenes nuevas». Aprobó la propuesta. La ficha es `SPEC/objetivos/plantilla-llega-a-todas-las-ordenes.md`.
+- **Qué órdenes pasan:** las de estado asignada, en camino, en sitio, bloqueada o corrección requerida, empezadas o no.
+- **Lo respondido** se valida con `validar_campos_tecnicos` contra la versión nueva. Lo que no pasa se quita y el aviso lo nombra: «En 1 orden se borró una respuesta que la nueva versión no acepta: #575 (Contrato creado y firmado)».
+- **La respuesta a un dato que ya no existe se conserva.**
+- **No cambian:** las completadas en campo, las cerradas y las canceladas.
+- **No se toca:** `revision`.
+- **El comando `repuntar_plantilla` sigue siendo el conservador:** mueve solo lo que nadie empezó.
+- **Verificado:** se probó con una orden en sitio con respuesta válida, una con un «No aplica» que la nueva versión no acepta, una completada y una sin empezar: 126 en verde. Vitest del aviso: 29/29, con las pruebas nuevas vistas fallar primero.

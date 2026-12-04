@@ -18,20 +18,31 @@ import { leerNiveles, guardarNiveles, ponerNivelDeAsunto } from '$lib/server/v2/
 const CODIGOS_DE_NIVEL = ['urgente', 'normal', 'programable'];
 
 /**
- * El aviso al publicar una versión nueva (04/12/2026). Las órdenes abiertas
- * que nadie empezó pasan solas a ella; las que ya tenían algo escrito
- * conservan la suya, y se dice por qué.
+ * El aviso al publicar una versión nueva (04/12/2026). Todas las órdenes
+ * abiertas que el técnico no terminó pasan a ella (el usuario: «que se aplique
+ * en todas las órdenes que la tengan cargada»); las terminadas conservan la
+ * suya, y las respuestas que la nueva no acepta se nombran por orden.
  * @param {any} r
  */
 function mensajeDePublicar(r) {
   const movidas = Number(r.ordenes_movidas ?? 0);
   const atras = Number(r.ordenes_en_otra_version ?? 0);
+  const borradas = Array.isArray(r.respuestas_borradas) ? r.respuestas_borradas : [];
   let texto = `Guardado. Cambió lo que anota el técnico: versión ${r.version}, ` +
     'y las órdenes nuevas salen con ella.';
-  if (movidas === 1) texto += ' 1 orden abierta que nadie había empezado pasó a la nueva.';
-  else if (movidas > 1) texto += ` ${movidas} órdenes abiertas que nadie había empezado pasaron a la nueva.`;
-  if (atras === 1) texto += ' 1 sigue con la anterior porque ya tenía algo escrito.';
-  else if (atras > 1) texto += ` ${atras} siguen con la anterior porque ya tenían algo escrito.`;
+  if (movidas === 1) texto += ' 1 orden abierta pasó a la nueva.';
+  else if (movidas > 1) texto += ` ${movidas} órdenes abiertas pasaron a la nueva.`;
+  if (atras === 1) texto += ' 1 sigue con la anterior porque el técnico ya la terminó.';
+  else if (atras > 1) texto += ` ${atras} siguen con la anterior porque el técnico ya las terminó.`;
+  if (borradas.length) {
+    const lista = borradas
+      .map((/** @type {any} */ b) => `#${b.numero} (${(b.datos ?? []).join(', ')})`)
+      .join(', ');
+    texto += borradas.length === 1
+      ? ` En 1 orden se borró una respuesta que la nueva versión no acepta: ${lista}.`
+      : ` En ${borradas.length} órdenes se borró una respuesta que la nueva versión no acepta: ${lista}.`;
+    texto += ' El técnico la vuelve a responder.';
+  }
   return texto;
 }
 
