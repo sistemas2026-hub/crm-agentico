@@ -2885,3 +2885,38 @@ La respuesta trae `ordenes_movidas` y `ordenes_en_otra_version`, y el aviso dice
   - `contrato_screen_test`: 32/32. La prueba se cambió a la conducta nueva (sin casillas, la leyenda, se firma sin tocar nada, las dos en `true`) y se vio fallar antes del cambio.
   - Con `instalacion_en_la_ejecucion_test`, 53 en verde.
   - `flutter analyze`: sin avisos.
+
+**PROBADO EN CAMPO CON LA 1.0.44, Y LO QUE CAMBIÓ (04/12/2026).** Del contrato, la app solo llenó el documento. Nombre y apellido salieron vacíos.
+
+*Causas medidas en las fotos reales:*
+- La cédula digital rotula «Apellidos» y «Nombres» solo en español, con el valor debajo. La regla esperaba «/ Surnames» y la leía como amarilla.
+- El reverso trae la franja de máquina (`APELLIDOS<<NOMBRES`), que nadie leía.
+- En el recibo, rótulos y valores van en dos columnas, y el lector devuelve bloques, no renglones.
+
+*Qué cambió:*
+- **Renglones por posición** (`lib/core/cotejo/renglones.dart`). Se gira al sentido de lectura de la **mayoría** (por largo, ±15°). Lo que va en otro sentido, como la marca de agua de la cámara o un texto vertical al margen, sale aparte. Dos piezas a la misma altura se unen con dos espacios, para que el cotejo no pegue números vecinos. Si las esquinas no son coherentes, se usa el texto del lector como antes.
+- **La cédula:** valor debajo cuando el rótulo va con minúsculas. Si el frente no se lee, sirve de respaldo la franja del reverso. Las marcas que el español no usa sobre una letra («DIAŹ») vuelven a la letra.
+- **El recibo propone su dirección:** «El recibo dice: …» y «Usar la del recibo». Vale la «Dirección» que sigue al nombre del cliente, sin «electrónica» ni «de cobro», hasta la columna de al lado. Usada, dice «Tomada del recibo: revísala» y no se da por confirmada con la misma foto.
+- **«Quien pidió el servicio» nombraba al cliente de paso de la orden**, el de los tickets de prueba. Ahora el nombre sale del borrador del contrato, que viene de la solicitud. Sin señal, va sin nombre.
+- **Con la firma en WispHub**, la leyenda dice «Al confirmar el contrato, esta persona:».
+
+*La revisión independiente encontró:*
+- **Critical:** la marca de agua derecha sobre la cédula atravesada torcía el giro y volvía a dejar los nombres vacíos.
+- **Important:**
+  - números vecinos pegados;
+  - la dirección de la empresa tomada como la del cliente;
+  - «al firmar» con la firma en WispHub.
+
+Cada uno tiene su prueba, vista fallar primero.
+
+*Sin verificar:* la convención de esquinas de ML Kit en una foto girada. No se puede correr ML Kit fuera del teléfono. Las pruebas arman las esquinas en el sentido de lectura. Si en el equipo vinieran de otra forma, a 90° la guarda devuelve el texto de siempre. A 180° los nombres quedan vacíos, que es el lado seguro.
+
+*Menores, pendientes:*
+- En la franja de máquina, un `<` leído como `K` pasa como letra.
+- Cambiar la foto del recibo no limpia «Tomada del recibo».
+- Una línea sin esquinas se pierde del texto armado.
+
+*Verificado:*
+- `renglones`, `datos_de_la_cedula`, `datos_del_recibo` y `contrato_screen`: 64 en verde.
+- `instalacion_en_la_ejecucion` y `ejecucion_pantalla`: 70.
+- Suite completa: solo los e2e de varianza conocida. e2e_003 y e2e_jornada pasan solas; e2e_002 falla 1 de cada 2 o 3 también en la base.
