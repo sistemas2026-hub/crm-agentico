@@ -2837,3 +2837,31 @@ La respuesta trae `ordenes_movidas` y `ordenes_en_otra_version`, y el aviso dice
   - el editor no advierte **antes** de guardar que se van a borrar respuestas;
   - una orden devuelta para corregir, cuyo requisito devuelto se quitó, deja de exigirlo.
 - **Verificado:** `test_cambio_de_version_no_traba` (C1, C2 e I1, con sus controles: lo que nunca fue válido sigue rechazado, y una orden que no cambió de versión sigue exigiendo el obligatorio). `test_c_` y `test_c2_` de `test_plantillas_editables` cubren I2 e I3. Todas vistas fallar primero.
+
+### 8.66 DECISIÓN — El titular del contrato se elige antes de la foto de la cédula, y el contrato sale con lo que esa foto dice (04/12/2026)
+
+**El pedido.** El usuario: «en la app poner el botón de a nombre de otra persona afuera, antes de poner la cédula, porque si es a nombre de otra persona se monta la cédula y lee los datos y genera el precontrato con esos nuevos datos montados en las fotos». Aprobó el diseño. La ficha es `SPEC/objetivos/titular-desde-la-cedula.md`.
+
+**Cómo vive.**
+- **La tarjeta «Titular del contrato»** sale en el paso de la foto marcada `cotejar: documento`, arriba de esa foto. Si la plantilla no marca ninguna, sale en el paso del botón del contrato. En una orden sin contrato no sale. Tiene dos opciones: «Quien pidió el servicio» (con el nombre del cliente) y «Otra persona».
+- **La elección se recuerda por orden en el teléfono:** tabla `local_titular_del_contrato`, base local v33. Se borra con el cierre de sesión como las demás tablas de `(org_id, profile_id)`.
+- **El contrato abre en «otra persona»** si no había contrato. Nombre, apellido y documento se leen de la foto de la cédula (`lib/core/cotejo/datos_de_la_cedula.dart`) y van **solo a los campos vacíos**, con la fila «Leído de la cédula: revisalo». Es una propuesta, no un dato confirmado.
+- **Se lee en el teléfono, sin modelo y sin terceros:** es el mismo texto que ya lee el cotejo de §8.63.
+
+**Lo que cambió la revisión independiente.** Cuatro Important, cada uno con su prueba vista fallar primero:
+- **El verde se confirmaba solo.** Lo leído, comparado contra la misma foto, siempre decía «Coincide con la cédula» y tapaba el «revisalo». Ahora ese aviso no sale mientras el campo diga lo que se leyó. Si el técnico lo cambia, la foto lo vuelve a cotejar.
+- **Un OCR desordenado ponía un nombre como apellido.** Con los dos valores antes de los dos rótulos, «CARLOS ANDRES» salía como apellido. Ahora, si las líneas no vienen en el orden exacto de la cédula (amarilla: valor arriba del rótulo; digital: abajo, con el rótulo en inglés en la misma línea o en la siguiente), los dos quedan vacíos. **Un nombre en el campo equivocado es peor que un campo vacío.**
+- **El número se tragaba un número suelto:** de `NUMERO 72.111.222 12` salía `7211122212`. Ahora solo se aceptan espacios entre grupos de tres dígitos.
+- **«Antes de la cédula» no estaba medido.** La tarjeta salía en el paso del botón, aunque la foto estuviera en otro. Ahora va en el paso de la foto. Además, si se elige «Otra persona» con la foto ya tomada, la tarjeta pide rehacerla: esa foto puede ser la de quien pidió el servicio.
+
+**Menores, pendientes:**
+- Si la escritura de la elección falla, no se avisa. Al volver a abrir la orden aparece «Quien pidió».
+- Con el contrato ya hecho, la tarjeta se puede tocar pero no tiene efecto, y no muestra el titular real.
+- Una foto tomada con el contrato abierto no se relee hasta volver a abrirlo.
+- No hay prueba que actualice una base local v32 real a v33. Solo está probada con la fuente falsa.
+
+**VERIFICADO:**
+- `datos_de_la_cedula_test` 12/12, `contrato_screen_test` 32/32, `instalacion_en_la_ejecucion_test` 21/21.
+- Suite completa de la app: 463 de 466. Los tres rojos son de e2e: e2e_jornada pasa sola dos veces; e2e_002 falla 1 de 3 también en la base `4abbf286` y en esta rama, después de borrar su base de prueba vieja.
+- Una mutación sobre una copia montada, sin tocar el worktree, apagó el aviso de rehacer la foto, y su prueba murió.
+- `flutter analyze`: solo la advertencia previa de `respuestas!`.
