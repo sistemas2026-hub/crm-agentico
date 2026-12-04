@@ -95,9 +95,23 @@
       //  Sin marcar: una foto se toma. La captura es la excepción, y se dice.
       es_captura: false,
       //  Sin marcar: la foto viaja al ticket con las demás.
-      solo_en_la_plataforma: false
+      solo_en_la_plataforma: false,
+      //  Sin marcar: la app no lee esta foto.
+      cotejar: ''
     });
   }
+
+  /** CON QUÉ DATO SE COMPARA LA FOTO (04/12/2026). La app lee el texto de la
+   *  foto en el teléfono y avisa si no coincide con lo escrito. Mismos valores
+   *  que `campo/plantillas.py::COTEJAR`. */
+  const COTEJAR = [
+    { id: '', texto: '—' },
+    { id: 'documento', texto: 'Cédula del contrato' },
+    { id: 'direccion', texto: 'Dirección del contrato' },
+    { id: 'precinto', texto: 'Precinto del cliente' }
+  ];
+  /** @param {string} id */
+  const textoDeCotejar = (id) => COTEJAR.find((c) => c.id === id)?.texto ?? '';
 
   /** Los cuatro reportes que el técnico manda mientras trabaja. */
   const REPORTES = [
@@ -633,6 +647,16 @@
             {#if e.solo_en_la_plataforma}
               <span class="snoc-body-sm snoc-secundario">Queda guardada en la orden. No se adjunta al ticket: para documentos del cliente, como la cédula o un recibo.</span>
             {/if}
+            <!-- CON QUÉ SE COMPARA (04/12/2026): la cédula, el recibo, el precinto. -->
+            <label class="snoc-campo-grupo" style="max-width:20rem;">
+              <span class="snoc-label">Comparar con</span>
+              <select class="snoc-campo" bind:value={e.cotejar}>
+                {#each COTEJAR as c (c.id)}<option value={c.id}>{c.texto}</option>{/each}
+              </select>
+            </label>
+            {#if e.cotejar}
+              <span class="snoc-body-sm snoc-secundario">El teléfono lee la foto y avisa si no coincide con lo escrito. No corrige solo.</span>
+            {/if}
             <div class="pl-par">
               <label class="snoc-campo-grupo"><span class="snoc-label">Qué tiene que verse (opcional)</span><input class="snoc-campo" bind:value={e.instrucciones} maxlength="400" /></label>
               <label class="snoc-campo-grupo"><span class="snoc-label">Paso (opcional)</span><input class="snoc-campo" bind:value={e.paso} maxlength="120" /></label>
@@ -734,7 +758,7 @@
               </div>
             {/each}
             {#each g.fotos as e}
-              <div class="pl-campo">Foto: {e.titulo || '(sin nombre)'}{e.obligatorio ? ' *' : ''}{e.es_captura ? ' · de la galería' : ''}{e.solo_en_la_plataforma ? ' · solo en la plataforma' : ''}</div>
+              <div class="pl-campo">Foto: {e.titulo || '(sin nombre)'}{e.obligatorio ? ' *' : ''}{e.es_captura ? ' · de la galería' : ''}{e.solo_en_la_plataforma ? ' · solo en la plataforma' : ''}{e.cotejar ? ` · compara con ${textoDeCotejar(e.cotejar)}` : ''}</div>
             {/each}
           {/each}
           {#if borrador.fotos_de_reportes}
