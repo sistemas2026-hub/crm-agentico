@@ -339,3 +339,14 @@
 .inv .material { cursor: pointer; }
 .inv .material:hover > span:first-child, .inv li > button.material:hover { color: var(--inv-primary); text-decoration: underline; text-underline-offset: 2px; }
 .inv .material:focus-visible { outline: 2px solid var(--inv-primary); outline-offset: 2px; }
+
+/* Seis clases que el marcado usaba y nadie había definido (04/12): sin
+   ellas el botón «Que venzan en 48 h» de Reservas y el «Despachar» con
+   material de otra ubicación salían con el texto en el color por defecto,
+   y la línea de tiempo de Buscar aparato no se dibujaba. */
+.inv .text-on-tertiary { color: var(--inv-on-tertiary); }
+.inv .text-on-primary-container { color: var(--inv-on-primary-container); }
+.inv .hover\:bg-on-error-container:hover { background-color: var(--inv-on-error-container); }
+.inv .bg-outline-variant\/40 { background-color: color-mix(in srgb, var(--inv-outline-variant) 40%, transparent); }
+.inv .border-outline-variant\/30 { border-color: color-mix(in srgb, var(--inv-outline-variant) 30%, transparent); }
+.inv .gap-x-space-lg { column-gap: 1rem; }
