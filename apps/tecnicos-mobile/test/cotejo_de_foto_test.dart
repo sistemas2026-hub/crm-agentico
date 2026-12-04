@@ -167,6 +167,46 @@ void main() {
     });
   });
 
+  // ==========================================================================
+  //  REVISIÓN FINAL DE LA 1.0.43 (04/12/2026), casos medidos por el revisor.
+  // ==========================================================================
+  group('revisión 1.0.43: la O de «No.» no es un cero (I1)', () {
+    test('«PRECINTO No.0514» coincide con 0514, y nunca propone 00514', () {
+      expect(_precinto('0514', 'PRECINTO No.0514').estado, EstadoDeCotejo.coincide);
+      expect(_documento('1098765432', 'C.C. No.1098765432').estado, EstadoDeCotejo.coincide);
+    });
+    test('la O suelta pegada al número sigue siendo cero', () {
+      expect(_precinto('0514', 'PRECINTO O514').estado, EstadoDeCotejo.coincide);
+    });
+  });
+
+  group('revisión 1.0.43: al que le falta UN dígito se le avisa (I2)', () {
+    test('al documento le falta el último: la foto propone el completo', () {
+      final ResultadoDeCotejo r = _documento('109876543', 'NUMERO 1.098.765.432');
+      expect(r.estado, EstadoDeCotejo.noCoincide);
+      expect(r.propuesta, '1098765432');
+    });
+    test('al precinto le falta el último', () {
+      expect(_precinto('051', 'PRECINTO 0514').propuesta, '0514');
+    });
+    test('un nombre al que le falta una letra se avisa', () {
+      expect(cotejarNombre('Juan', 'Gómez', 'JUANA GOMEZ').faltan, <String>['JUAN']);
+    });
+  });
+
+  group('revisión 1.0.43: la misma dirección escrita distinto coincide (M6, re-graduado)', () {
+    const String recibo = 'FACTURA DE ENERGIA\nDIRECCION CL 45B # 12-30\nVALOR 85.000 CONSUMO 150';
+    test('«Calle 45 B» es «CL 45B»', () {
+      expect(cotejarDireccion('Calle 45 B # 12-30', recibo).estado, EstadoDeCotejo.coincide);
+    });
+    test('«Diagonal» es «DIAG», y «Cra10» pegado es «Cra 10»', () {
+      expect(cotejarDireccion('Diagonal 4 # 2-10', 'RECIBO DE AGUA\nDIAG 4 # 2-10 BARRIO SUR').estado,
+          EstadoDeCotejo.coincide);
+      expect(cotejarDireccion('Cra10 # 5-20', 'RECIBO DE GAS\nCARRERA 10 # 5-20 CENTRO').estado,
+          EstadoDeCotejo.coincide);
+    });
+  });
+
   group('revisión: nombres compuestos y eñes combinadas (M2, re-graduado)', () {
     test('un apellido con guion', () {
       expect(cotejarNombre('Juan', 'Pérez-Gómez', 'PEREZ GOMEZ\nJUAN').estado, EstadoDeCotejo.coincide);

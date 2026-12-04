@@ -83,8 +83,12 @@ ResultadoDeCotejo cotejarNumero(String escrito, String textoLeido,
   if (n.isEmpty || !RegExp(r'^\d+$').hasMatch(n)) return ResultadoDeCotejo.noSePudo;
   final Set<String> candidatos = _numerosDe(_digitosLeidos(textoLeido), minimoDeDigitos);
   if (candidatos.contains(n)) return const ResultadoDeCotejo(EstadoDeCotejo.coincide);
+  //  A medias = le faltan DOS o más del final. Al que le falta UNO se le avisa:
+  //  «terminé con un dígito de menos» es justo el error que esto busca, y
+  //  callarlo como «todavía escribe» lo escondía (revisión final de la
+  //  1.0.43). Mientras se escribe, el aviso aparece un solo dígito antes.
   if (n.length < minimoDeDigitos ||
-      candidatos.any((String c) => c.length > n.length && c.startsWith(n))) {
+      candidatos.any((String c) => c.length >= n.length + 2 && c.startsWith(n))) {
     return const ResultadoDeCotejo(EstadoDeCotejo.incompleto);
   }
 
@@ -109,9 +113,11 @@ ResultadoDeCotejo cotejarNumero(String escrito, String textoLeido,
       propuesta: cerca.length == 1 ? cerca.single : null);
 }
 
-/// I, l y O pegadas a un dígito (o a un punto entre dígitos) son 1 y 0.
+/// I, l y O pegadas a un dígito (o a un punto entre dígitos) son 1 y 0, pero
+/// solo SUELTAS: la «o» de «No.0514» es parte de una palabra, y convertirla
+/// proponía «00514» (revisión final de la 1.0.43, medido).
 String _digitosLeidos(String texto) => texto.replaceAllMapped(
-    RegExp(r'[OoIl](?=[.,]?\d)|(?<=\d[.,]?)[OoIl]'),
+    RegExp(r'(?<![A-Za-z])[OoIl](?=[.,]?\d)|(?<=\d[.,]?)[OoIl](?![A-Za-z])'),
     (Match m) => 'Oo'.contains(m.group(0)!) ? '0' : '1');
 
 /// Los números de la foto. Uno con puntos o comas es uno solo, entero. Los
@@ -177,7 +183,9 @@ ResultadoDeCotejo cotejarNombre(String nombre, String apellido, String textoLeid
     final List<String> partes = _palabras(p);
     if (partes.every(leidas.contains)) continue;
     if (partes.every((String x) =>
-        leidas.contains(x) || leidas.any((String l) => l.length > x.length && l.startsWith(x)))) {
+        //  A medias si le faltan DOS o más letras: «JUAN» contra «JUANA» es
+        //  otro nombre, y se avisa (revisión final de la 1.0.43).
+        leidas.contains(x) || leidas.any((String l) => l.length >= x.length + 2 && l.startsWith(x)))) {
       aMedias = true;
       continue;
     }
@@ -194,13 +202,14 @@ ResultadoDeCotejo cotejarNombre(String nombre, String apellido, String textoLeid
 //  DIRECCIÓN
 // ---------------------------------------------------------------------------
 
-/// Las abreviaturas que se escriben de varias formas, a una sola. COPIA de
-/// `nucleo/seguimiento/direcciones.py::ABREVIATURAS`: si cambia allá, acá.
+/// Las abreviaturas que se escriben de varias formas, a una sola. Basada en
+/// `nucleo/seguimiento/direcciones.py::ABREVIATURAS`, más «diag» y «transv»
+/// (revisión final de la 1.0.43: «Diagonal» contra «DIAG» avisaba).
 const Map<String, String> _abreviaturas = <String, String>{
   'cra': 'cr', 'kra': 'cr', 'carrera': 'cr', 'kr': 'cr', 'cr': 'cr',
   'calle': 'cl', 'cll': 'cl', 'cl': 'cl',
-  'diagonal': 'dg', 'dg': 'dg',
-  'transversal': 'tv', 'tv': 'tv', 'tr': 'tv',
+  'diagonal': 'dg', 'dg': 'dg', 'diag': 'dg',
+  'transversal': 'tv', 'tv': 'tv', 'tr': 'tv', 'transv': 'tv',
   'avenida': 'av', 'av': 'av',
   'manzana': 'mz', 'mz': 'mz',
   'casa': 'cs', 'cs': 'cs',
@@ -253,9 +262,14 @@ ResultadoDeCotejo cotejarDireccion(String escrita, String textoLeido) {
 Set<String> _direccion(String texto) => _secuenciaDeDireccion(texto).toSet();
 
 /// Las palabras de una dirección, EN ORDEN, sin relleno y con las
-/// abreviaturas unificadas.
+/// abreviaturas unificadas. Letra y número pegados se separan: «45B» es «45 B»
+/// y «Cra10» es «Cra 10» (revisión final de la 1.0.43: avisaba en amarillo
+/// sobre la misma dirección escrita de otra forma).
 List<String> _secuenciaDeDireccion(String texto) => <String>[
-      for (final String p in _palabras(texto).map((String x) => x.toLowerCase()))
+      for (final String p in _palabras(texto
+              .replaceAllMapped(RegExp(r'(\d)([A-Za-z])'), (Match m) => '${m[1]} ${m[2]}')
+              .replaceAllMapped(RegExp(r'([A-Za-z])(\d)'), (Match m) => '${m[1]} ${m[2]}'))
+          .map((String x) => x.toLowerCase()))
         if (!_relleno.contains(p)) _abreviaturas[p] ?? p,
     ];
 
