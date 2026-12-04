@@ -877,6 +877,14 @@ class _AvisoDelPrecinto extends StatefulWidget {
 class _EstadoAvisoDelPrecinto extends State<_AvisoDelPrecinto> {
   String? _dejado;
 
+  //  Una foto NUEVA del precinto vuelve a preguntar: «Dejar el mío» valía para
+  //  la foto de antes (revisión final del cotejo, 04/12/2026).
+  @override
+  void didUpdateWidget(covariant _AvisoDelPrecinto anterior) {
+    super.didUpdateWidget(anterior);
+    if (anterior.textoDeLaFoto != widget.textoDeLaFoto) _dejado = null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final String valor = widget.valor.trim();

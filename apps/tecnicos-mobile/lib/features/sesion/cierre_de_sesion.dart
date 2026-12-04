@@ -12,6 +12,7 @@
 /// que desaparece sin aviso es peor que un dato que se queda.
 library;
 
+import '../../core/cotejo/texto_de_las_fotos.dart';
 import '../../core/storage/ciclo_de_vida_local.dart';
 import '../../core/storage/secure_storage_service.dart';
 
@@ -131,6 +132,9 @@ class CierreDeSesion {
 
     await _soltarElPush();
     await _almacenamiento.clearSession();
+    //  El texto leído de las fotos (una cédula) vive en memoria: al salir se
+    //  olvida (revisión final del cotejo, 04/12/2026).
+    TextoDeLasFotos.olvidarTodo();
     return true;
   }
 
@@ -142,5 +146,6 @@ class CierreDeSesion {
   Future<void> salirConservando() async {
     await _soltarElPush();
     await _almacenamiento.clearSession();
+    TextoDeLasFotos.olvidarTodo();
   }
 }

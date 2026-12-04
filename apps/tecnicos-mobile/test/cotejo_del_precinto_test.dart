@@ -81,6 +81,19 @@ void main() {
     expect(find.text('El precinto de la foto dice 0514'), findsNothing);
   });
 
+  testWidgets('una foto NUEVA del precinto olvida el «Dejar el mío» (revisión final)',
+      (WidgetTester t) async {
+    final _Banco b = _Banco()..valores['precinto'] = '514';
+    await t.pumpWidget(_montar(b, campos: <Map<String, dynamic>>[_precinto],
+        textoDelPrecinto: 'PRECINTO 0514'));
+    await t.tap(find.text('Dejar el mío'));
+    await t.pumpAndSettle();
+    expect(find.text('El precinto de la foto dice 0514'), findsNothing);
+    await t.pumpWidget(_montar(b, campos: <Map<String, dynamic>>[_precinto],
+        textoDelPrecinto: 'OTRA FOTO\nPRECINTO 0514'));
+    expect(find.text('El precinto de la foto dice 0514'), findsOneWidget);
+  });
+
   testWidgets('sin foto del precinto, nada', (WidgetTester t) async {
     final _Banco b = _Banco()..valores['precinto'] = '514';
     await t.pumpWidget(_montar(b, campos: <Map<String, dynamic>>[_precinto]));

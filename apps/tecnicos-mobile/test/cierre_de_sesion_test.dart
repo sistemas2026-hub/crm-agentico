@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:campo/core/cotejo/texto_de_las_fotos.dart';
 import 'package:campo/core/storage/ciclo_de_vida_local.dart';
 import 'package:campo/core/storage/evidencia_storage_service.dart';
 import 'package:campo/core/storage/local_database.dart';
@@ -8,6 +9,15 @@ import 'package:campo/features/sesion/cierre_de_sesion.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class _LectorQueCuenta implements LectorDeTexto {
+  int veces = 0;
+  @override
+  Future<String?> leer(String rutaDeArchivo) async {
+    veces++;
+    return 'NUMERO 1.098.765.432';
+  }
+}
 
 /// Cerrar sesión: qué se lleva y qué deja.
 ///
@@ -239,6 +249,32 @@ void main() {
       expect(await localDb.getOrdenes(orgId: orgA, profileId: perfilA), hasLength(1));
       final pendientes = await ciclo.pendientesDe(orgId: orgA, profileId: perfilA);
       expect(pendientes.mutaciones, 1, reason: 'el trabajo espera a su dueño');
+    });
+
+    //  LA FOTO COTEJA LO ESCRITO (revisión final, 04/12/2026): el texto leído
+    //  de una cédula vive en memoria; al salir no puede quedarse.
+    test('Salir olvida el texto leído de las fotos', () async {
+      final Directory dir = Directory.systemTemp.createTempSync('cotejo');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final File foto = File('${dir.path}${Platform.pathSeparator}cedula.jpg')..writeAsStringSync('x');
+      final _LectorQueCuenta lector = _LectorQueCuenta();
+      Future<void> leer() => TextoDeLasFotos(
+            lector: lector,
+            evidenciasDeLaOrden: () async => <Map<String, dynamic>>[
+              <String, dynamic>{'requisito_id': 'c', 'archivo_path': foto.path, 'created_at': 1}],
+          ).leer(<dynamic>[<String, dynamic>{'id': 'c', 'cotejar': 'documento'}]);
+      TextoDeLasFotos.olvidarTodo();
+      await leer();
+      await leer();
+      expect(lector.veces, 1, reason: 'en memoria: no se relee');
+      await entrarComo(orgA, perfilA);
+      await cierre.salirConservando();
+      await leer();
+      expect(lector.veces, 2, reason: 'salir lo olvidó');
+      await entrarComo(orgA, perfilA);
+      await cierre.limpiarYSalir(aunConPendientes: true);
+      await leer();
+      expect(lector.veces, 3, reason: 'salir limpiando, también');
     });
 
     test('Y al volver a entrar con la misma cuenta, ahí está', () async {
