@@ -148,7 +148,13 @@ class CampoDelFormulario {
     this.textoOtro = '',
     this.escaneable = false,
     this.dinero = false,
+    this.alProveedor = '',
   });
+
+  /// Qué le dice este dato al proveedor (`al_proveedor` de la plantilla).
+  /// `precinto_del_cliente` es el que se coteja con la foto del precinto
+  /// (04/12/2026, ver `core/cotejo/`).
+  final String alProveedor;
 
   /// Si este número es DINERO que recibe el técnico (26/11/2026): el valor de
   /// la instalación, los equipos o el material extra, en efectivo. Lo marca la
@@ -281,6 +287,7 @@ class CampoDelFormulario {
     //  la declaran no la mandan— y un campo ausente no es un error.
     final bool escaneable = campo['escaneable'] == true;
     final bool dinero = campo['dinero'] == true;
+    final String alProveedor = (campo['al_proveedor'] ?? '').toString();
     final String textoOtro = (valores['${id}_otro'] ?? '').toString();
 
     // --- El estado, en orden de gravedad ---------------------------------
@@ -363,6 +370,7 @@ class CampoDelFormulario {
       escaneable: escaneable,
       dinero: dinero,
       textoOtro: textoOtro,
+      alProveedor: alProveedor,
     );
   }
 

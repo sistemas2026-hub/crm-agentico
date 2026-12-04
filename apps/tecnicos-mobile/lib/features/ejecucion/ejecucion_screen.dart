@@ -175,6 +175,8 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
 
   List<dynamic> _campos = [];
   List<dynamic> _evidenciasRequisitos = [];
+  //  Lo que el teléfono leyó de las fotos marcadas para cotejar (04/12/2026).
+  Map<String, String> _textoDeFotos = <String, String>{};
   Map<String, dynamic> _valoresFormulario = {};
   List<Map<String, dynamic>> _evidenciasCapturadas = [];
 
@@ -243,6 +245,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     _puntosDeTv = datos.puntosDeTv;
     _evidenciasCapturadas = datos.evidenciasCapturadas;
     if (_materialHabitual.isNotEmpty || _puntosDeTv != null) _cargarKit();
+    _leerTextoDeFotos();
 
     // Un controlador por campo, con lo que ya estaba respondido.
     //
@@ -457,6 +460,9 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
       _fuente.procesarCola();
 
       if (mounted) setState(() {});
+      //  Una foto nueva puede ser la del precinto: se vuelve a leer (las ya
+      //  leídas no se releen, ver `TextoDeLasFotos`).
+      _leerTextoDeFotos();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -464,6 +470,15 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
         ).showSnackBar(SnackBar(content: Text('Error al capturar foto: $e')));
       }
     }
+  }
+
+  /// LA FOTO COTEJA LO ESCRITO (04/12/2026): lo que dicen las fotos marcadas,
+  /// para el aviso del precinto. Nunca levanta: sin lectura no hay aviso.
+  Future<void> _leerTextoDeFotos() async {
+    try {
+      final Map<String, String> leido = await _textoParaCotejar();
+      if (mounted) setState(() => _textoDeFotos = leido);
+    } catch (_) {}
   }
 
   Future<void> _completarOrden() async {
@@ -1871,6 +1886,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                         controladores: _controllers,
                         alCambiar: _onFieldChanged,
                         mostrarDatosFuturos: widget.mostrarDatosFuturos,
+                        textoDelPrecinto: _textoDeFotos['precinto'],
                       ),
                       const SizedBox(height: AppSpacing.lg),
                     ],
@@ -2049,6 +2065,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
             alCambiar: _onFieldChanged,
             mostrarDatosFuturos: widget.mostrarDatosFuturos,
             conEncabezado: false,
+            textoDelPrecinto: _textoDeFotos['precinto'],
           ),
         for (final dynamic r in paso.evidencias)
           if (r is Map) _buildEvidenciaRequisito(Map<String, dynamic>.from(r)),

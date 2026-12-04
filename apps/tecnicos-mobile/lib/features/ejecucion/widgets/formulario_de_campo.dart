@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/acciones/lector_de_codigo.dart';
+import '../../../core/cotejo/aviso_de_cotejo.dart';
+import '../../../core/cotejo/cotejo_de_foto.dart';
 import '../../../demo/field_mock_data.dart';
 import '../../../core/theme/app_theme.dart';
 import '../campo_del_formulario.dart';
@@ -27,7 +29,13 @@ class FormularioDeCampo extends StatelessWidget {
     required this.alCambiar,
     this.mostrarDatosFuturos = FieldMockData.modoDemo,
     this.conEncabezado = true,
+    this.textoDelPrecinto,
   });
+
+  /// LA FOTO COTEJA LO ESCRITO (04/12/2026): el texto que el teléfono leyó de
+  /// la foto marcada `precinto`. Nulo: no hay foto en este teléfono y no se
+  /// dice nada. Ver `core/cotejo/`.
+  final String? textoDelPrecinto;
 
   /// Los campos **ya interpretados**.
   ///
@@ -189,6 +197,16 @@ class FormularioDeCampo extends StatelessWidget {
                 dinero: campo.dinero,
                 etiqueta: campo.titulo,
               ),
+              if (campo.alProveedor == 'precinto_del_cliente' && textoDelPrecinto != null)
+                _AvisoDelPrecinto(
+                  key: ValueKey<String>('cotejo-$clave'),
+                  valor: controladores[clave]?.text ?? (campo.valor ?? '').toString(),
+                  textoDeLaFoto: textoDelPrecinto!,
+                  alUsar: (String propuesta) {
+                    controladores[clave]?.text = propuesta;
+                    alCambiar(clave, propuesta);
+                  },
+                ),
             ],
           ),
         );
@@ -803,6 +821,50 @@ class _BotonMedir extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+
+/// El aviso debajo del precinto (04/12/2026). Con estado propio solo para
+/// «Dejar el mío»: esconde el aviso para ESE valor, y si el valor cambia,
+/// vuelve a evaluarse.
+class _AvisoDelPrecinto extends StatefulWidget {
+  const _AvisoDelPrecinto({
+    super.key,
+    required this.valor,
+    required this.textoDeLaFoto,
+    required this.alUsar,
+  });
+
+  final String valor;
+  final String textoDeLaFoto;
+  final void Function(String propuesta) alUsar;
+
+  @override
+  State<_AvisoDelPrecinto> createState() => _EstadoAvisoDelPrecinto();
+}
+
+class _EstadoAvisoDelPrecinto extends State<_AvisoDelPrecinto> {
+  String? _dejado;
+
+  @override
+  Widget build(BuildContext context) {
+    final String valor = widget.valor.trim();
+    if (!RegExp(r'^\d+$').hasMatch(valor) || _dejado == valor) return const SizedBox.shrink();
+    final ResultadoDeCotejo r = cotejarNumero(valor, widget.textoDeLaFoto,
+        minimoDeDigitos: digitosMinimosPrecinto, maximoDeDiferencias: diferenciasPrecinto);
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.xs),
+      child: AvisoDeCotejo(
+        resultado: r,
+        textoCoincide: 'Coincide con la foto',
+        textoNoCoincide: r.propuesta != null
+            ? 'El precinto de la foto dice ${r.propuesta}'
+            : 'La foto no muestra ese precinto: revísalo',
+        alUsar: r.propuesta == null ? null : () => widget.alUsar(r.propuesta!),
+        alDejar: () => setState(() => _dejado = valor),
       ),
     );
   }
