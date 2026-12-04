@@ -20,14 +20,17 @@ class AvisoDeCotejo extends StatelessWidget {
     required this.textoNoCoincide,
     this.alUsar,
     this.alDejar,
+    this.textoUsar = 'Usar el de la foto',
   });
 
   final ResultadoDeCotejo resultado;
   final String textoCoincide;
   final String textoNoCoincide;
 
-  /// Pone en el dato lo que dice la foto. Solo se ofrece con una propuesta.
+  /// Pone en el dato lo que dice la foto. Quien llama lo pasa SOLO cuando
+  /// sabe qué dice la foto (la propuesta del cotejo, o la dirección del recibo).
   final VoidCallback? alUsar;
+  final String textoUsar;
 
   /// Esconde el aviso para el valor de ahora; si el valor cambia, vuelve.
   final VoidCallback? alDejar;
@@ -66,8 +69,7 @@ class AvisoDeCotejo extends StatelessWidget {
             Wrap(
               spacing: AppSpacing.sm,
               children: <Widget>[
-                if (alUsar != null && resultado.propuesta != null)
-                  TextButton(onPressed: alUsar, child: const Text('Usar el de la foto')),
+                if (alUsar != null) TextButton(onPressed: alUsar, child: Text(textoUsar)),
                 if (alDejar != null)
                   TextButton(onPressed: alDejar, child: const Text('Dejar el mío')),
               ],

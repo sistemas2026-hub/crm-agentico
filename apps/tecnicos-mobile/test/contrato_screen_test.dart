@@ -660,6 +660,25 @@ void main() {
           <String, String>{'direccion': 'FACTURA DE SERVICIO\nCALLE 80 # 12-40 BARRIO NORTE'}));
       await t.pumpAndSettle();
       expect(find.text('La dirección no coincide con la del recibo: revísala'), findsOneWidget);
+      expect(find.text('Usar la del recibo'), findsNothing, reason: 'sin rótulo no se sabe cuál es');
+    });
+
+    //  El usuario (04/12/2026): «en todos los recibos dice dirección y sigue
+    //  la dirección». Con el rótulo, el recibo propone la suya.
+    testWidgets('el recibo dice cuál es su dirección: la propone, y usarla no se confirma sola',
+        (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarConFotos(_ApiFalsa(lectura: _conPlanes()), <String, String>{
+        'direccion': 'DATOS DEL CONTRATO\nNombre: PEDRO PEREZ\nDirección: KR 1B CL 2 - 3 APTO 4\nLocalidad: CIUDAD',
+      }));
+      await t.pumpAndSettle();
+      expect(find.text('El recibo dice: KR 1B CL 2 - 3 APTO 4'), findsOneWidget);
+      await t.tap(find.text('Usar la del recibo'));
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(find.widgetWithText(TextField, 'Dirección')).controller!.text,
+          'KR 1B CL 2 - 3 APTO 4');
+      expect(find.text('Coincide con el recibo'), findsNothing, reason: 'se copió de la misma foto');
+      expect(find.text('Tomada del recibo: revísala'), findsOneWidget);
     });
 
     testWidgets('pasaporte: el documento no se coteja', (WidgetTester t) async {

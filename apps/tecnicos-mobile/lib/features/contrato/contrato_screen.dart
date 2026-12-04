@@ -42,6 +42,7 @@ import '../../core/api/api_endpoints.dart';
 import '../../core/cotejo/aviso_de_cotejo.dart';
 import '../../core/cotejo/cotejo_de_foto.dart';
 import '../../core/cotejo/datos_de_la_cedula.dart';
+import '../../core/cotejo/datos_del_recibo.dart';
 import '../../core/storage/ubicacion_de_captura.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/dexter_bloques.dart';
@@ -426,13 +427,34 @@ class _EstadoContrato extends State<ContratoScreen> {
     if (texto == null || escrita.isEmpty || _dejados['direccion'] == escrita) {
       return null;
     }
+    //  Copiada del recibo: compararla con el mismo recibo siempre «coincide».
+    if (_direccionTomadaDelRecibo == escrita) {
+      return const DexterFilaDeDato(
+          icono: Icons.receipt_long_outlined, texto: 'Tomada del recibo: revísala');
+    }
+    final ResultadoDeCotejo r = cotejarDireccion(escrita, texto);
+    //  EL RECIBO PROPONE LA SUYA (04/12/2026). El usuario: «en todos los
+    //  recibos dice dirección y sigue la dirección».
+    final String? delRecibo = direccionDelRecibo(texto);
+    final bool propone = r.estado == EstadoDeCotejo.noCoincide && delRecibo != null && delRecibo != escrita;
     return AvisoDeCotejo(
-      resultado: cotejarDireccion(escrita, texto),
+      resultado: r,
       textoCoincide: 'Coincide con el recibo',
-      textoNoCoincide: 'La dirección no coincide con la del recibo: revísala',
+      textoNoCoincide: propone
+          ? 'El recibo dice: $delRecibo'
+          : 'La dirección no coincide con la del recibo: revísala',
+      textoUsar: 'Usar la del recibo',
+      alUsar: propone
+          ? () => setState(() {
+                _campos['direccion']!.text = delRecibo;
+                _direccionTomadaDelRecibo = delRecibo;
+              })
+          : null,
       alDejar: () => setState(() => _dejados['direccion'] = escrita),
     );
   }
+
+  String? _direccionTomadaDelRecibo;
 
   void _redibujar() {
     if (mounted) setState(() {});

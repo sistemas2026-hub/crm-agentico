@@ -13,8 +13,11 @@
 library;
 
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+
+import 'renglones.dart';
 
 /// Lo que lee el texto de una imagen. `null` = no se pudo.
 abstract class LectorDeTexto {
@@ -30,7 +33,18 @@ class LectorDeTextoEnElEquipo implements LectorDeTexto {
     final TextRecognizer r = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final RecognizedText t = await r.processImage(InputImage.fromFilePath(rutaDeArchivo));
-      return t.text;
+      //  POR RENGLONES (04/12/2026): el lector da bloques, no renglones, y en
+      //  un recibo a dos columnas «Dirección:» quedaba lejos de su valor. Si
+      //  las esquinas no sirven, el texto como lo dio el lector.
+      return enRenglones(<LineaLeida>[
+            for (final TextBlock b in t.blocks)
+              for (final TextLine l in b.lines)
+                LineaLeida(l.text, <math.Point<double>>[
+                  for (final math.Point<int> p in l.cornerPoints)
+                    math.Point<double>(p.x.toDouble(), p.y.toDouble()),
+                ]),
+          ]) ??
+          t.text;
     } catch (_) {
       return null;
     } finally {
