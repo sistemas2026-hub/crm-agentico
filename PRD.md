@@ -2729,3 +2729,67 @@ Decisiones del usuario:
 **NO VERIFICADO:**
 - La lectura **en un teléfono real**, con una cédula, un recibo y un precinto de verdad: cuántas fotos no se leen y cuántos avisos son falsos. Las constantes (≤2 dígitos, ≤1, la mitad de la dirección) se afinan con ese uso.
 - Que la plantilla de producción tenga las marcas: no se ponen solas. Las marca una persona en Plantillas, y las órdenes abiertas toman la versión nueva con `repuntar_plantilla`.
+
+**Lo que cambiaron las dos revisiones finales (04/12/2026).**
+- La de la 1.0.42 encontró, todo medido:
+  - que la foto proponía pedazos del número («1098765» de «1.098.765.432»);
+  - que una I u O mal leída hacía proponer quitar un dígito bueno;
+  - que la dirección coincidía con casi cualquier recibo.
+  Se arregló en `995db135`:
+  - un número con puntos de miles es uno solo;
+  - una I o una O pegadas a dígitos son 1 y 0;
+  - la dirección se busca en una línea del recibo, con la vía y su número seguidos, y el umbral sube a 0,75;
+  - mientras se escribe, el estado es `incompleto` y no se avisa.
+- La de la 1.0.43 encontró, también medido:
+  - que la «o» de «No.0514» se leía como cero y proponía «00514»;
+  - que `incompleto` callaba para siempre al número que termina con un dígito de menos;
+  - y falsos avisos de dirección: «Calle 45 B» contra «CL 45B», «Diagonal» contra «DIAG».
+  Se arregló en `4c36a399`:
+  - solo una O o I **suelta** cuenta como dígito;
+  - `incompleto` aplica si faltan 2 o más caracteres, así que el aviso sale un carácter antes de terminar;
+  - letra y número pegados se separan;
+  - se suman «diag» y «transv».
+
+### 8.64 DECISIÓN — Las verificaciones de la plantilla se ven como el técnico las usa (04/12/2026)
+
+**El pedido.** El usuario, con la orden de instalación en el teléfono:
+- «lo de probar conexión quitarlo»;
+- «el equipo configurado que sea un checklist que tenga 1. wan configurada 2. wifi configurado 3. acceso remoto activo 4. clave de acceso cambiada, y que al final de marcar el checklist se auto presione listo o hecho»;
+- «un solo botón de informado, quitar el no aplica»;
+- «en contrato quitar el no aplica y el hecho se marque automático al llenar el contrato»;
+- y que «Falta» diga cuál dato falta, con la ayuda y los botones más claros.
+
+**Qué se decidió.** El diseño y el plan están en `SPEC/objetivos/pasos-de-instalacion-mas-claros.md` y `.plan.md`, aprobados. Todo es configuración de la plantilla (CLAUDE.md §3.3).
+
+**Cómo vive.**
+- **Una verificación puede declarar:**
+  - `sin_no_aplica`;
+  - `texto_del_boton`: la pantalla muestra «Informado», pero el valor guardado sigue siendo «Hecho»;
+  - `lista`: de 2 a 8 sub-ítems. Al marcarlos todos queda «Hecho», y una vez hecha queda fija;
+  - `se_marca_con: contrato`: sin botones. La ejecución la pone en «Hecho» si la orden tiene contrato no anulado, al abrir la orden y al volver del contrato.
+- **«Comprobar conexión»** es un bloque por paso (`conexion`). Si la plantilla reparte bloques por paso y no le asigna uno, no sale.
+- **«Falta: …»** nombra cada dato y cada foto. Si son más de 3: «y N más».
+- **La ayuda de cada dato** va debajo de su título.
+- **Botones:** el no elegido lleva borde; el elegido va lleno y con ✓.
+
+**Decisiones de la implementación.**
+- **Una lista ya «Hecho» no se desmarca.** El validador del servidor rechaza un valor vacío en una verificación obligatoria, y una verificación nunca se pudo des-hacer.
+- **Lo marcado a medias no se guarda.** Se pierde al salir de la pantalla o al cambiar de paso.
+
+**VERIFICADO (04/12/2026):**
+- Backend: 105 a 120 pruebas de plantillas en verde, con ida y vuelta de las cuatro claves.
+- Editor: compila sin avisos; vitest de plantillas en verde.
+- App: verificaciones, contrato que marca solo, conexión por paso, «Falta» por nombre y salir olvida el texto leído, todo visto fallar primero.
+- El revisor midió además:
+  - una orden sin `se_marca_con` hace 0 llamadas al contrato;
+  - la conexión declarada en el último paso sale una sola vez.
+- Suite completa de la app:
+  - los rojos son los e2e intermitentes ya medidos;
+  - el `e2e_jornada_completa 1` fallaba por una base de prueba vieja en `.dart_tool/sqflite_common_ffi/databases`: en un worktree limpio pasa con el mismo commit, y borrada esa base, también.
+
+**NO VERIFICADO / PENDIENTE:**
+- **Qué otras plantillas de producción reparten bloques por paso.** Esas pierden «Comprobar conexión» con la 1.0.43 si no se les asigna `conexion`. Se mira con una consulta de solo lectura antes de repartir la APK; la 1.0.42 ignora el bloque nuevo.
+- **Pendientes menores:**
+  - «Falta» lista primero datos de otros pasos;
+  - `se_marca_con` sin `sin_no_aplica` deja «No aplica» aceptable en el servidor;
+  - si no hay señal al volver del contrato, el dato sigue «Pendiente» hasta reabrir la orden.
