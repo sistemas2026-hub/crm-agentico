@@ -41,6 +41,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/api_endpoints.dart';
 import '../../core/cotejo/aviso_de_cotejo.dart';
 import '../../core/cotejo/cotejo_de_foto.dart';
+import '../../core/cotejo/datos_de_la_cedula.dart';
 import '../../core/storage/ubicacion_de_captura.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/dexter_bloques.dart';
@@ -215,11 +216,17 @@ class ContratoScreen extends StatefulWidget {
     this.api = const ApiDelContrato(),
     this.abrirFirma = abrirFirmaDentroDeLaApp,
     this.textoParaCotejar,
+    this.empezarConOtraPersona = false,
   });
 
   final String ordenId;
   final String titulo;
   final ApiDelContrato api;
+
+  /// EL TITULAR ELEGIDO ANTES DE LA CÉDULA (04/12/2026): en el paso del
+  /// contrato el técnico dijo «Otra persona». El contrato abre en ese modo y
+  /// trae nombre, apellido y documento leídos de la foto de la cédula.
+  final bool empezarConOtraPersona;
 
   /// LA FOTO COTEJA LO ESCRITO (04/12/2026): el texto que el teléfono leyó de
   /// las fotos marcadas, por marca (`documento`, `direccion`). Nulo o vacío:
@@ -308,6 +315,10 @@ class _EstadoContrato extends State<ContratoScreen> {
   Map<String, String> _fotos = <String, String>{};
   final Map<String, String> _dejados = <String, String>{};
   String? _corregidoConFoto;
+  //  El titular elegido antes de la cédula (04/12/2026): si ya se prellenó, y
+  //  si algo se llenó con lo leído (para decir «revisalo»).
+  bool _prellenado = false;
+  bool _leidoDeLaCedula = false;
 
   @override
   void initState() {
@@ -323,6 +334,7 @@ class _EstadoContrato extends State<ContratoScreen> {
     try {
       final Map<String, String> fotos = await leer();
       if (mounted) setState(() => _fotos = fotos);
+      if (mounted) _prellenarDeLaCedula();
     } catch (_) {
       //  Sin cotejo no se pierde nada: el contrato sigue igual que antes.
     }
@@ -492,7 +504,37 @@ class _EstadoContrato extends State<ContratoScreen> {
         _plan.text = '';
       }
     });
+    //  Elegido «Otra persona» en el paso: abre así (04/12/2026).
+    if (widget.empezarConOtraPersona &&
+        _contrato == null &&
+        _paraOtroTitular != null &&
+        !_otraPersona) {
+      _aNombreDeOtraPersona();
+      _prellenarDeLaCedula();
+    }
     _seguirSiEspera();
+  }
+
+  /// Lo leído de la foto de la cédula, en los datos de la persona nueva
+  /// (04/12/2026). Solo una vez, solo en «otra persona», y NUNCA pisa lo que
+  /// el técnico ya escribió. Corre cuando llegan el contrato y las fotos, en
+  /// el orden que lleguen.
+  void _prellenarDeLaCedula() {
+    final String? texto = _fotos['documento'];
+    if (!widget.empezarConOtraPersona || !_otraPersona || _prellenado || texto == null) return;
+    _prellenado = true;
+    final DatosDeLaCedula d = leerLaCedula(texto);
+    setState(() {
+      for (final MapEntry<String, String?> e in <String, String?>{
+        'nombre': d.nombres, 'apellido': d.apellidos, 'numero_documento': d.numero,
+      }.entries) {
+        final TextEditingController? c = _campos[e.key];
+        if (e.value != null && c != null && c.text.trim().isEmpty) {
+          c.text = e.value!;
+          _leidoDeLaCedula = true;
+        }
+      }
+    });
   }
 
   // ------------------------------------------------------------------------
@@ -1143,6 +1185,14 @@ class _EstadoContrato extends State<ContratoScreen> {
             ?_avisoDelNombre(),
             if (_otraPersona) _tipoDeDocumento(),
             _dosCampos('numero_documento', 'telefono'),
+            //  Lo que se llenó con la foto de la cédula de la persona nueva.
+            if (_otraPersona && _leidoDeLaCedula)
+              DexterFilaDeDato(
+                icono: Icons.badge_outlined,
+                texto: 'Leído de la cédula: revisalo',
+                estilo: AppTypography.cuerpoChico.copyWith(color: AppColors.textoSecundario),
+                colorDelIcono: AppColors.textoSecundario,
+              ),
             ?_avisoDelDocumento(),
             //  Lo corrigió la foto de la cédula: no es «otra persona», y se
             //  dice así (la oficina lo ve igual como documento cambiado).

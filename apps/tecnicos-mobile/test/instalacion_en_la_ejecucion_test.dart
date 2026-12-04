@@ -203,6 +203,42 @@ void main() {
     expect(find.text('Cierre de trabajo'), findsNothing);
   });
 
+  //  EL TITULAR DEL CONTRATO, ANTES DE LA CÉDULA (04/12/2026). El usuario:
+  //  «poner el botón de a nombre de otra persona afuera, antes de poner la
+  //  cédula».
+  testWidgets('en el paso del contrato se elige el titular, se recuerda y el contrato abre así',
+      (WidgetTester t) async {
+    _pantallaAlta(t);
+    final FuenteDeEjecucionFalsa f = _conBotonesPorPaso();
+    await t.pumpWidget(_app(f));
+    await t.pumpAndSettle();
+    expect(find.text('Titular del contrato'), findsNothing, reason: 'solo en el paso del contrato');
+
+    await t.tap(find.bySemanticsLabel(RegExp(r'^Paso 2(, completo)?$')));
+    await t.pumpAndSettle();
+    expect(find.text('Titular del contrato'), findsOneWidget);
+    expect(_alto(t, find.text('Titular del contrato')), lessThan(_alto(t, find.text('Ver el contrato'))));
+    await t.tap(find.text('Otra persona'));
+    await t.pumpAndSettle();
+    expect(f.titularOtraPersona['ot-1'], isTrue, reason: 'se recuerda por orden');
+
+    await t.tap(find.text('Ver el contrato'));
+    await t.pumpAndSettle();
+    expect(t.widget<ContratoScreen>(find.byType(ContratoScreen)).empezarConOtraPersona, isTrue);
+  });
+
+  testWidgets('el titular elegido antes se lee al abrir la orden', (WidgetTester t) async {
+    _pantallaAlta(t);
+    final FuenteDeEjecucionFalsa f = _conBotonesPorPaso()..titularOtraPersona['ot-1'] = true;
+    await t.pumpWidget(_app(f));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel(RegExp(r'^Paso 2(, completo)?$')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Ver el contrato'));
+    await t.pumpAndSettle();
+    expect(t.widget<ContratoScreen>(find.byType(ContratoScreen)).empezarConOtraPersona, isTrue);
+  });
+
   testWidgets('«MOSTRAR SOLO SI…»: el botón sale recién al tocar «No», y se va al tocar «Sí»',
       (WidgetTester t) async {
     //  El usuario, probando el censo (02/12/2026): «debería salir apenas se

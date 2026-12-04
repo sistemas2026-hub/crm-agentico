@@ -536,6 +536,41 @@ void main() {
               ordenId: 'o-1', titulo: 'OT #301', api: api, textoParaCotejar: () async => fotos),
         );
 
+    //  EL TITULAR ELEGIDO ANTES DE LA CÉDULA (04/12/2026). El usuario: «si es a
+    //  nombre de otra persona se monta la cédula y lee los datos y genere el
+    //  precontrato con esos nuevos datos».
+    const String cedulaDeOtro = 'REPUBLICA DE COLOMBIA\nNUMERO 72.111.222\nPEREZ DIAZ\nAPELLIDOS\n'
+        'CARLOS ANDRES\nNOMBRES';
+    Widget montarParaOtro(ApiDelContrato api, Map<String, String> fotos) => MaterialApp(
+          home: ContratoScreen(ordenId: 'o-1', titulo: 'OT #301', api: api,
+              textoParaCotejar: () async => fotos, empezarConOtraPersona: true),
+        );
+    String texto(WidgetTester t, String etiqueta) =>
+        t.widget<TextField>(find.widgetWithText(TextField, etiqueta)).controller!.text;
+
+    testWidgets('elegido «otra persona»: abre así y trae los datos leídos de la cédula',
+        (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarParaOtro(_ApiFalsa(lectura: _conOtroTitular()),
+          <String, String>{'documento': cedulaDeOtro}));
+      await t.pumpAndSettle();
+      expect(find.text('OTRA PERSONA'), findsOneWidget);
+      expect(texto(t, 'Nombre'), 'CARLOS ANDRES');
+      expect(texto(t, 'Apellido'), 'PEREZ DIAZ');
+      expect(texto(t, 'Documento'), '72111222');
+      expect(texto(t, 'Teléfono'), '3000000000', reason: 'lo demás sigue siendo de la solicitud');
+      expect(find.text('Leído de la cédula: revisalo'), findsOneWidget);
+    });
+
+    testWidgets('elegido «otra persona» sin foto: abre así, vacío para escribir', (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarParaOtro(_ApiFalsa(lectura: _conOtroTitular()), <String, String>{}));
+      await t.pumpAndSettle();
+      expect(find.text('OTRA PERSONA'), findsOneWidget);
+      expect(texto(t, 'Nombre'), '');
+      expect(find.text('Leído de la cédula: revisalo'), findsNothing);
+    });
+
     testWidgets('todo coincide: lo dice, sin botones', (WidgetTester t) async {
       _telefonoAlto(t);
       await t.pumpWidget(montarConFotos(_ApiFalsa(lectura: _conPlanes()),

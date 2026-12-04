@@ -112,7 +112,7 @@ class LocalDatabase {
 
     final db = await openDatabase(
       path,
-      version: 32,
+      version: 33,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -205,6 +205,14 @@ class LocalDatabase {
       if (infoOr.isNotEmpty && !colsOr.contains('valida_una_persona')) {
         await db.execute('ALTER TABLE local_ordenes ADD COLUMN valida_una_persona INTEGER;');
       }
+    }
+
+    // v33 (04/12/2026): el TITULAR DEL CONTRATO elegido antes de la cédula. El
+    // usuario: «poner el botón de a nombre de otra persona afuera, antes de
+    // poner la cédula». Tabla propia: `local_ordenes` se reemplaza entera en
+    // cada sincronización y la elección se perdería.
+    if (oldVersion < 33) {
+      await _crearTitularDelContrato(db);
     }
 
     // v15: el seguimiento de la intervencion, para poder leerlo sin señal.
@@ -919,6 +927,49 @@ class LocalDatabase {
   /// tiempo: lo que se pregunta es «de que dia es esto», y eso lo contesta un
   /// calendario, no un instante. Guardar epoch obligaria a volver a decidir
   /// la franja horaria en cada lectura.
+  /// Si el contrato de una orden va a nombre de OTRA PERSONA (04/12/2026). Se
+  /// elige en el paso del contrato, antes de fotografiar la cédula, y el
+  /// contrato abre en ese modo con los datos leídos de la foto. Solo vive en
+  /// el teléfono: el servidor lo sabe cuando se confirma el contrato.
+  static Future<void> _crearTitularDelContrato(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS local_titular_del_contrato (
+        org_id TEXT NOT NULL,
+        profile_id TEXT NOT NULL,
+        orden_id TEXT NOT NULL,
+        otra_persona INTEGER NOT NULL,
+        PRIMARY KEY (org_id, profile_id, orden_id)
+      )
+    ''');
+  }
+
+  Future<bool> titularEsOtraPersona({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  }) async {
+    final db = await database;
+    final filas = await db.query('local_titular_del_contrato',
+        columns: <String>['otra_persona'],
+        where: 'org_id = ? AND profile_id = ? AND orden_id = ?',
+        whereArgs: <Object>[orgId, profileId, ordenId],
+        limit: 1);
+    return filas.isNotEmpty && filas.first['otra_persona'] == 1;
+  }
+
+  Future<void> guardarTitularDelContrato({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required bool otraPersona,
+  }) async {
+    final db = await database;
+    await db.insert('local_titular_del_contrato', <String, Object?>{
+      'org_id': orgId, 'profile_id': profileId, 'orden_id': ordenId,
+      'otra_persona': otraPersona ? 1 : 0,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
   static Future<void> _crearSelloDelArranque(DatabaseExecutor db) async {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS local_arranque_del_dia (
@@ -1390,6 +1441,7 @@ class LocalDatabase {
     await _crearTablaDeIncidencias(db);
     await _crearMarcaDeSincronizacion(db);
     await _crearSelloDelArranque(db);
+    await _crearTitularDelContrato(db);
 
     // Índices para optimizar consultas por tenant/usuario
     await db.execute(

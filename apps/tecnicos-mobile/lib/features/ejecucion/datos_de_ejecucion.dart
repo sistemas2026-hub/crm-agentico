@@ -182,6 +182,21 @@ abstract class FuenteDeEjecucion {
   /// Todo lo de la orden, o `null` si no hay identidad o la orden no está.
   Future<DatosDeEjecucion?> cargar(String ordenId);
 
+  /// EL TITULAR DEL CONTRATO elegido antes de la cédula (04/12/2026): si va a
+  /// nombre de otra persona. Solo vive en el teléfono.
+  Future<bool> titularEsOtraPersona({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  });
+
+  Future<void> guardarTitularDelContrato({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required bool otraPersona,
+  });
+
   /// Guarda una respuesta apenas se escribe. No espera a nada.
   Future<void> guardarCampo({
     required String orgId,
@@ -365,6 +380,24 @@ class FuenteLocalDeEjecucion implements FuenteDeEjecucion {
       ),
     );
   }
+
+  @override
+  Future<bool> titularEsOtraPersona({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  }) =>
+      _db.titularEsOtraPersona(orgId: orgId, profileId: profileId, ordenId: ordenId);
+
+  @override
+  Future<void> guardarTitularDelContrato({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required bool otraPersona,
+  }) =>
+      _db.guardarTitularDelContrato(
+          orgId: orgId, profileId: profileId, ordenId: ordenId, otraPersona: otraPersona);
 
   @override
   Future<void> guardarCampo({

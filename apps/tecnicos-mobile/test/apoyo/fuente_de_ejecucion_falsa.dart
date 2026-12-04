@@ -261,6 +261,27 @@ class FuenteDeEjecucionFalsa implements FuenteDeEjecucion {
     );
   }
 
+  /// El titular del contrato elegido en el paso (04/12/2026), por orden.
+  final Map<String, bool> titularOtraPersona = <String, bool>{};
+
+  @override
+  Future<bool> titularEsOtraPersona({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  }) async =>
+      titularOtraPersona[ordenId] ?? false;
+
+  @override
+  Future<void> guardarTitularDelContrato({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required bool otraPersona,
+  }) async {
+    titularOtraPersona[ordenId] = otraPersona;
+  }
+
   @override
   Future<void> guardarCampo({
     required String orgId,

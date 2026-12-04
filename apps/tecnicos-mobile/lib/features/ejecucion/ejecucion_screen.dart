@@ -177,6 +177,8 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
   List<dynamic> _evidenciasRequisitos = [];
   //  Lo que el teléfono leyó de las fotos marcadas para cotejar (04/12/2026).
   Map<String, String> _textoDeFotos = <String, String>{};
+  //  El titular del contrato elegido antes de la cédula (04/12/2026).
+  bool _titularOtraPersona = false;
   Map<String, dynamic> _valoresFormulario = {};
   List<Map<String, dynamic>> _evidenciasCapturadas = [];
 
@@ -247,6 +249,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     if (_materialHabitual.isNotEmpty || _puntosDeTv != null) _cargarKit();
     _leerTextoDeFotos();
     _marcarConElContrato();
+    _leerTitular();
 
     // Un controlador por campo, con lo que ya estaba respondido.
     //
@@ -471,6 +474,25 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
         ).showSnackBar(SnackBar(content: Text('Error al capturar foto: $e')));
       }
     }
+  }
+
+  /// EL TITULAR DEL CONTRATO, ANTES DE LA CÉDULA (04/12/2026). El usuario:
+  /// «poner el botón de a nombre de otra persona afuera, antes de poner la
+  /// cédula». Se recuerda por orden en el teléfono; el contrato abre así.
+  Future<void> _leerTitular() async {
+    if (_orgId == null || _profileId == null) return;
+    try {
+      final bool otra = await _fuente.titularEsOtraPersona(
+          orgId: _orgId!, profileId: _profileId!, ordenId: widget.ordenId);
+      if (mounted) setState(() => _titularOtraPersona = otra);
+    } catch (_) {}
+  }
+
+  Future<void> _elegirTitular(bool otraPersona) async {
+    if (_orgId == null || _profileId == null) return;
+    setState(() => _titularOtraPersona = otraPersona);
+    await _fuente.guardarTitularDelContrato(
+        orgId: _orgId!, profileId: _profileId!, ordenId: widget.ordenId, otraPersona: otraPersona);
   }
 
   /// EL CONTRATO MARCA SOLO SU VERIFICACIÓN (04/12/2026). El usuario: «el
@@ -2102,6 +2124,14 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
             conEncabezado: false,
             textoDelPrecinto: _textoDeFotos['precinto'],
           ),
+        //  EL TITULAR, ANTES DE LAS FOTOS (04/12/2026): en el paso del
+        //  contrato, para que la cédula que se fotografía sea la de quien firma.
+        if (paso.muestra('contrato', _valoresFormulario))
+          _TitularDelContrato(
+            cliente: (_orden?['cliente_nombre'] ?? '').toString(),
+            otraPersona: _titularOtraPersona,
+            alElegir: _elegirTitular,
+          ),
         for (final dynamic r in paso.evidencias)
           if (r is Map) _buildEvidenciaRequisito(Map<String, dynamic>.from(r)),
         // ACÁ ESTABA «Registrar material usado» (09/11/2026). El usuario,
@@ -2758,7 +2788,8 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     void abrir() => Navigator.of(context)
         .push(MaterialPageRoute<void>(
           builder: (_) => ContratoScreen(
-              ordenId: widget.ordenId, titulo: titulo, textoParaCotejar: _textoParaCotejar),
+              ordenId: widget.ordenId, titulo: titulo, textoParaCotejar: _textoParaCotejar,
+              empezarConOtraPersona: _titularOtraPersona),
         ))
         .then((_) => _marcarConElContrato());
     //  UNA TARJETA COMO LAS DEMÁS, NO UNA FRANJA (el usuario, 26/11/2026:
@@ -3074,4 +3105,110 @@ class _CirculoDePaso extends StatelessWidget {
       ),
     );
   }
+}
+
+/// EL TITULAR DEL CONTRATO, ANTES DE LA CÉDULA (04/12/2026). Si el servicio va
+/// a nombre de otra persona, el técnico lo elige ACÁ, antes de fotografiar la
+/// cédula: la que se monta es la de quien firma, y el contrato abre ya con sus
+/// datos leídos de esa foto. Las dos opciones con el borde azul de la elegida,
+/// como los servidores del contrato: con guante y al sol, un radio no se ve.
+class _TitularDelContrato extends StatelessWidget {
+  const _TitularDelContrato({
+    required this.cliente,
+    required this.otraPersona,
+    required this.alElegir,
+  });
+
+  final String cliente;
+  final bool otraPersona;
+  final ValueChanged<bool> alElegir;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.md),
+        child: DexterBloque(
+          titulo: 'Titular del contrato',
+          icono: Icons.person_outline,
+          children: <Widget>[
+            Text(
+              'Elegilo antes de tomar la foto de la cédula: si es otra persona, '
+              'se fotografía la cédula de ella y el contrato sale con sus datos.',
+              style: AppTypography.cuerpoChico.copyWith(color: AppColors.onSurfaceVariant),
+            ),
+            _OpcionDeTitular(
+              texto: 'Quien pidió el servicio',
+              detalle: cliente.trim().isEmpty ? null : cliente.trim(),
+              elegida: !otraPersona,
+              alTocar: () => alElegir(false),
+            ),
+            _OpcionDeTitular(
+              texto: 'Otra persona',
+              detalle: 'Se lee de la foto de su cédula',
+              elegida: otraPersona,
+              alTocar: () => alElegir(true),
+            ),
+          ],
+        ),
+      );
+}
+
+class _OpcionDeTitular extends StatelessWidget {
+  const _OpcionDeTitular({
+    required this.texto,
+    required this.elegida,
+    required this.alTocar,
+    this.detalle,
+  });
+
+  final String texto;
+  final String? detalle;
+  final bool elegida;
+  final VoidCallback alTocar;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: elegida,
+        child: Material(
+          color: elegida ? AppColors.infoFondo : AppColors.surfaceContainerLow,
+          borderRadius: AppRadius.brTarjeta,
+          child: InkWell(
+            onTap: alTocar,
+            borderRadius: AppRadius.brTarjeta,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: AppSpacing.objetivoTactil),
+              padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+              decoration: BoxDecoration(
+                borderRadius: AppRadius.brTarjeta,
+                border: Border.all(
+                  color: elegida ? AppColors.secondary : AppColors.surfaceContainerHigh,
+                  width: 1.5,
+                ),
+              ),
+              child: Row(children: <Widget>[
+                Icon(elegida ? Icons.check_circle : Icons.circle_outlined,
+                    size: 22, color: elegida ? AppColors.secondary : AppColors.outline),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(texto,
+                          style: AppTypography.etiquetaGrande.copyWith(
+                              color: elegida ? AppColors.secondary : AppColors.onSurface)),
+                      if (detalle != null)
+                        Text(detalle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.cuerpoChico
+                                .copyWith(color: AppColors.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
 }
