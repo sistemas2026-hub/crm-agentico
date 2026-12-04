@@ -131,6 +131,52 @@ def sin_empezar(orden) -> bool:
     return not orden.evidencias.exists()
 
 
+def mover_las_que_nadie_empezo(ordenes, vigente) -> int:
+    """Pasa cada orden a `vigente` si SIGUE sin empezar. Devuelve cuántas.
+
+    SE RELEE BAJO BLOQUEO Y SE VUELVE A PREGUNTAR. Entre el listado y el
+    cambio un técnico pudo abrir la orden y escribir: la condición que
+    autoriza el cambio tiene que valer EN EL MOMENTO de escribirlo, no cuando
+    se armó la lista.
+    """
+    from django.db import transaction
+    from django.utils import timezone
+
+    from campo.models import OrdenTrabajo
+
+    movidas = 0
+    for orden in ordenes:
+        with transaction.atomic():
+            fila = OrdenTrabajo.objects.select_for_update().get(pk=orden.pk)
+            if fila.tipo_trabajo_version_id == vigente.id or not sin_empezar(fila):
+                continue
+            #  `update()` y no `save()`: no toca `revision` ni dispara los
+            #  hooks del modelo. `updated_at` va explícito porque `update()`
+            #  saltea `auto_now`, y la app lo necesita para saber que esta
+            #  orden cambió.
+            (OrdenTrabajo.objects.filter(pk=fila.pk)
+             .update(tipo_trabajo_version=vigente, updated_at=timezone.now()))
+            movidas += 1
+    return movidas
+
+
+def al_publicar(tipo) -> int:
+    """AL GUARDAR UNA VERSIÓN NUEVA, las órdenes abiertas que nadie empezó
+    pasan solas a ella (04/12/2026, el usuario: «que las actualizaciones
+    abarquen todas las órdenes actuales y nuevas»). Lo mismo que este comando
+    con `--aplicar`, sin tener que entrar al contenedor. Las empezadas
+    conservan su versión: lo escrito no se toca."""
+    from campo import plantillas as P
+
+    vigente = P.ultima_publicada(tipo)
+    if vigente is None:
+        return 0
+    return mover_las_que_nadie_empezo(
+        [o for o in candidatas(tipo.org, tipo)
+         if o.tipo_trabajo_version_id != vigente.id and sin_empezar(o)],
+        vigente)
+
+
 class Command(BaseCommand):
     help = ("Mueve a la plantilla vigente las ordenes que nadie empezo. "
             "Simula por defecto.")
@@ -144,11 +190,8 @@ class Command(BaseCommand):
                             help="Sin esto solo simula y no escribe nada.")
 
     def handle(self, *args, **o):
-        from django.db import transaction
-        from django.utils import timezone
-
         from campo import plantillas as P
-        from campo.models import OrdenTrabajo, WorkType
+        from campo.models import WorkType
         from common.models import Org
 
         org = (Org.objects.filter(name__iexact=o["org"]).first()
@@ -197,28 +240,9 @@ class Command(BaseCommand):
                     self.stdout.write(f"      {linea}")
 
                 if o["aplicar"]:
-                    #  SE RELEE BAJO BLOQUEO Y SE VUELVE A PREGUNTAR. Entre
-                    #  el listado y esta linea un tecnico pudo abrir la orden
-                    #  y escribir: la condicion que autoriza el cambio tiene
-                    #  que valer EN EL MOMENTO de escribirlo, no cuando se
-                    #  armo la lista.
-                    movidas = 0
-                    for orden in ordenes:
-                        with transaction.atomic():
-                            fila = (OrdenTrabajo.objects
-                                    .select_for_update().get(pk=orden.pk))
-                            if (fila.tipo_trabajo_version_id == vigente.id
-                                    or not sin_empezar(fila)):
-                                continue
-                            #  `update()` y no `save()`: no toca `revision`
-                            #  ni dispara los hooks del modelo. `updated_at`
-                            #  va explicito porque `update()` saltea
-                            #  `auto_now`, y la app lo necesita para saber
-                            #  que esta orden cambio.
-                            (OrdenTrabajo.objects.filter(pk=fila.pk)
-                             .update(tipo_trabajo_version=vigente,
-                                     updated_at=timezone.now()))
-                            movidas += 1
+                    #  El mismo bucle que usa «Guardar» en Plantillas: relee
+                    #  bajo bloqueo y vuelve a preguntar (ver la función).
+                    movidas = mover_las_que_nadie_empezo(ordenes, vigente)
                     self.stdout.write(self.style.SUCCESS(
                         f"      movidas: {movidas}"))
                     total += movidas

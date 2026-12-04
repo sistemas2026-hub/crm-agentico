@@ -18,6 +18,24 @@ import { leerNiveles, guardarNiveles, ponerNivelDeAsunto } from '$lib/server/v2/
 const CODIGOS_DE_NIVEL = ['urgente', 'normal', 'programable'];
 
 /**
+ * El aviso al publicar una versión nueva (04/12/2026). Las órdenes abiertas
+ * que nadie empezó pasan solas a ella; las que ya tenían algo escrito
+ * conservan la suya, y se dice por qué.
+ * @param {any} r
+ */
+function mensajeDePublicar(r) {
+  const movidas = Number(r.ordenes_movidas ?? 0);
+  const atras = Number(r.ordenes_en_otra_version ?? 0);
+  let texto = `Guardado. Cambió lo que anota el técnico: versión ${r.version}, ` +
+    'y las órdenes nuevas salen con ella.';
+  if (movidas === 1) texto += ' 1 orden abierta que nadie había empezado pasó a la nueva.';
+  else if (movidas > 1) texto += ` ${movidas} órdenes abiertas que nadie había empezado pasaron a la nueva.`;
+  if (atras === 1) texto += ' 1 sigue con la anterior porque ya tenía algo escrito.';
+  else if (atras > 1) texto += ` ${atras} siguen con la anterior porque ya tenían algo escrito.`;
+  return texto;
+}
+
+/**
  * Plantillas de trabajo — Supervisor NOC.
  *
  * Hasta el 13/10/2026 no existía esta pantalla: una plantilla se creaba en el
@@ -191,15 +209,10 @@ export const actions = {
             : 'No había cambios en el formulario: sigue la misma versión.'
         };
       }
-      //  Lo que NO cambia se dice: las órdenes ya creadas conservan la
-      //  versión con la que nacieron.
-      const vivas = r.ordenes_vivas
-        ? ` Las ${r.ordenes_vivas} órdenes abiertas siguen con la versión anterior.`
-        : '';
-      return {
-        hecho: `Guardado. Cambió lo que anota el técnico: versión ${r.version}, ` +
-          `y las órdenes nuevas salen con ella.${vivas}`
-      };
+      //  LAS QUE NADIE EMPEZÓ PASAN SOLAS (04/12/2026, el usuario: «que las
+      //  actualizaciones abarquen todas las órdenes actuales y nuevas»). Lo
+      //  que sí queda atrás se dice, con su porqué.
+      return { hecho: mensajeDePublicar(r) };
     } catch (e) {
       return fail(e?.status ?? 502, { error: mensajeDePlantilla(e, 'No se pudo publicar.') });
     }

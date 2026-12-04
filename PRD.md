@@ -2793,3 +2793,21 @@ Decisiones del usuario:
   - «Falta» lista primero datos de otros pasos;
   - `se_marca_con` sin `sin_no_aplica` deja «No aplica» aceptable en el servidor;
   - si no hay señal al volver del contrato, el dato sigue «Pendiente» hasta reabrir la orden.
+
+### 8.65 DECISIÓN — Al guardar una plantilla, las órdenes que nadie empezó pasan solas a la versión nueva (04/12/2026)
+
+**El pedido.** El usuario: «¿cómo se hace para que las actualizaciones que se hagan abarquen todas las órdenes actuales y nuevas?». Eligió la opción 1 de 2. La 2, mover también las empezadas cuando todo lo que ya respondieron siga siendo válido, queda como paso siguiente, con su propia revisión.
+
+**Cómo vive.** «Guardar» en Plantillas publica la versión y llama `repuntar_plantilla.al_publicar(tipo)`. Usa la misma regla y el mismo bucle con bloqueo que el comando:
+- solo `asignada`, sin `datos` y sin evidencias;
+- se relee bajo `select_for_update` y se vuelve a preguntar;
+- `update()` sin tocar `revision`.
+
+La respuesta trae `ordenes_movidas` y `ordenes_en_otra_version`, y el aviso dice: «N órdenes abiertas que nadie había empezado pasaron a la nueva. M siguen con la anterior porque ya tenían algo escrito.» El comando sigue existiendo para simular y leer el diff.
+
+**Por qué no las empezadas.** Lo escrito se validó contra su versión. Por ejemplo, un «No aplica» en una verificación que ahora no lo tiene sería inválido en la nueva.
+
+**VERIFICADO:**
+- Una orden sin empezar pasa y una con datos se queda (`test_c_` de `test_plantillas_editables`).
+- El comando sigue igual (`test_repuntar_plantilla`): 118 en verde.
+- El aviso, en vitest: 28/28. Las dos pruebas nuevas fallan con el código anterior.

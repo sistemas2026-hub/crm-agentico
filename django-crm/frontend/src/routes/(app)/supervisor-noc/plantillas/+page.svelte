@@ -510,7 +510,8 @@
       <p class="snoc-recuadro snoc-recuadro-alerta">
         {data.edicion.ordenes_vivas}
         {data.edicion.ordenes_vivas === 1 ? 'orden abierta usa' : 'órdenes abiertas usan'}
-        esta plantilla. No cambian al publicar: conservan su versión.
+        esta plantilla. Al publicar, las que nadie empezó pasan a la versión nueva; las que
+        ya tienen algo escrito conservan la suya.
       </p>
     {/if}
 

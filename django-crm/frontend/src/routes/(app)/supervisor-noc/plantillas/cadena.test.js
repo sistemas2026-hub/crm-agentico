@@ -79,11 +79,27 @@ describe('publicar', () => {
     expect(r.hecho).toMatch(/sigue la misma versión/);
   });
 
-  it('dice que las órdenes abiertas NO cambian', async () => {
-    apiRequest.mockResolvedValue({ cambio: true, version: 2, ordenes_vivas: 4 });
+  //  04/12/2026: las que nadie empezó pasan solas; se dice cuántas, y cuántas
+  //  quedan atrás porque ya tenían algo escrito.
+  it('dice cuántas órdenes abiertas pasaron y cuántas quedan en la anterior', async () => {
+    apiRequest.mockResolvedValue({ cambio: true, version: 2, ordenes_vivas: 7,
+      ordenes_movidas: 4, ordenes_en_otra_version: 3 });
     const r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
     expect(r.hecho).toContain('versión 2');
-    expect(r.hecho).toContain('4 órdenes abiertas siguen con la versión anterior');
+    expect(r.hecho).toContain('4 órdenes abiertas que nadie había empezado pasaron a la nueva');
+    expect(r.hecho).toContain('3 siguen con la anterior porque ya tenían algo escrito');
+  });
+
+  it('una sola, en singular; y sin ninguna, no se nombran', async () => {
+    apiRequest.mockResolvedValue({ cambio: true, version: 2, ordenes_movidas: 1,
+      ordenes_en_otra_version: 0 });
+    let r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
+    expect(r.hecho).toContain('1 orden abierta que nadie había empezado pasó a la nueva');
+    expect(r.hecho).not.toContain('siguen');
+    apiRequest.mockResolvedValue({ cambio: true, version: 2, ordenes_movidas: 0,
+      ordenes_en_otra_version: 0 });
+    r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
+    expect(r.hecho).not.toMatch(/pas(ó|aron)/);
   });
 
   it('sin cambios lo dice, en vez de anunciar una versión que no existe', async () => {

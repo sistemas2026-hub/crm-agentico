@@ -158,12 +158,20 @@ def test_b4_crear_desde_cero(admin_client):
 # C · publicar cambia lo que viene, no lo que ya salio
 # ---------------------------------------------------------------------------
 
-def test_c_la_orden_vieja_conserva_su_version(admin_client, org_a):
+def test_c_al_publicar_pasan_las_que_nadie_empezo_y_la_empezada_conserva_la_suya(
+        admin_client, org_a):
+    """04/12/2026, el usuario: «que las actualizaciones abarquen todas las
+    órdenes actuales y nuevas». Las que nadie empezó (asignada, sin datos, sin
+    fotos) pasan solas a la versión nueva al guardar; la que tiene algo
+    escrito conserva la suya: esas respuestas son las que no se tocan."""
     tipo_id = admin_client.post(LISTA, {"base": "trabajo_general"},
                                 format="json").json()["id"]
     v1 = WorkTypeVersion.objects.get(work_type_id=tipo_id)
-    admin_client.post(CREAR_ORDEN, {"work_type_version_id": str(v1.id)},
-                      format="json")
+    for _ in range(2):
+        admin_client.post(CREAR_ORDEN, {"work_type_version_id": str(v1.id)},
+                          format="json")
+    empezada, sin_empezar = OrdenTrabajo.objects.filter(org=org_a).order_by("numero")
+    OrdenTrabajo.objects.filter(pk=empezada.pk).update(datos={"algo": "escrito"})
 
     definicion = admin_client.get(_una(tipo_id)).json()["definicion"]
     definicion["evidencias"].append({"titulo": "Fachada", "obligatorio": False})
@@ -172,11 +180,14 @@ def test_c_la_orden_vieja_conserva_su_version(admin_client, org_a):
     assert r.status_code == 200, r.content
     assert r.json()["cambio"] is True
     assert r.json()["version"] == 2
-    #  Se avisa cuantas ordenes NO cambian.
-    assert r.json()["ordenes_vivas"] == 1
+    #  Se dice cuántas pasaron y cuántas siguen en la anterior.
+    assert r.json()["ordenes_movidas"] == 1
+    assert r.json()["ordenes_en_otra_version"] == 1
 
-    orden = OrdenTrabajo.objects.get(org=org_a)
-    assert orden.tipo_trabajo_version_id == v1.id
+    empezada.refresh_from_db()
+    sin_empezar.refresh_from_db()
+    assert empezada.tipo_trabajo_version_id == v1.id, "lo escrito no se toca"
+    assert sin_empezar.tipo_trabajo_version.version == 2, "la que nadie empezó pasa sola"
     ofrecida = next(p for p in admin_client.get(DESPACHO).json()["plantillas"]
                     if p["codigo"] == "trabajo_general")
     assert ofrecida["version"] == 2

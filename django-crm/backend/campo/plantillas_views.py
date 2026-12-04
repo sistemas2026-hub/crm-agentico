@@ -261,5 +261,20 @@ class PublicarPlantillaView(APIView):
         except P.ErrorPlantilla as e:
             return _error(e)
         tipo.refresh_from_db()
+        #  LAS QUE NADIE EMPEZÓ PASAN SOLAS (04/12/2026, el usuario: «que las
+        #  actualizaciones abarquen todas las órdenes actuales y nuevas»). Las
+        #  empezadas conservan su versión, y se dice cuántas son.
+        movidas = 0
+        if cambio:
+            from campo.management.commands.repuntar_plantilla import al_publicar
+            movidas = al_publicar(tipo)
+        vigente = P.ultima_publicada(tipo)
+        en_otra = (OrdenTrabajo.objects
+                   .filter(tipo_trabajo_version__work_type=tipo)
+                   .exclude(estado_operativo__in=[OrdenTrabajo.CERRADA, OrdenTrabajo.CANCELADA])
+                   .exclude(tipo_trabajo_version=vigente)
+                   .count()) if vigente else 0
         return Response({**_resumen(tipo), "cambio": cambio,
-                         "ordenes_vivas": _ordenes_vivas(tipo)})
+                         "ordenes_vivas": _ordenes_vivas(tipo),
+                         "ordenes_movidas": movidas,
+                         "ordenes_en_otra_version": en_otra})
