@@ -543,6 +543,25 @@ class MaterialView(APIView):
         })
 
 
+class MaterialFichaView(APIView):
+    """``GET /api/campo/inventario/materiales/<id>/ficha/``
+
+    Lo que la ficha lateral de Existencias muestra y la matriz no sabe: los
+    ultimos movimientos (quien, de donde, a donde, para que orden) y lo que
+    esta apartado. Lectura, como las existencias: la ve cualquiera de campo.
+    """
+
+    permission_classes = [IsCampoAuthenticated]
+
+    def get(self, request, pk):
+        org = request.profile.org
+        material = MaterialCatalogo.objects.filter(org=org, id=pk).first()
+        if material is None:
+            # Igual que en MaterialView: de otra empresa es «no existe».
+            raise Http404("No hay ningun material con ese id en esta empresa.")
+        return Response(inv.ficha_de_material(org, material))
+
+
 class MaterialImagenView(APIView):
     """``POST`` pone o reemplaza la foto de un material · ``DELETE`` la quita.
 

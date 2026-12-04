@@ -507,3 +507,16 @@ export async function quitarImagenMaterial(ctx, id) {
   return apiRequest(`/campo/inventario/materiales/${id}/imagen/`,
     { method: 'DELETE' }, ctx);
 }
+
+/**
+ * La ficha lateral de un material (03/12/2026): últimos movimientos y lo
+ * apartado. «Dónde está» no viaja: la página ya tiene las existencias.
+ * @param {{cookies: any}} ctx @param {string} id
+ */
+export async function leerFichaMaterial(ctx, id) {
+  try {
+    return { ficha: await apiRequest(`/campo/inventario/materiales/${id}/ficha/`, {}, ctx), error: false };
+  } catch {
+    return { ficha: null, error: true };
+  }
+}

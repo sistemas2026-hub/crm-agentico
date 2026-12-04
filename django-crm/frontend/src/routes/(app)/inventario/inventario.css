@@ -334,3 +334,8 @@
 .inv .barra .con-raya { border-left: 1px solid var(--inv-surface-container); padding-left: 0.25rem; }
 .inv .barra .derecha { margin-left: auto; }
 .inv .barra .pestana:focus-visible { outline: 2px solid var(--inv-primary); outline-offset: -2px; border-radius: 0.25rem; }
+
+/* El nombre de un material en Existencias abre su ficha lateral (03/12). */
+.inv .material { cursor: pointer; }
+.inv .material:hover > span:first-child, .inv li > button.material:hover { color: var(--inv-primary); text-decoration: underline; text-underline-offset: 2px; }
+.inv .material:focus-visible { outline: 2px solid var(--inv-primary); outline-offset: 2px; }

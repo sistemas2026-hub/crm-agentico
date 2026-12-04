@@ -709,3 +709,60 @@ def historia_de(org, material, serie) -> list:
             "motivo": m.motivo or "",
         })
     return salida
+
+
+def ficha_de_material(org, material, *, limite: int = 25) -> dict:
+    """Los ultimos movimientos de un material y lo que tiene apartado (03/12).
+
+    Es lo que la ficha lateral de Existencias necesita y no tenia de donde
+    sacar: la matriz dice CUANTO hay en cada lado, pero no por que hay eso
+    ni quien lo movio. «Donde esta» NO se repite aca: la pantalla ya tiene las
+    existencias de todas las ubicaciones y pedirlas de nuevo seria otra
+    consulta por cada ficha abierta.
+
+    Tres consultas fijas (cuenta, movimientos, reservas), sin importar cuantos
+    movimientos tenga el material: lo relacionado viaja con select_related.
+    """
+    from campo.inventario_operacion import ReservaDeMaterial
+
+    base = MovimientoDeMaterial.objects.filter(org=org, material=material)
+    total = base.count()
+    movs = (
+        base.select_related("ubicacion_origen", "ubicacion_destino", "orden",
+                            "profile__user")
+        .order_by("-ocurrido_en", "-created_at")[:limite]
+    )
+    movimientos = [{
+        "en": m.ocurrido_en.isoformat() if m.ocurrido_en else None,
+        "tipo": m.tipo,
+        "estado": m.estado,
+        "cantidad": str(m.cantidad.quantize(PRECISION)),
+        "serie": m.serie,
+        "desde": m.ubicacion_origen.nombre if m.ubicacion_origen else None,
+        "hacia": m.ubicacion_destino.nombre if m.ubicacion_destino else None,
+        "quien": nombre_de(m.profile) if m.profile_id else None,
+        "orden_numero": m.orden.numero if m.orden_id else None,
+        "referencia": (m.datos or {}).get("origen_ref") or (m.datos or {}).get("acta") or "",
+        "motivo": m.motivo or "",
+    } for m in movs]
+
+    reservas = [{
+        "ubicacion": r.ubicacion.nombre,
+        "cantidad": str(r.cantidad.quantize(PRECISION)),
+        "serie": r.serie,
+        "orden_numero": r.orden.numero if r.orden_id else None,
+        "vence_en": r.vence_en.isoformat() if r.vence_en else None,
+    } for r in (
+        ReservaDeMaterial.objects.filter(org=org, material=material,
+                                         resuelta_en__isnull=True)
+        .select_related("ubicacion", "orden")
+        .order_by("vence_en", "created_at")
+    )]
+
+    return {
+        "material": {"id": str(material.id), "codigo": material.codigo,
+                     "nombre": material.nombre},
+        "movimientos": movimientos,
+        "total_movimientos": total,
+        "reservas": reservas,
+    }

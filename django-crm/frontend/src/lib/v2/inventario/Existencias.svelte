@@ -17,7 +17,9 @@
    * LOS NEGATIVOS SE MUESTRAN, Y CON ÉNFASIS. Lo que no se hace es corregirlos
    * a cero: el descuadre desaparecería de la pantalla sin haberse resuelto.
    */
+  import { tick } from 'svelte';
   import { cantidad, unidadDe } from './cantidad.js';
+  import FichaMaterial from './FichaMaterial.svelte';
   import {
     NOMBRE_TIPO,
     descuadres,
@@ -33,6 +35,27 @@
   let busqueda = $state('');
   let ocultarCeros = $state(false);
   let vista = $state('material');
+
+  /**
+   * La ficha lateral (03/12): el material abierto, y quién la abrió para
+   * devolverle el foco al cerrar -- sin eso, el teclado vuelve al principio
+   * de la página y quien recorría la matriz pierde el lugar.
+   */
+  let elegido = $state('');
+  /** @type {HTMLElement | null} */
+  let disparador = null;
+
+  /** @param {string} id @param {Event} e */
+  function abrir(id, e) {
+    disparador = /** @type {HTMLElement} */ (e.currentTarget);
+    elegido = id;
+  }
+
+  async function cerrar() {
+    elegido = '';
+    await tick();
+    disparador?.focus();
+  }
 
   let tabla = $derived(matriz(existencias, { tipo, busqueda, ocultarCeros }));
   let negativos = $derived(descuadres(existencias));
@@ -205,8 +228,15 @@
         {#each tabla.filas as f (f.id)}
           <tr class="border-t border-surface-container hover:bg-surface-container-low/60 transition-colors">
             <th scope="row" class="sticky left-0 z-10 bg-surface-container-lowest py-2 px-space-lg font-normal">
-              <span class="block font-medium text-on-surface">{f.nombre}</span>
-              <span class="block font-label-code text-label-code text-secondary">{f.codigo}{f.categoria ? ` · ${f.categoria}` : ''}</span>
+              <button
+                type="button"
+                onclick={(e) => abrir(f.id, e)}
+                aria-haspopup="dialog"
+                class="material text-left w-full rounded"
+              >
+                <span class="block font-medium text-on-surface">{f.nombre}</span>
+                <span class="block font-label-code text-label-code text-secondary">{f.codigo}{f.categoria ? ` · ${f.categoria}` : ''}</span>
+              </button>
             </th>
             {#each f.celdas as x, i (i)}
               <td class="py-2 px-space-md text-right tabular-nums whitespace-nowrap">
@@ -236,7 +266,8 @@
   </div>
   <p class="font-body-sm text-body-sm text-secondary px-space-xs">
     «·» = esa ubicación nunca tuvo ese material · «0» = lo tuvo y hoy no queda. Cada existencia
-    se calcula sumando el libro de movimientos: no hay ningún contador guardado.
+    se calcula sumando el libro de movimientos: no hay ningún contador guardado. Tocá un
+    material para ver dónde está, qué está apartado y sus últimos movimientos.
   </p>
 {:else}
   <!-- ============ POR UBICACIÓN: una tarjeta por lugar ============ -->
@@ -263,7 +294,12 @@
           <ul class="flex flex-col">
             {#each b.materiales as m (m.material_id)}
               <li class="flex items-center justify-between gap-space-sm py-1.5 border-t border-surface-container first:border-t-0">
-                <span class="font-body-sm text-body-sm text-on-surface truncate">{m.nombre}</span>
+                <button
+                  type="button"
+                  onclick={(e) => abrir(m.material_id, e)}
+                  aria-haspopup="dialog"
+                  class="material text-left font-body-sm text-body-sm text-on-surface truncate rounded"
+                >{m.nombre}</button>
                 <span class="font-body-sm text-body-sm tabular-nums whitespace-nowrap {Number(m.existencia) < 0 ? 'text-error font-bold' : Number(m.existencia) === 0 ? 'text-secondary' : 'text-on-surface font-semibold'}">
                   {cantidad(m.existencia, m.clase)} <span class="font-normal text-secondary">{unidadDe(m.existencia, m.unidad)}</span>
                 </span>
@@ -280,4 +316,8 @@
       </article>
     {/each}
   </div>
+{/if}
+
+{#if elegido}
+  <FichaMaterial materialId={elegido} {existencias} alCerrar={cerrar} />
 {/if}

@@ -358,3 +358,61 @@ def otro_profile(org_a, django_user_model):
     return Profile.objects.create(
         user=user, org=org_a, role="USER", is_active=True
     )
+
+
+# ---------------------------------------------------------------------------
+# La ficha lateral de un material (03/12)
+# ---------------------------------------------------------------------------
+
+def _ficha(material):
+    return f"/api/campo/inventario/materiales/{material.id}/ficha/"
+
+
+def test_la_ficha_trae_los_movimientos_del_mas_nuevo_al_mas_viejo_y_lo_apartado(
+    admin_client, org_a, bodega, conector, user_profile
+):
+    from campo.services import inventario_operacion as op
+
+    r = admin_client.post(ENTRADAS, {
+        "material": "CON-SC-APC", "cantidad": "100",
+        "ubicacion_destino": str(bodega.id), "origen_ref": "FAC-001",
+    }, format="json")
+    assert r.status_code == 201, r.content
+    r = admin_client.post(DESPACHOS, {
+        "ubicacion_origen": str(bodega.id),
+        "profile_destino": str(user_profile.id),
+        "acta": "K-0412",
+        "lineas": [{"material": "CON-SC-APC", "cantidad": "30"}],
+    }, format="json")
+    assert r.status_code == 201, r.content
+    op.reservar(org=org_a, ubicacion=bodega, material=conector, cantidad=Decimal("5"))
+
+    r = admin_client.get(_ficha(conector))
+    assert r.status_code == 200, r.content
+    ficha = r.json()
+    assert ficha["material"]["codigo"] == "CON-SC-APC"
+    assert ficha["total_movimientos"] == 2
+    despacho, entrada = ficha["movimientos"]
+    assert despacho["tipo"] == "despacho" and despacho["cantidad"] == "30.000"
+    assert despacho["desde"] == "Bodega Central" and despacho["hacia"]
+    assert despacho["referencia"] == "K-0412"
+    assert entrada["tipo"] == "entrada" and entrada["desde"] is None
+    assert entrada["referencia"] == "FAC-001"
+    assert entrada["quien"]  # quien la registro, con nombre y no un id
+    assert ficha["reservas"] == [{
+        "ubicacion": "Bodega Central", "cantidad": "5.000", "serie": "",
+        "orden_numero": None, "vence_en": None,
+    }]
+
+
+def test_la_ficha_corta_en_el_limite_pero_cuenta_todo(admin_client, org_a, bodega, conector):
+    for _ in range(27):
+        inv.registrar_entrada(org=org_a, material=conector, cantidad=1,
+                              ubicacion_destino=bodega)
+    ficha = admin_client.get(_ficha(conector)).json()
+    assert len(ficha["movimientos"]) == 25
+    assert ficha["total_movimientos"] == 27
+
+
+def test_la_ficha_de_un_material_de_otra_empresa_no_existe(org_b_client, conector):
+    assert org_b_client.get(_ficha(conector)).status_code == 404
