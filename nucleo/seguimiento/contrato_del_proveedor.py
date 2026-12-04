@@ -166,18 +166,34 @@ def _huella_de(archivos: list[dict]) -> list[dict]:
 
 def _instalacion(config, tenant: str, d: dict, numero: str):
     """La fila de la instalacion de ESTE contrato y la herramienta que la leyo,
-    o (None, None). Levanta `_NoSePudoLeer` si una lectura falla."""
+    o (None, None, por que no). Levanta `_NoSePudoLeer` si una lectura falla.
+
+    EL POR QUE (04/12/2026): en campo salia «no hay una instalacion de este
+    contrato» sin decir cual de las tres comprobaciones fallo --nadie con esa
+    IP, otro numero, otro nombre o cedula-- y la evidencia se borro antes de
+    mirarla. Ahora el motivo lo dice, sin ningun dato del cliente."""
     from nucleo.seguimiento import alta_de_cliente as alta
 
     h = alta._herramientas(config)
     comun = h["buscar"].parametros_de_busqueda_por_ip if h["buscar"] else None
+    vio_la_ip = vio_el_numero = False
+    por_que = ""
     for herr in h["buscar_instalaciones"]:
         pb = herr.parametros_de_busqueda_por_ip
         for fila in alta._filas_de(herr, comun, config, tenant, d["ip"]):
-            if (alta._el_numero(fila.get((comun or pb).campo_id)) == numero
-                    and alta._es_el_nuestro(fila, comun or pb, d)):
-                return fila, pb
-    return None, None
+            vio_la_ip = True
+            if alta._el_numero(fila.get((comun or pb).campo_id)) != numero:
+                continue
+            vio_el_numero = True
+            por_que = alta.por_que_no_es_el_nuestro(fila, comun or pb, d)
+            if not por_que:
+                return fila, pb, ""
+    if not vio_la_ip:
+        return None, None, "no hay en el proveedor ninguna instalacion con la IP del contrato"
+    if not vio_el_numero:
+        return None, None, ("la instalacion con la IP del contrato tiene otro numero de "
+                            "servicio")
+    return None, None, f"la instalacion con ese numero no es de este contrato: {por_que}"
 
 
 def preparar(config, tenant: str, *, actor: str, origen: str, datos, id_servicio,
@@ -208,12 +224,11 @@ def preparar(config, tenant: str, *, actor: str, origen: str, datos, id_servicio
 
     #  1. LA INSTALACION TIENE QUE ESTAR, CON ESE NUMERO Y DE ESTE CONTRATO.
     try:
-        fila, pb = _instalacion(config, tenant, d, numero)
+        fila, pb, por_que = _instalacion(config, tenant, d, numero)
     except alta._NoSePudoLeer as e:
         return _fin(NO_SE_PUDO_COMPROBAR, f"no se pudo leer el proveedor ({e})")
     if fila is None:
-        return _fin(NO_ENCONTRADA, "no hay en el proveedor una instalacion de este "
-                                   "contrato con ese numero")
+        return _fin(NO_ENCONTRADA, por_que)
     usuario = str(fila.get(pb.campo_usuario) or "").strip() if pb.campo_usuario else ""
     if not usuario:
         return _fin(SIN_USUARIO, "la instalacion no trae el usuario del cliente: sin el "
@@ -304,7 +319,7 @@ def enlace(config, tenant: str, *, usuario: str, id_servicio, datos=None) -> Res
     if d is None:
         return ResultadoContrato(DATOS_INVALIDOS, por_que)
     try:
-        fila, pb = _instalacion(config, tenant, d, numero)
+        fila, pb, _ = _instalacion(config, tenant, d, numero)
         if fila is None:
             fila, pb = _cliente(config, tenant, d, numero)
     except alta._NoSePudoLeer as e:
@@ -401,12 +416,11 @@ def subir_fotos(config, tenant: str, *, actor: str, origen: str, datos, id_servi
 
     #  1. LA INSTALACION DE ESTE CONTRATO, y el usuario de la ruta es el suyo.
     try:
-        fila, pb = _instalacion(config, tenant, d, numero)
+        fila, pb, por_que = _instalacion(config, tenant, d, numero)
     except alta._NoSePudoLeer as e:
         return _fin(NO_SE_PUDO_COMPROBAR, f"no se pudo leer el proveedor ({e})")
     if fila is None:
-        return _fin(NO_ENCONTRADA, "no hay en el proveedor una instalacion de este contrato "
-                                   "con ese numero")
+        return _fin(NO_ENCONTRADA, por_que)
     suyo = str(fila.get(pb.campo_usuario) or "").strip() if pb.campo_usuario else ""
     if not suyo or suyo != usuario:
         return _fin(NO_ENCONTRADA, "el usuario no es el de la instalacion de este contrato")

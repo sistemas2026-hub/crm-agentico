@@ -350,17 +350,32 @@ def _es_el_nuestro(fila: dict, pb, d: dict) -> bool:
     cual, asi que no se exige que coincida -- pero si viene en los dos lados y
     es OTRO, es otra persona, y eso veta.
     """
+    return not por_que_no_es_el_nuestro(fila, pb, d)
+
+
+def por_que_no_es_el_nuestro(fila: dict, pb, d: dict) -> str:
+    """Vacio si el cliente de esa fila es el de ESTE contrato; si no, QUE
+    comprobacion fallo (04/12/2026: en campo, «no es de este contrato» no
+    decia cual, y la evidencia se borro antes de mirarla). Sin ningun dato
+    del cliente: va a la pantalla de la oficina. La regla es la de
+    `_es_el_nuestro`, que lee de aca."""
     campo_nombre = getattr(pb, "campo_nombre_en_router", "") or ""
     campo_doc = getattr(pb, "campo_documento", "") or ""
     leido = _llano(fila.get(campo_nombre)) if campo_nombre else ""
     doc_leido = _digitos(fila.get(campo_doc)) if campo_doc else ""
     doc = _digitos(d.get("documento"))
     if doc and doc_leido and doc != doc_leido:
-        return False
+        return "la cedula no es la del contrato"
     if campo_nombre:
-        return bool(leido) and leido == _llano(d["nombre_en_router"])
+        if not leido:
+            return "el proveedor no trae el nombre en el router"
+        if leido != _llano(d["nombre_en_router"]):
+            return "el nombre en el router no es el del contrato"
+        return ""
     #  Sin como leer el nombre, solo el documento puede reconocerlo.
-    return bool(doc) and doc == doc_leido
+    if not (doc and doc == doc_leido):
+        return "sin nombre en el router, la cedula no lo confirma"
+    return ""
 
 
 # =============================================================================
@@ -922,8 +937,16 @@ def activar(config, tenant: str, *, actor: str, origen: str, datos, id_servicio,
     #  2. LA INSTALACION TIENE QUE ESTAR, CON ESE NUMERO Y DE ESTE CONTRATO.
     if not any(_el_numero(f.get(comun.campo_id)) == numero and _es_el_nuestro(f, comun, d)
                for f in instalaciones):
-        return ResultadoAlta(NO_ENCONTRADA, "no hay en el proveedor una instalacion de "
-                                            "este contrato con ese numero", referencia=origen)
+        #  QUE comprobacion fallo, sin datos del cliente (04/12/2026).
+        con_el_numero = [f for f in instalaciones if _el_numero(f.get(comun.campo_id)) == numero]
+        if not instalaciones:
+            motivo = "no hay en el proveedor ninguna instalacion con la IP del contrato"
+        elif not con_el_numero:
+            motivo = "la instalacion con la IP del contrato tiene otro numero de servicio"
+        else:
+            motivo = ("la instalacion con ese numero no es de este contrato: "
+                      + por_que_no_es_el_nuestro(con_el_numero[0], comun, d))
+        return ResultadoAlta(NO_ENCONTRADA, motivo, referencia=origen)
 
     #  3. EL INTERRUPTOR, sin cache y pegado a la escritura.
     try:

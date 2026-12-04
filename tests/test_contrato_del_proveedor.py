@@ -277,6 +277,28 @@ for que, prov, kw, esperado in casos:
     afirmar(r.estado == esperado and prov.web == [], f"{que}: {esperado}, sin escribir ({r.estado})")
 
 # --------------------------------------------------------------------------- #
+#  04/12/2026: en campo, «no hay una instalacion de este contrato» no decia cual
+#  de las comprobaciones fallo, y la evidencia se borro antes de mirarla.
+seccion("2b. el motivo dice QUE comprobacion fallo, sin ningun dato del cliente")
+casos = [
+    ("nadie con esa IP", Proveedor(instalaciones=[]), {}, "ninguna instalacion con la IP del contrato"),
+    ("otro numero", Proveedor(), dict(id_servicio=9999), "otro numero de servicio"),
+    ("otro nombre en el router", Proveedor(instalaciones=[
+        {"id_servicio": 8039, "ip": IP, "servicio": "OTRA PERSONA", "cedula": "1234500001",
+         "usuario": "x@empresa"}]), {}, "el nombre en el router no es el del contrato"),
+    ("otra cedula", Proveedor(instalaciones=[
+        {"id_servicio": 8039, "ip": IP, "servicio": NOMBRE_EN_ROUTER, "cedula": "999",
+         "usuario": "x@empresa"}]), {}, "la cedula no es la del contrato"),
+]
+for que, prov, kw, esperado in casos:
+    with escenario(Registro(), prov):
+        r = preparar(**kw)
+    afirmar(r.estado == cp.NO_ENCONTRADA and esperado in r.motivo and prov.web == [],
+            f"{que}: lo dice ({r.motivo!r})")
+    afirmar(not any(x in r.motivo for x in (IP, "LAURA", "PINEDA", "1234500001", "OTRA PERSONA", "999")),
+            f"{que}: el motivo no lleva datos del cliente")
+
+# --------------------------------------------------------------------------- #
 seccion("3. el interruptor, pegado a la escritura")
 for que, kw in (("detenido", dict(permitido=False)), ("ilegible", dict(interruptor_rompe=True))):
     prov = Proveedor()

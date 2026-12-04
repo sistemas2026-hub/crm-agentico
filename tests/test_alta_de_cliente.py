@@ -1019,13 +1019,18 @@ r = activar(prov)
 afirmar(r.estado == alta.YA_ESTABA and not prov.de("activar_servicio"),
         f"si YA es cliente, no se escribe nada ({r.estado})")
 
-for inst, que in (([], "no hay instalacion"),
-                  ([{**inst_nuestra(), "servicio": "OTRA PERSONA", "cedula": "999"}], "es de otra persona"),
-                  ([inst_nuestra(7001)], "tiene otro numero")):
+for inst, que, motivo in (
+        ([], "no hay instalacion", "ninguna instalacion con la IP del contrato"),
+        ([{**inst_nuestra(), "servicio": "OTRA PERSONA", "cedula": "999"}], "es de otra persona",
+         "la cedula no es la del contrato"),
+        ([inst_nuestra(7001)], "tiene otro numero", "otro numero de servicio")):
     prov = ProveedorInst(instalaciones=inst)
     r = activar(prov)
     afirmar(r.estado == alta.NO_ENCONTRADA and not prov.de("activar_servicio"),
             f"si {que}: NO ENCONTRADA y ni una escritura ({r.estado})")
+    #  04/12/2026: el motivo dice QUE comprobacion fallo, sin datos del cliente.
+    afirmar(motivo in r.motivo and "OTRA PERSONA" not in r.motivo and "999" not in r.motivo,
+            f"si {que}: el motivo lo dice ({r.motivo!r})")
 
 prov = ProveedorInst(instalaciones=[inst_nuestra()])
 r = activar(prov, permitido=False)
