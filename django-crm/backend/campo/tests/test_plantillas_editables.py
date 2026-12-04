@@ -205,6 +205,36 @@ def test_c_al_publicar_pasan_todas_las_que_el_tecnico_no_termino(admin_client, o
                     if p["codigo"] == "trabajo_general")
     assert ofrecida["version"] == 3
 
+    #  LO QUITADO QUEDA EN LA BITÁCORA DE LA ORDEN (revisión, 04/12/2026): con
+    #  su valor, de qué versión a cuál. Sin esto se perdía sin rastro.
+    from campo.models import EventoTrabajo
+    ev = EventoTrabajo.objects.filter(orden=no_vale, tipo="plantilla_actualizada").get()
+    assert ev.datos == {"de": 2, "a": 3, "quitadas": {revisado: "No aplica"}}
+    assert EventoTrabajo.objects.filter(orden=vale, tipo="plantilla_actualizada").get().datos == \
+        {"de": 2, "a": 3, "quitadas": {}}
+    assert not EventoTrabajo.objects.filter(orden=terminada, tipo="plantilla_actualizada").exists()
+
+
+def test_c2_guardar_sin_cambios_igual_mueve_las_que_quedaron_atras(admin_client, org_a):
+    """Revisión, 04/12/2026: si la publicación falló a mitad de mover, la
+    versión quedaba publicada y las órdenes que faltaban no se movían nunca:
+    reintentar decía «No había cambios». Mover es idempotente y corre siempre."""
+    from campo import plantillas as P
+
+    tipo_id = admin_client.post(LISTA, {"base": "trabajo_general"},
+                                format="json").json()["id"]
+    v1 = WorkTypeVersion.objects.get(work_type_id=tipo_id)
+    admin_client.post(CREAR_ORDEN, {"work_type_version_id": str(v1.id)}, format="json")
+    definicion = admin_client.get(_una(tipo_id)).json()["definicion"]
+    definicion["evidencias"].append({"titulo": "Fachada", "obligatorio": False})
+    #  La versión 2 queda publicada SIN mover nada (como si hubiera fallado).
+    P.publicar(v1.work_type, definicion)
+    r = admin_client.post(_publicar(tipo_id), {"definicion": definicion}, format="json")
+    assert r.status_code == 200, r.content
+    assert r.json()["cambio"] is False
+    assert r.json()["ordenes_movidas"] == 1
+    assert OrdenTrabajo.objects.get(org=org_a).tipo_trabajo_version.version == 2
+
 
 # ---------------------------------------------------------------------------
 # D · publicar lo mismo no ensucia la historia

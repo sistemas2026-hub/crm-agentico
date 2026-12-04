@@ -211,7 +211,7 @@ def al_publicar(tipo) -> tuple[int, list[dict]]:
     from django.utils import timezone
 
     from campo import plantillas as P
-    from campo.models import OrdenTrabajo
+    from campo.models import EventoTrabajo, OrdenTrabajo
 
     vigente = P.ultima_publicada(tipo)
     if vigente is None:
@@ -229,8 +229,17 @@ def al_publicar(tipo) -> tuple[int, list[dict]]:
                     or fila.estado_operativo not in NO_TERMINADAS):
                 continue
             datos, borrados = _respuestas_que_no_valen(vigente.esquema, fila.datos)
+            de = fila.tipo_trabajo_version.version
             (OrdenTrabajo.objects.filter(pk=fila.pk)
              .update(tipo_trabajo_version=vigente, datos=datos, updated_at=timezone.now()))
+            #  EN LA BITÁCORA DE LA ORDEN (revisión, 04/12/2026): de qué versión
+            #  a cuál, y lo quitado CON SU VALOR. Sin esto se perdía sin rastro:
+            #  el aviso solo lo veía, una vez, quien publicó.
+            EventoTrabajo.objects.create(
+                org=fila.org, orden=fila, tipo="plantilla_actualizada",
+                datos={"de": de, "a": vigente.version,
+                       "quitadas": {k: v for k, v in (fila.datos or {}).items()
+                                    if k not in datos}})
             movidas += 1
             if borrados:
                 borradas.append({"numero": fila.numero, "datos": borrados})

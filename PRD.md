@@ -2820,3 +2820,20 @@ La respuesta trae `ordenes_movidas` y `ordenes_en_otra_version`, y el aviso dice
 - **No se toca:** `revision`.
 - **El comando `repuntar_plantilla` sigue siendo el conservador:** mueve solo lo que nadie empezó.
 - **Verificado:** se probó con una orden en sitio con respuesta válida, una con un «No aplica» que la nueva versión no acepta, una completada y una sin empezar: 126 en verde. Vitest del aviso: 29/29, con las pruebas nuevas vistas fallar primero.
+
+**Lo que cambió la revisión independiente, antes del push.** Su veredicto fue «no se puede desplegar tal como está», todo medido. **Esto afectaba también a la opción 1 ya desplegada y al comando de noviembre:** una orden «sin empezar» para el servidor puede tener respuestas sin subir en el teléfono.
+- **C1: el lote entero se rechazaba.** Si el teléfono tenía sin subir una respuesta que la versión nueva ya no acepta, el servidor rechazaba **todo el lote** de esa orden. El teléfono reintentaba para siempre, sin decir por qué, y el «completar» nunca salía.
+  - **Arreglo:** `GuardarDatosTrabajoView` acepta lo que era válido en una **versión anterior** del mismo tipo (`validador.rescatar_de_versiones_anteriores`). Lo que no fue válido nunca se sigue rechazando.
+- **C2: lo mismo con una foto** de un requisito quitado.
+  - **Arreglo:** el registro acepta un requisito de una versión anterior. El cierre exige solo los de la vigente.
+- **I1: completar sin señal con el formulario viejo.** Una orden terminada así figura «en sitio» en el servidor, se mueve, y su «completar» se rechazaba por un obligatorio nuevo. El usuario: «arreglalo».
+  - **Arreglo:** `verificar_checklist_de_la_orden` acepta lo que cumple una versión **por la que la orden pasó** (el `de` de cada `plantilla_actualizada` de la bitácora). La app no deja finalizar si falta algo del formulario que tiene: si cumple la de antes, se hizo con esa. Lo usan «completar» y la revisión del cierre.
+- **I2: lo borrado no dejaba rastro.**
+  - **Arreglo:** cada orden movida deja en su bitácora un evento `plantilla_actualizada` con `de`, `a` y lo `quitadas` **con su valor**.
+- **I3: un fallo a mitad dejaba órdenes sin mover para siempre.** Reintentar decía «No había cambios».
+  - **Arreglo:** guardar mueve **siempre**. Es idempotente.
+- **Menores, pendientes:**
+  - el aviso no tiene tope si son cientos de órdenes;
+  - el editor no advierte **antes** de guardar que se van a borrar respuestas;
+  - una orden devuelta para corregir, cuyo requisito devuelto se quitó, deja de exigirlo.
+- **Verificado:** `test_cambio_de_version_no_traba` (C1, C2 e I1, con sus controles: lo que nunca fue válido sigue rechazado, y una orden que no cambió de versión sigue exigiendo el obligatorio). `test_c_` y `test_c2_` de `test_plantillas_editables` cubren I2 e I3. Todas vistas fallar primero.

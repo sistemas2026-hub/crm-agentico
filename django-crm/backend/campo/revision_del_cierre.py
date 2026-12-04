@@ -1726,9 +1726,11 @@ def _cuadra_con_el_ticket(orden):
 
 
 def _checklist(orden):
-    from campo.services.validador import verificar_checklist_completo
+    #  Lo mismo que mira «completar» (04/12/2026): una orden terminada sin señal
+    #  con la versión de antes no se marca incompleta por la nueva.
+    from campo.services.validador import verificar_checklist_de_la_orden
 
-    errores = verificar_checklist_completo(orden)
+    errores = verificar_checklist_de_la_orden(orden)
     if not errores:
         return _punto("checklist", True, "El checklist está completo: datos y fotos.", faltan=[])
     faltan = sorted({e["requisito_id"] for e in errores if e.get("requisito_id")})

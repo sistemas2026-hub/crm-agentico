@@ -241,6 +241,39 @@ def faltan_textos_de_otro(campos: list, valores: dict) -> dict:
     return errores
 
 
+def versiones_anteriores(version):
+    """Las versiones ANTERIORES publicadas del mismo tipo, de la más nueva a la
+    más vieja. Ver `rescatar_de_versiones_anteriores`."""
+    from campo.models import WorkTypeVersion
+
+    return (WorkTypeVersion.objects
+            .filter(work_type_id=version.work_type_id, version__lt=version.version)
+            .order_by("-version"))
+
+
+def rescatar_de_versiones_anteriores(version, valores: dict) -> dict:
+    """De `valores` (los que la versión de la orden rechazó), los que eran
+    válidos en una versión ANTERIOR del mismo tipo, ya limpios. Lo que no se
+    rescata conserva el error con que lo rechazó la versión de la orden.
+
+    POR QUÉ (04/12/2026, revisión independiente). Desde que una orden abierta
+    pasa sola a la versión nueva al publicar (PRD §8.65), el teléfono puede
+    tener sin subir una respuesta del formulario viejo: un «No aplica» que ya
+    no está, un dato que se quitó. Rechazarla rechazaba el LOTE entero, el
+    teléfono lo reintentaba para siempre y la orden no se podía completar. Lo
+    que no fue válido en NINGUNA versión se sigue rechazando.
+    """
+    pendientes = dict(valores)
+    aceptados: dict = {}
+    for anterior in versiones_anteriores(version):
+        if not pendientes:
+            break
+        limpios, errores = validar_campos_tecnicos(anterior.esquema or {}, pendientes)
+        aceptados.update(limpios)
+        pendientes = {k: pendientes[k] for k in errores}
+    return aceptados
+
+
 def validar_campos_tecnicos(esquema: dict, nuevos_valores: dict) -> tuple[dict, dict]:
     """
     Valida un conjunto de valores parciales o totales contra los campos del esquema.
@@ -288,12 +321,49 @@ def validar_campos_tecnicos(esquema: dict, nuevos_valores: dict) -> tuple[dict, 
     return valores_limpios, errores
 
 
-def verificar_checklist_completo(orden) -> list[dict]:
+def verificar_checklist_de_la_orden(orden) -> list[dict]:
+    """El checklist contra la versión de la orden, o contra una versión por la
+    que la orden PASÓ (04/12/2026).
+
+    TERMINADA SIN SEÑAL CON EL FORMULARIO VIEJO. Al publicar, una orden abierta
+    pasa a la versión nueva (PRD §8.65); el servidor no sabe que el técnico ya
+    la había terminado sin señal. Si la nueva agrega un dato obligatorio, el
+    «completar» que llega después se rechazaba con el técnico ya fuera de la
+    casa (revisión independiente; el usuario: «arreglalo»).
+
+    La app no deja finalizar si falta algo DEL FORMULARIO QUE TIENE. Entonces,
+    si lo guardado cumple una versión por la que la orden pasó (la bitácora
+    guarda cada `plantilla_actualizada` con su `de`), se terminó con esa: se
+    acepta. Si no cumple ninguna, se devuelve lo que falta en la vigente.
+    """
+    errores = verificar_checklist_completo(orden)
+    if not errores:
+        return []
+    from campo.models import EventoTrabajo, WorkTypeVersion
+
+    recorridas = {(e.datos or {}).get("de") for e in
+                  EventoTrabajo.objects.filter(orden=orden, tipo="plantilla_actualizada")}
+    recorridas.discard(None)
+    if not recorridas:
+        return errores
+    for v in (WorkTypeVersion.objects
+              .filter(work_type_id=orden.tipo_trabajo_version.work_type_id, version__in=recorridas)
+              .order_by("-version")):
+        if not verificar_checklist_completo(orden, esquema=v.esquema or {}):
+            return []
+    return errores
+
+
+def verificar_checklist_completo(orden, esquema: dict | None = None) -> list[dict]:
     """
     Comprueba que todos los campos requeridos y todas las evidencias obligatorias
     estén presentes y válidas antes de permitir completar_campo.
+
+    `esquema` (04/12/2026): para mirar contra otra versión que la de la orden.
+    Ver `verificar_checklist_de_la_orden`.
     """
-    esquema = orden.tipo_trabajo_version.esquema
+    if esquema is None:
+        esquema = orden.tipo_trabajo_version.esquema
     errores = []
 
     # 1. Verificar campos requeridos

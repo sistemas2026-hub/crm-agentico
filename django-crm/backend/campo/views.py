@@ -51,7 +51,7 @@ from campo.services.transiciones import (
     completar_campo,
     ejecutar_accion_operativa,
 )
-from campo.services.validador import validar_campos_tecnicos, verificar_checklist_completo
+from campo.services.validador import validar_campos_tecnicos
 from campo import tasks as tareas_de_campo
 
 logger = logging.getLogger(__name__)
@@ -887,6 +887,16 @@ class GuardarDatosTrabajoView(APIView):
             from campo import puntos_de_tv
             de_la_plantilla, del_cobro = puntos_de_tv.separar(nuevos_valores)
             valores_limpios, errores = validar_campos_tecnicos(esquema, de_la_plantilla)
+            #  LO VÁLIDO EN UNA VERSIÓN ANTERIOR SE ACEPTA (04/12/2026): la orden
+            #  pudo pasar a la versión nueva con respuestas del formulario viejo
+            #  sin subir en el teléfono. Rechazarlas trababa el lote para siempre.
+            if errores:
+                from campo.services.validador import rescatar_de_versiones_anteriores
+                rescatados = rescatar_de_versiones_anteriores(
+                    orden_fresca.tipo_trabajo_version,
+                    {k: de_la_plantilla[k] for k in errores if k in de_la_plantilla})
+                valores_limpios.update(rescatados)
+                errores = {k: v for k, v in errores.items() if k not in rescatados}
             if del_cobro:
                 try:
                     valores_limpios.update(puntos_de_tv.validar_cobro(
@@ -978,6 +988,15 @@ class EvidenciasTrabajoView(APIView):
             esquema = orden.tipo_trabajo_version.esquema
             requisitos_validos = {e["id"] for e in esquema.get("evidencias", [])}
             donde = "la versión de esta orden"
+            #  UNA FOTO DE UN REQUISITO QUE EXISTÍA EN UNA VERSIÓN ANTERIOR se
+            #  registra (04/12/2026): la orden pudo pasar a la versión nueva con
+            #  la foto sin subir en el teléfono. Rechazarla la trababa para
+            #  siempre. El cierre solo exige los requisitos de la vigente.
+            if requisito_id not in requisitos_validos:
+                from campo.services.validador import versiones_anteriores
+                for anterior in versiones_anteriores(orden.tipo_trabajo_version):
+                    requisitos_validos |= {e.get("id") for e in (anterior.esquema or {})
+                                           .get("evidencias", []) if isinstance(e, dict)}
 
         if requisito_id not in requisitos_validos:
             return Response(
@@ -1444,8 +1463,10 @@ class CompletarTrabajoView(APIView):
     def post(self, request, pk):
         orden = _obtener_orden_o_404(request, pk)
 
-        # 1. Comprobar checklist determinista duro
-        errores = verificar_checklist_completo(orden)
+        # 1. Comprobar checklist determinista duro. Contra la versión de la
+        #    orden o una por la que pasó: ver `verificar_checklist_de_la_orden`.
+        from campo.services.validador import verificar_checklist_de_la_orden
+        errores = verificar_checklist_de_la_orden(orden)
         if errores:
             return Response(
                 {

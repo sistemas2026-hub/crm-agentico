@@ -261,13 +261,14 @@ class PublicarPlantillaView(APIView):
         except P.ErrorPlantilla as e:
             return _error(e)
         tipo.refresh_from_db()
-        #  LAS QUE NADIE EMPEZÓ PASAN SOLAS (04/12/2026, el usuario: «que las
-        #  actualizaciones abarquen todas las órdenes actuales y nuevas»). Las
-        #  empezadas conservan su versión, y se dice cuántas son.
-        movidas, borradas = 0, []
-        if cambio:
-            from campo.management.commands.repuntar_plantilla import al_publicar
-            movidas, borradas = al_publicar(tipo)
+        #  LAS ABIERTAS QUE EL TÉCNICO NO TERMINÓ PASAN A LA VIGENTE (04/12/2026,
+        #  el usuario: «que se aplique en todas las órdenes que la tengan
+        #  cargada»). Las terminadas conservan la suya, y se dice cuántas son.
+        #  SIEMPRE, no solo si hubo versión nueva: si una publicación falló a
+        #  mitad, guardar otra vez termina de mover (revisión, medido). Es
+        #  idempotente: saltea las que ya están en la vigente.
+        from campo.management.commands.repuntar_plantilla import al_publicar
+        movidas, borradas = al_publicar(tipo)
         vigente = P.ultima_publicada(tipo)
         en_otra = (OrdenTrabajo.objects
                    .filter(tipo_trabajo_version__work_type=tipo)
