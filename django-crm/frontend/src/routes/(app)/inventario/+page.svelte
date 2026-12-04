@@ -129,7 +129,8 @@
     'traslado',
     'reservas',
     'conteo',
-    'compras'
+    'compras',
+    'ubicaciones'
   ]);
 
   /** @param {string} ver */
@@ -337,7 +338,7 @@
         {:else if pestana === 'materiales'}
           <Materiales catalogo={data.catalogo} {form} />
         {:else if pestana === 'ubicaciones'}
-          <Ubicaciones ubicaciones={data.ubicaciones} {form} />
+          <Ubicaciones ubicaciones={data.ubicaciones} {existencias} {form} />
         {/if}
       </div>
     </div>

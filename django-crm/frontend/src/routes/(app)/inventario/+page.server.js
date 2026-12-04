@@ -39,6 +39,7 @@ import {
   leerMateriales,
   crearMaterial,
   editarMaterial,
+  editarUbicacion,
   subirImagenMaterial,
   quitarImagenMaterial,
 } from '$lib/server/v2/inventario.js';
@@ -612,6 +613,30 @@ export const actions = {
       return { hecho: `${que} ${r?.nombre} quedó dada de alta.` };
     } catch (e) {
       return fail(409, { error: mensajeDe(e) });
+    }
+  },
+
+  // Corregir o dar de baja una bodega o vehículo (04/12/2026). Un solo
+  // formulario: `baja=1` es el botón de dar de baja; si no, se guardan el
+  // nombre y las notas. El backend se niega a dar de baja una con material.
+  editarUbicacion: async ({ request, cookies }) => {
+    const f = await request.formData();
+    const id = String(f.get('id') ?? '').trim();
+    const baja = String(f.get('baja') ?? '') === '1';
+    try {
+      const r = baja
+        ? await editarUbicacion({ cookies }, id, { activa: false })
+        : await editarUbicacion({ cookies }, id, {
+            nombre: String(f.get('nombre') ?? '').trim(),
+            notas: String(f.get('notas') ?? '').trim()
+          });
+      return {
+        hecho: baja
+          ? `${r?.nombre} quedó dada de baja: ya no aparece para operar. Sus movimientos siguen en el libro.`
+          : `${r?.nombre} quedó guardada.`
+      };
+    } catch (e) {
+      return fail(409, { error: mensajeDe(e), ubicacionConError: id });
     }
   },
 

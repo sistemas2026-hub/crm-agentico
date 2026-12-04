@@ -523,3 +523,13 @@ export async function leerFichaMaterial(ctx, id) {
     return { ficha: null, error: true };
   }
 }
+
+/**
+ * Corregir nombre o notas de una bodega o vehículo, o darla de baja (04/12).
+ * El backend solo deja dar de baja una ubicación vacía (409 con el motivo).
+ * @param {{cookies: any}} ctx @param {string} id
+ * @param {{nombre?: string, notas?: string, activa?: boolean}} cuerpo
+ */
+export async function editarUbicacion(ctx, id, cuerpo) {
+  return apiRequest(`/campo/inventario/ubicaciones/${id}/`, { method: 'PATCH', body: cuerpo }, ctx);
+}

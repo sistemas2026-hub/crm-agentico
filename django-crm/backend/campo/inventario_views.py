@@ -149,6 +149,7 @@ class UbicacionesView(APIView):
                 "id": str(u.id),
                 "tipo": u.tipo,
                 "nombre": u.nombre,
+                "notas": u.notas,
                 "profile": str(u.profile_id) if u.profile_id else None,
             })
         return Response({"ubicaciones": filas})
@@ -171,6 +172,83 @@ class UbicacionesView(APIView):
         u = UbicacionInventario.objects.create(org=org, tipo=tipo, nombre=nombre)
         return Response({"id": str(u.id), "tipo": u.tipo, "nombre": u.nombre},
                         status=status.HTTP_201_CREATED)
+
+
+def _por_que_no_se_da_de_baja(u) -> str:
+    """Lo que impide sacar una ubicacion de la operacion, o "" si nada.
+
+    Una ubicacion dada de baja desaparece de Existencias, de los desplegables
+    y del conteo (todas leen `activa=True`). Si todavia tiene material, ese
+    material deja de verse sin haberse movido: el libro diria que esta y la
+    pantalla que no. Por eso primero se vacia --trasladando o contando--.
+    """
+    from campo.inventario_operacion import ConteoFisico, ReservaDeMaterial
+
+    con_saldo = [m for m, n in inv.saldos_de(u).items() if n != 0]
+    if con_saldo:
+        n = len(con_saldo)
+        return (f"Todavia tiene {n} {'material' if n == 1 else 'materiales'} con "
+                "existencia. Trasladalos o contalos en cero antes de darla de baja.")
+    if UbicacionDeActivo.objects.filter(ubicacion=u).exists():
+        return "Todavia hay equipos con serie ubicados aca."
+    if ReservaDeMaterial.objects.filter(ubicacion=u, resuelta_en__isnull=True).exists():
+        return "Tiene material apartado: liberalo antes de darla de baja."
+    if ConteoFisico.objects.filter(ubicacion=u, estado=ConteoFisico.BORRADOR).exists():
+        return "Tiene un conteo abierto: cerralo o descartalo antes."
+    return ""
+
+
+class UbicacionView(APIView):
+    """``PATCH /api/campo/inventario/ubicaciones/<id>/`` (04/12/2026)
+
+    Corregir el nombre o las notas de una bodega o vehiculo, o darla de baja.
+    Antes no habia forma: una ubicacion cargada por error («XXX48») quedaba
+    para siempre en todos los desplegables.
+
+    NO HAY DELETE, por lo mismo que con los materiales: los movimientos la
+    referencian. La baja la saca de la operacion y la deja en el libro, y solo
+    se permite VACIA (`_por_que_no_se_da_de_baja`). La custodia de un tecnico
+    no se toca aca: su nombre sale de la persona y nace y vive con ella.
+    """
+
+    permission_classes = [IsCampoAuthenticated]
+
+    def patch(self, request, pk):
+        _exigir_inventario(request)
+        org = request.profile.org
+        u = UbicacionInventario.objects.filter(org=org, id=pk).first()
+        if u is None:
+            raise Http404("No hay ninguna ubicacion con ese id en esta empresa.")
+        if u.tipo == UbicacionInventario.TECNICO:
+            return Response(
+                {"detail": "La custodia de un tecnico no se edita: nace y vive con la persona."},
+                status=status.HTTP_400_BAD_REQUEST)
+
+        cambios = []
+        if "nombre" in request.data:
+            nombre = (request.data.get("nombre") or "").strip()
+            if not nombre:
+                return Response({"detail": "El nombre no puede quedar vacio."},
+                                status=status.HTTP_400_BAD_REQUEST)
+            u.nombre = nombre[:120]
+            cambios.append("nombre")
+        if "notas" in request.data:
+            u.notas = (request.data.get("notas") or "").strip()
+            cambios.append("notas")
+        if "activa" in request.data:
+            activa = request.data.get("activa") in (True, "true", "1", 1)
+            if not activa and u.activa:
+                motivo = _por_que_no_se_da_de_baja(u)
+                if motivo:
+                    # 409: el pedido esta bien escrito; lo que no lo permite es
+                    # el estado del inventario.
+                    return Response({"detail": motivo}, status=status.HTTP_409_CONFLICT)
+            u.activa = activa
+            cambios.append("activa")
+        if cambios:
+            u.save()
+        return Response({"id": str(u.id), "tipo": u.tipo, "nombre": u.nombre,
+                         "notas": u.notas, "activa": u.activa})
 
 
 class SeriesDisponiblesView(APIView):

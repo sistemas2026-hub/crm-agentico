@@ -444,3 +444,50 @@ def test_la_ficha_corta_en_el_limite_pero_cuenta_todo(admin_client, org_a, bodeg
 
 def test_la_ficha_de_un_material_de_otra_empresa_no_existe(org_b_client, conector):
     assert org_b_client.get(_ficha(conector)).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Corregir o dar de baja una ubicacion (04/12)
+# ---------------------------------------------------------------------------
+
+def _ubic(u):
+    return f"/api/campo/inventario/ubicaciones/{u.id}/"
+
+
+def test_una_ubicacion_se_renombra_y_lleva_notas(admin_client, bodega):
+    r = admin_client.patch(_ubic(bodega), {"nombre": "Bodega Centro", "notas": "Zona inventada"}, format="json")
+    assert r.status_code == 200, r.content
+    bodega.refresh_from_db()
+    assert (bodega.nombre, bodega.notas) == ("Bodega Centro", "Zona inventada")
+    assert admin_client.patch(_ubic(bodega), {"nombre": "  "}, format="json").status_code == 400
+
+
+def test_una_ubicacion_con_material_no_se_da_de_baja(admin_client, org_a, bodega, conector):
+    inv.registrar_entrada(org=org_a, material=conector, cantidad=3, ubicacion_destino=bodega)
+    r = admin_client.patch(_ubic(bodega), {"activa": False}, format="json")
+    assert r.status_code == 409
+    assert "1 material" in r.json()["detail"]
+    bodega.refresh_from_db()
+    assert bodega.activa is True
+
+
+def test_una_ubicacion_vacia_se_da_de_baja_y_sale_de_las_listas(admin_client, org_a):
+    vacia = UbicacionInventario.objects.create(
+        org=org_a, tipo=UbicacionInventario.VEHICULO, nombre="XXX-INVENTADA")
+    r = admin_client.patch(_ubic(vacia), {"activa": False}, format="json")
+    assert r.status_code == 200, r.content
+    nombres = [u["nombre"] for u in admin_client.get(UBICACIONES).json()["ubicaciones"]]
+    assert "XXX-INVENTADA" not in nombres
+
+
+def test_la_custodia_de_un_tecnico_no_se_edita(admin_client, org_a, user_profile):
+    custodia = inv.ubicacion_de_tecnico(user_profile, org_a)
+    assert admin_client.patch(_ubic(custodia), {"nombre": "Otra"}, format="json").status_code == 400
+
+
+def test_un_tecnico_raso_no_edita_ubicaciones(user_client, bodega):
+    assert user_client.patch(_ubic(bodega), {"nombre": "X"}, format="json").status_code == 403
+
+
+def test_otra_empresa_no_ve_la_ubicacion(org_b_client, bodega):
+    assert org_b_client.patch(_ubic(bodega), {"nombre": "X"}, format="json").status_code == 404
