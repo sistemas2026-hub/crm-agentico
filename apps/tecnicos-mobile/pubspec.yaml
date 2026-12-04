@@ -75,6 +75,10 @@ dependencies:
   mobile_scanner: ^7.4.2
   package_info_plus: ^10.2.2
   webview_flutter: ^4.14.1
+  #  LA FOTO COTEJA LO ESCRITO (04/12/2026): lee el texto de la cédula, el
+  #  recibo y el precinto EN EL TELÉFONO, sin red y sin mandar la imagen a
+  #  nadie. Ver `core/cotejo/texto_de_las_fotos.dart`.
+  google_mlkit_text_recognition: ^1.0.3
 
 dev_dependencies:
   flutter_test:
