@@ -326,3 +326,11 @@
 .inv .text-table-header { font-size: 0.75rem; line-height: 1rem; letter-spacing: 0.035em; font-weight: 600; }
 .inv .text-tertiary { color: var(--inv-tertiary); }
 .inv .text-tertiary-container { color: var(--inv-tertiary-container); }
+
+/* Barra de pestañas agrupada (03/12). Los grupos envuelven enteros; la raya
+   entre grupos los separa sin un rótulo más. El catálogo se empuja a la
+   derecha porque se toca casi nunca. */
+.inv .barra { row-gap: 0.5rem; column-gap: 0.25rem; }
+.inv .barra .con-raya { border-left: 1px solid var(--inv-surface-container); padding-left: 0.25rem; }
+.inv .barra .derecha { margin-left: auto; }
+.inv .barra .pestana:focus-visible { outline: 2px solid var(--inv-primary); outline-offset: -2px; border-radius: 0.25rem; }

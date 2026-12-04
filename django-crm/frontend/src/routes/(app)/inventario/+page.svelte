@@ -67,27 +67,54 @@
   let pestana = $derived(data.ver ?? 'existencias');
   let ubicacionElegida = $derived(data.ubicacionElegida ?? '');
 
-  /** Las diez pestañas del diseño, en su orden. */
-  const PESTANAS = [
-    { id: 'existencias', texto: 'Existencias' },
-    { id: 'entrada', texto: 'Registrar entrada' },
-    { id: 'despacho', texto: 'Despachar' },
-    { id: 'devolucion', texto: 'Recibir devolución' },
-    { id: 'traslado', texto: 'Trasladar' },
-    { id: 'reservas', texto: 'Reservas' },
-    { id: 'conteo', texto: 'Conteo físico' },
-    { id: 'compras', texto: 'Compras y valor' },
-    { id: 'reportes', texto: 'Reportes' },
-    { id: 'serie', texto: 'Buscar aparato' },
-    // El maestro del catálogo, al final: contesta «qué cosas maneja esta
-    // empresa», que es otra pregunta que las nueve de arriba y se toca mucho
-    // menos. Ponerla primero correría de lugar el trabajo de todos los días.
-    { id: 'materiales', texto: 'Materiales' },
-    // DONDE puede estar el material, al lado del QUE maneja la empresa: las
-    // dos son maestros y las dos se tocan casi nunca. Faltaba, y sin una
-    // bodega «Registrar entrada» no tiene destino -- el modulo quedaba
-    // trabado antes de empezar, con el endpoint ya construido.
-    { id: 'ubicaciones', texto: 'Ubicaciones' }
+  /**
+   * Las doce pestañas, AGRUPADAS POR LO QUE LA PERSONA VIENE A HACER (03/12).
+   *
+   * Sueltas, doce pestañas no entraban en una fila y envolvían a dos: la
+   * segunda fila no se leía como pestañas y nada decía que «Trasladar» y
+   * «Despachar» son lo mismo (mover material) ni que «Materiales» es otra
+   * cosa (el catálogo). Con cuatro grupos rotulados entran en una fila con
+   * menos relleno y cada una se encuentra por su grupo.
+   *
+   * El catálogo va al final y empujado a la derecha: contesta «qué cosas
+   * maneja la empresa y dónde pueden estar», se toca casi nunca y ponerlo
+   * primero correría de lugar el trabajo de todos los días. Sin una bodega
+   * cargada en Ubicaciones, «Registrar entrada» no tiene destino.
+   */
+  const GRUPOS = [
+    {
+      titulo: 'Consultar',
+      pestanas: [
+        { id: 'existencias', texto: 'Existencias' },
+        { id: 'reservas', texto: 'Reservas' },
+        { id: 'serie', texto: 'Buscar aparato' }
+      ]
+    },
+    {
+      titulo: 'Mover material',
+      pestanas: [
+        { id: 'entrada', texto: 'Entrada' },
+        { id: 'despacho', texto: 'Despacho' },
+        { id: 'devolucion', texto: 'Devolución' },
+        { id: 'traslado', texto: 'Traslado' }
+      ]
+    },
+    {
+      titulo: 'Controlar',
+      pestanas: [
+        { id: 'conteo', texto: 'Conteo físico' },
+        { id: 'compras', texto: 'Compras y valor' },
+        { id: 'reportes', texto: 'Reportes' }
+      ]
+    },
+    {
+      titulo: 'Catálogo',
+      aLaDerecha: true,
+      pestanas: [
+        { id: 'materiales', texto: 'Materiales' },
+        { id: 'ubicaciones', texto: 'Ubicaciones' }
+      ]
+    }
   ];
 
   /**
@@ -153,29 +180,34 @@
         compartir y el servidor carga solo lo de esa sección.
       -->
       <!--
-        LAS PESTAÑAS ENVUELVEN EN VEZ DE DESPLAZARSE.
+        NADA DE SCROLL HORIZONTAL: el shell se lleva 222px y con `overflow-x`
+        la última pestaña quedaba cortada con una barra gris dentro de la
+        página. Los grupos envuelven enteros en pantallas angostas (cada uno
+        con su rótulo), nunca una pestaña suelta en otra fila.
 
-        El diseño de Stitch usa `overflow-x-auto` y funciona en su lienzo de
-        1280px, que no tiene barra lateral. Acá el shell de la app se lleva 222px,
-        así que las diez no entran: medido, el nav pide 1227px y dispone de 1186.
-        Con scroll horizontal, «Buscar aparato» queda cortada y aparece una barra
-        gris dentro de la página. Envolviendo a dos filas se ven las diez, que es
-        lo que la barra de pestañas existe para hacer.
+        La pestaña activa NO cambia de tipografía (antes pasaba a headline y
+        las de al lado saltaban de lugar al cambiar): solo color y raya.
       -->
-      <nav class="flex flex-wrap items-center gap-gutter">
-        {#each PESTANAS as p (p.id)}
-          {#if p.id === pestana}
-            <a
-              href={enlace(p.id)}
-              aria-current="page"
-              class="h-10 px-space-md inline-flex items-center transition-colors text-primary font-headline-sm border-b-2 border-primary bg-surface-container-lowest"
-            >{p.texto}</a>
-          {:else}
-            <a
-              href={enlace(p.id)}
-              class="h-10 px-space-md inline-flex items-center text-on-surface-variant hover:text-on-surface font-body-md text-body-md transition-colors"
-            >{p.texto}</a>
-          {/if}
+      <nav aria-label="Secciones de inventario" class="barra flex flex-wrap items-end border-b border-surface-container">
+        {#each GRUPOS as g, i (g.titulo)}
+          <div
+            role="group"
+            aria-labelledby="grupo-{i}"
+            class="grupo flex flex-col {i > 0 ? 'con-raya' : ''} {g.aLaDerecha ? 'derecha' : ''}"
+          >
+            <span id="grupo-{i}" class="px-space-sm font-table-header text-table-header uppercase text-outline">{g.titulo}</span>
+            <div class="flex flex-wrap">
+              {#each g.pestanas as p (p.id)}
+                <a
+                  href={enlace(p.id)}
+                  aria-current={p.id === pestana ? 'page' : undefined}
+                  class="pestana h-10 px-space-sm inline-flex items-center whitespace-nowrap font-body-md text-body-md transition-colors border-b-2 -mb-px {p.id === pestana
+                    ? 'text-primary border-primary'
+                    : 'text-on-surface-variant hover:text-on-surface border-transparent'}"
+                >{p.texto}</a>
+              {/each}
+            </div>
+          </div>
         {/each}
       </nav>
 

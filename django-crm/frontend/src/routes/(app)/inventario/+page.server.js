@@ -43,7 +43,7 @@ import {
   quitarImagenMaterial,
 } from '$lib/server/v2/inventario.js';
 
-/** Las pestañas de la pantalla (las mismas que PESTANAS en +page.svelte).
+/** Las pestañas de la pantalla (las mismas que GRUPOS en +page.svelte).
  *  Sin `export`: un +page.server.js no puede exportar otros nombres. */
 const PESTANAS_VALIDAS = new Set([
   'existencias', 'entrada', 'despacho', 'devolucion', 'traslado', 'reservas',
