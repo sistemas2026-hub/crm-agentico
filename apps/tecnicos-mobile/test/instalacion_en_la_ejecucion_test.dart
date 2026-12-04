@@ -269,6 +269,38 @@ void main() {
     expect(find.textContaining('tomala de nuevo'), findsOneWidget);
   });
 
+  //  EL USUARIO, EN CAMPO (04/12/2026): «donde dice quién pidió sale el nombre
+  //  de Mario, y Mario es el cliente con que se crean los tickets de prueba».
+  //  La orden de una instalación se abre sobre un cliente DE PASO: quien pidió
+  //  el servicio es el de la solicitud, el mismo que lee el contrato.
+  testWidgets('«Quien pidió el servicio» nombra al de la solicitud, nunca al cliente de la orden',
+      (WidgetTester t) async {
+    _pantallaAlta(t);
+    await t.pumpWidget(_app(_conBotonesPorPaso(), api: const _ContratoFalso(<String, dynamic>{
+      'contrato': null,
+      'borrador': <String, dynamic>{
+        'cliente': <String, dynamic>{'nombre': 'Laura', 'apellido': 'Gómez'},
+      },
+    })));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel(RegExp(r'^Paso 2(, completo)?$')));
+    await t.pumpAndSettle();
+    final Finder opcion = find.ancestor(of: find.text('Quien pidió el servicio'), matching: find.byType(Row)).first;
+    expect(find.descendant(of: opcion, matching: find.text('Laura Gómez')), findsOneWidget);
+    expect(find.descendant(of: opcion, matching: find.text('Carlos Gómez Rincón')), findsNothing,
+        reason: 'el nombre de la orden es el del cliente de paso');
+  });
+
+  testWidgets('sin el contrato del servidor (sin señal), «Quien pidió» va sin nombre', (WidgetTester t) async {
+    _pantallaAlta(t);
+    await t.pumpWidget(_app(_conBotonesPorPaso()));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel(RegExp(r'^Paso 2(, completo)?$')));
+    await t.pumpAndSettle();
+    final Finder opcion = find.ancestor(of: find.text('Quien pidió el servicio'), matching: find.byType(Row)).first;
+    expect(find.descendant(of: opcion, matching: find.text('Carlos Gómez Rincón')), findsNothing);
+  });
+
   testWidgets('el titular elegido antes se lee al abrir la orden', (WidgetTester t) async {
     _pantallaAlta(t);
     final FuenteDeEjecucionFalsa f = _conBotonesPorPaso()..titularOtraPersona['ot-1'] = true;

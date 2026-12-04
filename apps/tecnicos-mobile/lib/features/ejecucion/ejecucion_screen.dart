@@ -181,6 +181,8 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
   bool _titularOtraPersona = false;
   //  Se eligió «Otra persona» con la foto de la cédula ya tomada.
   bool _cedulaAnteriorAlTitular = false;
+  //  El nombre de quien pidió el servicio, del borrador del contrato.
+  String _quienPidio = '';
   Map<String, dynamic> _valoresFormulario = {};
   List<Map<String, dynamic>> _evidenciasCapturadas = [];
 
@@ -487,6 +489,21 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
       final bool otra = await _fuente.titularEsOtraPersona(
           orgId: _orgId!, profileId: _profileId!, ordenId: widget.ordenId);
       if (mounted) setState(() => _titularOtraPersona = otra);
+    } catch (_) {}
+    //  QUIÉN PIDIÓ EL SERVICIO (04/12/2026). El usuario, en campo: «sale el
+    //  nombre de Mario, y Mario es el cliente con que se crean los tickets de
+    //  prueba». La orden de una instalación se abre sobre un cliente DE PASO:
+    //  quien pidió es el de la solicitud, el mismo que lee el contrato. Sin
+    //  señal no hay nombre, y eso es mejor que uno equivocado.
+    try {
+      final RespuestaDelServidor r = await widget.apiDelContrato.leer(widget.ordenId);
+      final dynamic cliente = (r.cuerpo?['borrador'] as Map?)?['cliente'];
+      if (r.error != null || cliente is! Map) return;
+      final String nombre = <String>[
+        for (final String c in <String>['nombre', 'apellido'])
+          if ((cliente[c] ?? '').toString().trim().isNotEmpty) cliente[c].toString().trim(),
+      ].join(' ');
+      if (mounted && nombre.isNotEmpty) setState(() => _quienPidio = nombre);
     } catch (_) {}
   }
 
@@ -2159,7 +2176,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
         //  cédula que se fotografía sea la de quien firma.
         if (_llevaElTitular(pasos, actual))
           _TitularDelContrato(
-            cliente: (_orden?['cliente_nombre'] ?? '').toString(),
+            cliente: _quienPidio,
             otraPersona: _titularOtraPersona,
             cedulaYaTomada: _cedulaAnteriorAlTitular,
             alElegir: _elegirTitular,
