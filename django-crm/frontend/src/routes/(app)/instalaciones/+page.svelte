@@ -382,7 +382,15 @@
               {#each r.puntos ?? [] as pt (pt.clave)}
                 <li class:mal={pt.ok === false} class:duda={pt.ok === null}>
                   <span class="marca" aria-hidden="true">{MARCA[String(pt.ok)]}</span>
-                  <span>{pt.texto}</span>
+                  <span>
+                    {pt.texto}
+                    <!-- UNA FOTO POR RENGLÓN (04/12/2026, el usuario: «análisis de foto por separado»). -->
+                    {#if (pt.detalles ?? []).length}
+                      <ul class="detalles">
+                        {#each pt.detalles as d, i (i)}<li><b>{d.titulo}</b> — {d.texto}</li>{/each}
+                      </ul>
+                    {/if}
+                  </span>
                 </li>
               {/each}
             </ul>
@@ -868,6 +876,8 @@
   .puntos .marca { width: 1.1em; flex: none; font-weight: 700; color: var(--v2-moss); }
   .puntos li.mal .marca, .puntos li.mal { color: var(--v2-rust); }
   .puntos li.duda .marca { color: var(--v2-clay); }
+  .puntos .detalles { list-style: disc; margin: 4px 0 2px; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+  .puntos .detalles li { display: list-item; color: var(--v2-ink); }
   .fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
   .fotos figure { margin: 0; display: flex; flex-direction: column; gap: 3px; }
   .fotos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; border: 1px solid var(--v2-line); }

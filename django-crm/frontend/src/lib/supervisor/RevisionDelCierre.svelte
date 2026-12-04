@@ -238,7 +238,11 @@
     {/if}
     <ul class="rc-puntos">
       {#each r.puntos as p (p.clave)}
-        <li class="rc-punto-{String(p.ok)}"><span aria-hidden="true">{marca[String(p.ok)]}</span> {p.texto}</li>
+        <li class="rc-punto-{String(p.ok)}"><span aria-hidden="true">{marca[String(p.ok)]}</span> {p.texto}
+          <!-- Una foto por renglón (04/12/2026). -->
+          {#if (p.detalles ?? []).length}
+            <ul class="rc-detalles">{#each p.detalles as d, i (i)}<li><b>{d.titulo}</b> — {d.texto}</li>{/each}</ul>
+          {/if}</li>
       {/each}
     </ul>
 
@@ -509,6 +513,7 @@
   }
   .rc-no-pudo { margin: 0; font-size: 12px; color: #8a5300; overflow-wrap: anywhere; }
   .rc-puntos { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 12px; }
+  .rc-detalles { list-style: disc; margin: 3px 0 2px; padding-left: 18px; display: grid; gap: 2px; color: var(--snoc-texto, inherit); font-weight: 400; }
   .rc-fotos summary { cursor: pointer; }
   .rc-fotos ul { list-style: none; margin: var(--snoc-xs) 0 0; padding: 0; display: grid; gap: var(--snoc-xs); }
   .rc-foto {

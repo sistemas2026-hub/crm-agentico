@@ -44,7 +44,11 @@
       <p><strong>Lo que revisó el Supervisor:</strong> {orden.revision.texto}</p>
       <ul>
         {#each orden.revision.puntos ?? [] as p (p.clave)}
-          <li class="oc-punto-{String(p.ok)}"><span aria-hidden="true">{marca[String(p.ok)]}</span> {p.texto}</li>
+          <li class="oc-punto-{String(p.ok)}"><span aria-hidden="true">{marca[String(p.ok)]}</span> {p.texto}
+            <!-- Una foto por renglón (04/12/2026). -->
+            {#if (p.detalles ?? []).length}
+              <ul style="list-style:disc; margin:3px 0 2px; padding-left:18px;">{#each p.detalles as d, i (i)}<li><b>{d.titulo}</b> — {d.texto}</li>{/each}</ul>
+            {/if}</li>
         {/each}
       </ul>
     </div>

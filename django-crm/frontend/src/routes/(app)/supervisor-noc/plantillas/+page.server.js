@@ -213,11 +213,17 @@ export const actions = {
         //  cambios" a quien acaba de cargar asuntos sería falso. Y al revés:
         //  decir "guardados" cuando no viajó ninguno también.
         const deLaPlantilla = ['nombre', 'labor', 'asuntos', 'plazo_dias'].some((k) => f.has(k));
+        //  Guardar sin cambios igual termina de mover las órdenes que quedaron
+        //  atrás (04/12/2026): si pasaron, se dice.
+        const movidas = Number(r.ordenes_movidas ?? 0);
+        const pasaron = movidas === 1
+          ? ` 1 orden abierta pasó a la versión ${r.version}.`
+          : movidas > 1 ? ` ${movidas} órdenes abiertas pasaron a la versión ${r.version}.` : '';
         return {
-          hecho: deLaPlantilla
+          hecho: (deLaPlantilla
             ? 'Guardados nombre, labor, asuntos y plazo. El formulario del técnico no cambió: ' +
               'sigue la misma versión.'
-            : 'No había cambios en el formulario: sigue la misma versión.'
+            : 'No había cambios en el formulario: sigue la misma versión.') + pasaron
         };
       }
       //  LAS QUE NADIE EMPEZÓ PASAN SOLAS (04/12/2026, el usuario: «que las

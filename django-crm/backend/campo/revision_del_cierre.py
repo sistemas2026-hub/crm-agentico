@@ -570,7 +570,8 @@ def guardar_foto(orden, revision, profile=None) -> None:
     EventoTrabajo.objects.create(
         org=orden.org, orden=orden, tipo=FOTO, profile=profile,
         datos={"veredicto": revision["veredicto"], "texto": revision["texto"],
-               "puntos": [{"clave": p["clave"], "ok": p["ok"], "texto": p["texto"]}
+               "puntos": [{"clave": p["clave"], "ok": p["ok"], "texto": p["texto"],
+                           **({"detalles": p["detalles"]} if p.get("detalles") else {})}
                           for p in revision["puntos"]],
                "solucion": revision.get("solucion", "")})
 
@@ -763,13 +764,17 @@ def _origen(orden):
                 continue
             miradas += 1
             if leido["duda"]:
-                dudas.append(f"{titulos[requisito]}: {leido['texto']}")
+                dudas.append({"titulo": titulos[requisito], "texto": leido["texto"]})
         if not miradas:
             return None
         if dudas:
+            #  UNA FOTO POR RENGLÓN (04/12/2026, el usuario: «que salga más
+            #  formateado, análisis de foto por separado»). Antes era un solo
+            #  párrafo con siete fotos pegadas por «;».
             return _punto("origen", None,
-                          "Revisá de dónde salieron las imágenes. "
-                          + "; ".join(dudas) + ".")
+                          "Revisá de dónde salió esta imagen:" if len(dudas) == 1 else
+                          f"Revisá de dónde salieron estas {len(dudas)} imágenes:",
+                          detalles=dudas)
         return _punto("origen", True,
                       ("La imagen elegida de la galería no levanta dudas"
                        if miradas == 1 else
@@ -1743,10 +1748,12 @@ def _reporte_y_material(orden, cierre):
     valida una persona, sin cierre todavia, no son una falta: se piden al
     finalizar, despues de aprobar (27/11/2026)."""
     if cierre is None and _cierre_despues_de_aprobar(orden):
-        return (_punto("reporte", None, "El reporte de cierre se manda al finalizar, después "
-                                        "de aprobar."),
-                _punto("material", None, "El material se registra al finalizar, después de "
-                                         "aprobar."))
+        #  NI SIQUIERA SE LISTAN (04/12/2026). Se mostraban con «?», como una
+        #  duda, y no lo son: es la verificación de la instalación ANTES de
+        #  aprobar. El usuario: «no deberían salir porque aún no se ha
+        #  cerrado». Sin efecto en el cierre: una instalación que valida una
+        #  persona el Supervisor no la cierra ni la devuelve.
+        return None, None
     return _reporte(cierre), _material(orden, cierre)
 
 

@@ -120,6 +120,14 @@ describe('publicar', () => {
     expect(r.hecho).toMatch(/No había cambios/);
   });
 
+  it('sin cambios, igual dice si pasaron órdenes que habían quedado atrás (04/12/2026)', async () => {
+    apiRequest.mockResolvedValue({ cambio: false, version: 10, ordenes_movidas: 2,
+      ordenes_en_otra_version: 0, respuestas_borradas: [] });
+    const r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
+    expect(r.hecho).toMatch(/No había cambios/);
+    expect(r.hecho).toContain('2 órdenes abiertas pasaron a la versión 10');
+  });
+
   it('el error llega como FRASE, no como el código', async () => {
     //  apiRequest pone el código en `message`; la frase vive en body.detalle.
     rechazar(httpError(400, {
