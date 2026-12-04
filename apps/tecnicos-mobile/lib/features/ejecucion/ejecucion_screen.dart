@@ -246,6 +246,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     _evidenciasCapturadas = datos.evidenciasCapturadas;
     if (_materialHabitual.isNotEmpty || _puntosDeTv != null) _cargarKit();
     _leerTextoDeFotos();
+    _marcarConElContrato();
 
     // Un controlador por campo, con lo que ya estaba respondido.
     //
@@ -469,6 +470,29 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
           context,
         ).showSnackBar(SnackBar(content: Text('Error al capturar foto: $e')));
       }
+    }
+  }
+
+  /// EL CONTRATO MARCA SOLO SU VERIFICACIÓN (04/12/2026). El usuario: «el
+  /// hecho se marque automático al llenar el contrato». Las verificaciones
+  /// que la plantilla declara `se_marca_con: contrato` quedan en «Hecho» si
+  /// la orden tiene contrato (firmado o confirmado, no anulado). Sin señal no
+  /// se puede saber: no se toca nada. Nunca DESMARCA: eso lo ve la oficina.
+  Future<void> _marcarConElContrato() async {
+    final List<String> ids = <String>[
+      for (final CampoDelFormulario c in _camposNormalizados)
+        if (c.esVerificacion && c.seMarcaCon == 'contrato' && c.valor?.toString() != 'Hecho') c.id,
+    ];
+    if (ids.isEmpty) return;
+    try {
+      final RespuestaDelServidor r = await widget.apiDelContrato.leer(widget.ordenId);
+      final dynamic contrato = r.cuerpo?['contrato'];
+      if (r.error != null || contrato is! Map || (contrato['estado'] ?? '') == 'anulado') return;
+      for (final String id in ids) {
+        await _onFieldChanged(id, 'Hecho');
+      }
+    } catch (_) {
+      //  Sin contrato legible no se marca: el dato sigue pidiéndose.
     }
   }
 
@@ -1866,6 +1890,13 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                           },
                         ),
                       ],
+                      //  «Comprobar conexión», en el paso que diga la plantilla
+                      //  (04/12/2026). Si no lo dice ningún paso, no sale.
+                      if (sale('conexion'))
+                        if (_conexion() case final Widget bloque) ...<Widget>[
+                          const SizedBox(height: AppSpacing.md),
+                          bloque,
+                        ],
                       const SizedBox(height: AppSpacing.lg),
                     ] else ...<Widget>[
                       // LOS DATOS DEL TRABAJO, CON SU NOMBRE. Antes empezaban
@@ -1908,10 +1939,14 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                     if (_vanLosBloquesDelFinal) ...<Widget>[
                       // COMPROBAR CONEXION, SIN SALIR DE LA INTERVENCION.
                       // Antes vivia solo en la ficha.
-                      if (_conexion() case final Widget bloque) ...<Widget>[
-                        bloque,
-                        const SizedBox(height: AppSpacing.lg),
-                      ],
+                      //  Si la plantilla ubica bloques por paso, la conexión
+                      //  va en el suyo (arriba) o no va (04/12/2026, el
+                      //  usuario: «lo de probar conexión quitarlo»).
+                      if (!botonesPorPaso)
+                        if (_conexion() case final Widget bloque) ...<Widget>[
+                          bloque,
+                          const SizedBox(height: AppSpacing.lg),
+                        ],
                       _bloqueDeMateriales(),
                     ],
                     if (_pasos.isEmpty) _evidencias(),
@@ -2717,10 +2752,13 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
   /// «Cierre de trabajo», que en una instalación ya no va.
   Widget _accesoAlContrato() {
     final String titulo = 'OT #${_orden?['numero'] ?? ''}';
-    void abrir() => Navigator.of(context).push(MaterialPageRoute<void>(
+    //  Al volver del contrato se mira si ya está: marca su verificación.
+    void abrir() => Navigator.of(context)
+        .push(MaterialPageRoute<void>(
           builder: (_) => ContratoScreen(
               ordenId: widget.ordenId, titulo: titulo, textoParaCotejar: _textoParaCotejar),
-        ));
+        ))
+        .then((_) => _marcarConElContrato());
     //  UNA TARJETA COMO LAS DEMÁS, NO UNA FRANJA (el usuario, 26/11/2026:
     //  «con diseño bien, que no se vea genérico»). El mismo fondo, borde y
     //  sombra de `DexterBloque`, y toda la tarjeta se toca: es un blanco
