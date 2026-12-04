@@ -15,7 +15,10 @@
 /// con uso real.
 library;
 
-enum EstadoDeCotejo { coincide, noCoincide, noSePudoLeer }
+/// `incompleto`: lo escrito todavía está a medias (un prefijo de lo que dice la
+/// foto, o más corto que el mínimo). No se dice NADA: avisar mientras alguien
+/// escribe es avisar de más (revisión final, 04/12/2026).
+enum EstadoDeCotejo { coincide, noCoincide, noSePudoLeer, incompleto }
 
 class ResultadoDeCotejo {
   const ResultadoDeCotejo(this.estado, {this.propuesta, this.faltan = const <String>[]});
@@ -47,10 +50,12 @@ const int digitosMinimosPrecinto = 3;
 /// En un número de cuatro dígitos, dos cambiados ya es la mitad: uno solo.
 const int diferenciasPrecinto = 1;
 
-/// La mitad de las palabras de la dirección escrita tiene que estar en el
-/// recibo. Bajo a propósito: un recibo trae varias direcciones (la de la
-/// empresa, la del pago) y el reconocimiento pierde palabras.
-const double umbralDireccion = 0.5;
+/// Tres de cada cuatro palabras de la dirección escrita tienen que estar en
+/// UNA línea del recibo (o en dos seguidas). Era la mitad contra el recibo
+/// entero, y la revisión final midió que así cinco direcciones distintas
+/// daban «coincide» con el mismo recibo: dos números sueltos de una fecha o
+/// un valor alcanzaban (04/12/2026).
+const double umbralDireccion = 0.75;
 
 /// Con menos palabras que esto, la foto no se leyó: no hay con qué comparar.
 const int palabrasMinimasDelRecibo = 5;
@@ -59,21 +64,36 @@ const int palabrasMinimasDelRecibo = 5;
 //  NÚMEROS
 // ---------------------------------------------------------------------------
 
-/// El documento o el precinto escrito contra la foto. Los dígitos de la foto
-/// separados por un punto, una coma o un espacio se juntan («1.098.765.432»),
-/// probando todas las uniones de grupos vecinos: así «1.098.765.432 12 05
-/// 1990» no se pega en un solo número. El cero de adelante cuenta.
+/// El documento o el precinto escrito contra la foto. El cero de adelante cuenta.
+///
+/// LO QUE CAMBIÓ LA REVISIÓN FINAL (04/12/2026), cada caso medido:
+///  * Un número con puntos o comas de miles es UNO: de «1.098.765.432» antes
+///    salían «1098765» y «765432», y la foto proponía un pedazo o daba
+///    «coincide» con una cédula a medias.
+///  * Una I, una l o una O pegadas a dígitos son 1 y 0: ML Kit las confunde, y
+///    el dígito perdido cortaba el número.
+///  * Una candidata que es lo escrito SIN un borde es la foto que perdió un
+///    carácter, no un error del técnico: no se propone (proponía quitarle el
+///    cero a «0514»).
+///  * Lo escrito a medias (prefijo de lo que dice la foto, o más corto que el
+///    mínimo) es `incompleto`: mientras alguien escribe no se avisa.
 ResultadoDeCotejo cotejarNumero(String escrito, String textoLeido,
     {required int minimoDeDigitos, required int maximoDeDiferencias}) {
   final String n = escrito.trim();
   if (n.isEmpty || !RegExp(r'^\d+$').hasMatch(n)) return ResultadoDeCotejo.noSePudo;
-  final Set<String> candidatos = _numerosDe(textoLeido, minimoDeDigitos);
+  final Set<String> candidatos = _numerosDe(_digitosLeidos(textoLeido), minimoDeDigitos);
   if (candidatos.contains(n)) return const ResultadoDeCotejo(EstadoDeCotejo.coincide);
+  if (n.length < minimoDeDigitos ||
+      candidatos.any((String c) => c.length > n.length && c.startsWith(n))) {
+    return const ResultadoDeCotejo(EstadoDeCotejo.incompleto);
+  }
 
   int mejor = maximoDeDiferencias + 1;
   final List<String> cerca = <String>[];
   for (final String c in candidatos) {
     if ((c.length - n.length).abs() > 1) continue;
+    //  La foto perdió un carácter de un borde: no se propone quitarlo.
+    if (c.length < n.length && (n.startsWith(c) || n.endsWith(c))) continue;
     final int d = _distancia(n, c);
     if (d < mejor) {
       mejor = d;
@@ -89,19 +109,32 @@ ResultadoDeCotejo cotejarNumero(String escrito, String textoLeido,
       propuesta: cerca.length == 1 ? cerca.single : null);
 }
 
-/// Cada unión de grupos de dígitos vecinos, de `minimo` dígitos o más.
+/// I, l y O pegadas a un dígito (o a un punto entre dígitos) son 1 y 0.
+String _digitosLeidos(String texto) => texto.replaceAllMapped(
+    RegExp(r'[OoIl](?=[.,]?\d)|(?<=\d[.,]?)[OoIl]'),
+    (Match m) => 'Oo'.contains(m.group(0)!) ? '0' : '1');
+
+/// Los números de la foto. Uno con puntos o comas es uno solo, entero. Los
+/// separados por UN espacio en grupos de tres («1 098 765 432») se juntan, y
+/// solo la secuencia entera: nunca un pedazo.
 Set<String> _numerosDe(String texto, int minimo) {
   final Set<String> salida = <String>{};
-  //  Una corrida: grupos de dígitos separados por UN punto, coma o espacio.
-  for (final RegExpMatch m in RegExp(r'\d+(?:[., ]\d+)*').allMatches(texto)) {
-    final List<String> grupos = RegExp(r'\d+').allMatches(m.group(0)!).map((x) => x.group(0)!).toList();
-    for (int i = 0; i < grupos.length; i++) {
-      final StringBuffer b = StringBuffer();
-      for (int j = i; j < grupos.length; j++) {
-        b.write(grupos[j]);
-        if (b.length >= minimo) salida.add(b.toString());
-      }
+  final List<RegExpMatch> trozos = RegExp(r'\d+(?:[.,]\d+)*').allMatches(texto).toList();
+  bool sigue(int j) =>
+      j > 0 &&
+      texto.substring(trozos[j - 1].end, trozos[j].start) == ' ' &&
+      RegExp(r'^\d{3}$').hasMatch(trozos[j].group(0)!) &&
+      !RegExp(r'[.,]').hasMatch(trozos[j - 1].group(0)!);
+  for (int i = 0; i < trozos.length; i++) {
+    if (sigue(i)) continue; //  es parte de la secuencia que empezó antes
+    int j = i;
+    while (j + 1 < trozos.length && sigue(j + 1)) {
+      j++;
     }
+    final String entero = <String>[
+      for (int k = i; k <= j; k++) trozos[k].group(0)!.replaceAll(RegExp(r'[.,]'), ''),
+    ].join();
+    if (entero.length >= minimo) salida.add(entero);
   }
   return salida;
 }
@@ -127,6 +160,9 @@ int _distancia(String a, String b) {
 /// Cada palabra del nombre y del apellido tiene que aparecer en la foto. No se
 /// propone corrección: leer un nombre por foto es menos confiable que leer
 /// números. Si no aparece NINGUNA, la foto no se leyó (o no es la cédula).
+/// Una palabra compuesta («Pérez-Gómez») está si están sus partes; una que es
+/// el comienzo de otra de la foto («PE» de «PEREZ») está a medias: mientras
+/// se escribe no se avisa (revisión final, 04/12/2026).
 ResultadoDeCotejo cotejarNombre(String nombre, String apellido, String textoLeido) {
   final List<String> escritas = '$nombre $apellido'
       .toUpperCase()
@@ -135,11 +171,21 @@ ResultadoDeCotejo cotejarNombre(String nombre, String apellido, String textoLeid
       .toList();
   if (escritas.isEmpty) return ResultadoDeCotejo.noSePudo;
   final Set<String> leidas = _palabras(textoLeido).toSet();
-  final List<String> faltan = <String>[
-    for (final String p in escritas)
-      if (!leidas.contains(_llano(p))) p,
-  ];
-  if (faltan.isEmpty) return const ResultadoDeCotejo(EstadoDeCotejo.coincide);
+  bool aMedias = false;
+  final List<String> faltan = <String>[];
+  for (final String p in escritas) {
+    final List<String> partes = _palabras(p);
+    if (partes.every(leidas.contains)) continue;
+    if (partes.every((String x) =>
+        leidas.contains(x) || leidas.any((String l) => l.length > x.length && l.startsWith(x)))) {
+      aMedias = true;
+      continue;
+    }
+    faltan.add(p);
+  }
+  if (faltan.isEmpty) {
+    return ResultadoDeCotejo(aMedias ? EstadoDeCotejo.incompleto : EstadoDeCotejo.coincide);
+  }
   if (faltan.length == escritas.length) return ResultadoDeCotejo.noSePudo;
   return ResultadoDeCotejo(EstadoDeCotejo.noCoincide, faltan: faltan);
 }
@@ -164,24 +210,54 @@ const Map<String, String> _abreviaturas = <String, String>{
 /// Lo que no dice nada de DÓNDE: «No», «#», «N°». Misma copia.
 const Set<String> _relleno = <String>{'no', 'numero', 'n'};
 
-/// Qué parte de la dirección escrita aparece en el recibo. No se propone
-/// corrección: un recibo trae varias direcciones.
+/// Qué parte de la dirección escrita aparece en UNA línea del recibo (o en
+/// dos seguidas, por si el reconocimiento la partió). No contra el recibo
+/// entero: ahí hay fechas, valores y la dirección de la empresa, y dos números
+/// sueltos alcanzaban para «coincide» (revisión final, 04/12/2026). No se
+/// propone corrección: un recibo tiene varias direcciones.
 ResultadoDeCotejo cotejarDireccion(String escrita, String textoLeido) {
-  final List<String> palabrasDelRecibo = _palabras(textoLeido);
   final Set<String> w = _direccion(escrita);
-  if (w.isEmpty || palabrasDelRecibo.length < palabrasMinimasDelRecibo) {
+  if (w.isEmpty || _palabras(textoLeido).length < palabrasMinimasDelRecibo) {
     return ResultadoDeCotejo.noSePudo;
   }
-  final Set<String> o = _direccion(textoLeido);
-  final double parte = w.intersection(o).length / w.length;
+  final List<String> lineas =
+      textoLeido.split(RegExp(r'[\r\n]+')).where((String l) => l.trim().isNotEmpty).toList();
+  //  EL COMIENZO VA SEGUIDO: la vía y su número («cl 10») juntos, en orden.
+  //  Sin esto, «Calle 10 # 5-20» coincidía con «CALLE 80 # 12-40» más una
+  //  línea de fechas que trae «10» y «20» (medido, 04/12/2026).
+  final List<String> escrito = _secuenciaDeDireccion(escrita);
+  bool empiezaIgual(List<String> s) {
+    if (escrito.length < 2) return true;
+    for (int k = 0; k + 1 < s.length; k++) {
+      if (s[k] == escrito[0] && s[k + 1] == escrito[1]) return true;
+    }
+    return false;
+  }
+
+  double mejor = 0;
+  for (int i = 0; i < lineas.length; i++) {
+    for (final String ventana in <String>[
+      lineas[i],
+      if (i + 1 < lineas.length) '${lineas[i]} ${lineas[i + 1]}',
+    ]) {
+      final List<String> s = _secuenciaDeDireccion(ventana);
+      if (!empiezaIgual(s)) continue;
+      final double parte = w.intersection(s.toSet()).length / w.length;
+      if (parte > mejor) mejor = parte;
+    }
+  }
   return ResultadoDeCotejo(
-      parte >= umbralDireccion ? EstadoDeCotejo.coincide : EstadoDeCotejo.noCoincide);
+      mejor >= umbralDireccion ? EstadoDeCotejo.coincide : EstadoDeCotejo.noCoincide);
 }
 
-Set<String> _direccion(String texto) => <String>{
+Set<String> _direccion(String texto) => _secuenciaDeDireccion(texto).toSet();
+
+/// Las palabras de una dirección, EN ORDEN, sin relleno y con las
+/// abreviaturas unificadas.
+List<String> _secuenciaDeDireccion(String texto) => <String>[
       for (final String p in _palabras(texto).map((String x) => x.toLowerCase()))
         if (!_relleno.contains(p)) _abreviaturas[p] ?? p,
-    };
+    ];
 
 // ---------------------------------------------------------------------------
 //  TEXTO LLANO
@@ -192,10 +268,12 @@ const Map<String, String> _sinTilde = <String, String>{
   'á': 'A', 'é': 'E', 'í': 'I', 'ó': 'O', 'ú': 'U', 'ü': 'U', 'ñ': 'N',
 };
 
-/// Mayúsculas, sin tildes, la eñe como ene, y sin signos.
+/// Mayúsculas, sin tildes, la eñe como ene, y sin signos. También la tilde
+/// escrita aparte (una N seguida de la tilde combinante, como la dejan
+/// algunos teclados): se borra la marca y queda la letra.
 String _llano(String texto) {
   final StringBuffer b = StringBuffer();
-  for (final String ch in texto.split('')) {
+  for (final String ch in texto.replaceAll(RegExp('[\u0300-\u036f]'), '').split('')) {
     b.write(_sinTilde[ch] ?? ch.toUpperCase());
   }
   return b.toString().replaceAll(RegExp(r'[^A-Z0-9]+'), ' ').trim();

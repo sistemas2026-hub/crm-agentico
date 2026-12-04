@@ -35,6 +35,9 @@ class AvisoDeCotejo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     switch (resultado.estado) {
+      case EstadoDeCotejo.incompleto:
+        //  Mientras se escribe, nada (revisión final, 04/12/2026).
+        return const SizedBox.shrink();
       case EstadoDeCotejo.coincide:
         return DexterFilaDeDato(
           icono: Icons.check_circle_outline,

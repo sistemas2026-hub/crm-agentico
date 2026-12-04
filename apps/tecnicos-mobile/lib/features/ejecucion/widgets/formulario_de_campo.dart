@@ -855,6 +855,7 @@ class _EstadoAvisoDelPrecinto extends State<_AvisoDelPrecinto> {
     if (!RegExp(r'^\d+$').hasMatch(valor) || _dejado == valor) return const SizedBox.shrink();
     final ResultadoDeCotejo r = cotejarNumero(valor, widget.textoDeLaFoto,
         minimoDeDigitos: digitosMinimosPrecinto, maximoDeDiferencias: diferenciasPrecinto);
+    if (r.estado == EstadoDeCotejo.incompleto) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: AppSpacing.xs),
       child: AvisoDeCotejo(

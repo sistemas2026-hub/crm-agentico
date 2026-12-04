@@ -360,6 +360,8 @@ class _EstadoContrato extends State<ContratoScreen> {
     }
     final ResultadoDeCotejo r = cotejarNumero(escrito, texto,
         minimoDeDigitos: digitosMinimosDocumento, maximoDeDiferencias: diferenciasDocumento);
+    //  A medias: ni siquiera el espacio del aviso (DexterBloque separa cada hijo).
+    if (r.estado == EstadoDeCotejo.incompleto) return null;
     return AvisoDeCotejo(
       resultado: r,
       textoCoincide: 'Coincide con la cédula',
@@ -388,6 +390,7 @@ class _EstadoContrato extends State<ContratoScreen> {
       return null;
     }
     final ResultadoDeCotejo r = cotejarNombre(nombre, apellido, texto);
+    if (r.estado == EstadoDeCotejo.incompleto) return null;
     return AvisoDeCotejo(
       resultado: r,
       textoCoincide: 'Coincide con la cédula',
