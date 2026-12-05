@@ -27,6 +27,8 @@ import { cuerpoDeContrato, guardarContrato, leerContrato } from '$lib/server/v2/
 import { cuerpoDeRangos, guardarRangos, leerOcupacion, leerRangos } from '$lib/server/v2/rangos-de-ip.js';
 import { leerPerfiles } from '$lib/server/v2/perfiles-de-velocidad.js';
 import { filasDePerfiles } from '$lib/supervisor/perfiles-de-velocidad.js';
+import { leerPersonal } from '$lib/server/v2/personal-del-proveedor.js';
+import { elegidos, filasDeTecnicos } from '$lib/supervisor/tecnicos-en-el-proveedor.js';
 import { cuerpoDeConfiguracion } from '$lib/supervisor/material-del-dia.js';
 
 /**
@@ -99,7 +101,9 @@ export async function load({ url, cookies, locals, fetch }) {
   //  proveedor: leen lo guardado.
   //  Y EL ANCHO DE BANDA DE CADA PLAN (27/11/2026): del motor, que lee la
   //  lista de perfiles del proveedor de la red (una lectura, sin clientes).
-  const [dp, mat, conf, seg, marca, contrato, rangos, perfiles] = await Promise.all([
+  //  Y EL PERSONAL DEL PROVEEDOR (28/11/2026): qué usuario es cada técnico en
+  //  la ficha del cliente. Del motor, una lectura (solo id y nombre).
+  const [dp, mat, conf, seg, marca, contrato, rangos, perfiles, personal] = await Promise.all([
     leerDiaPublicado({ cookies }, dia),
     leerMaterialDelDia({ cookies }, dia),
     leerConfiguracionDeMaterial({ cookies }),
@@ -107,7 +111,8 @@ export async function load({ url, cookies, locals, fetch }) {
     leerMarcaDeAgua({ cookies }),
     leerContrato({ cookies }),
     leerRangos(locals, fetch),
-    leerPerfiles(locals, fetch)
+    leerPerfiles(locals, fetch),
+    leerPersonal(locals, fetch)
   ]);
   return {
     puedeVer: true,
@@ -132,6 +137,13 @@ export async function load({ url, cookies, locals, fetch }) {
     perfiles: perfiles && {
       ...perfiles,
       filas: filasDePerfiles(perfiles, contrato.configuracion?.perfiles_de_velocidad)
+    },
+    //  El técnico en la ficha del proveedor (28/11/2026). `null` = el motor no
+    //  contestó: la pantalla lo dice y no muestra la tabla.
+    tecnicos: personal && {
+      ...personal,
+      filas: filasDeTecnicos(contrato.configuracion?.tecnicos_de_campo ?? [],
+        contrato.configuracion?.tecnicos_en_el_proveedor ?? [], personal.personal ?? [])
     },
     vista: 'hoy', rango: 'hoy', cerradas: null, errorCerradas: false
   };
@@ -261,6 +273,11 @@ export const actions = {
           //  viajó: así se ve al guardar si el cambio entró.
           + ('perfiles_de_velocidad' in cuerpo
             ? ` Ancho de banda: ${(r?.perfiles_de_velocidad ?? []).length} plan${(r?.perfiles_de_velocidad ?? []).length === 1 ? '' : 'es'} con perfil.`
+            : '')
+          //  Y cuántos técnicos quedaron con su usuario en WispHub (28/11/2026),
+          //  solo si la tabla viajó.
+          + ('tecnicos_en_el_proveedor' in cuerpo
+            ? ` Técnicos con usuario en WispHub: ${elegidos(r?.tecnicos_en_el_proveedor ?? [])}.`
             : '');
       return { de: 'contrato', hecho };
     } catch (e) {

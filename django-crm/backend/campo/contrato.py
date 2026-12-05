@@ -174,6 +174,11 @@ class ConfiguracionDeContrato(BaseModel):
     #  filas, un plan sin la suya NO se activa: saldria con el perfil por
     #  defecto. Ver `activacion_onu.perfiles_del_plan`.
     perfiles_de_velocidad = models.JSONField(default=list, blank=True)
+    #  EL TECNICO EN LA FICHA DEL PROVEEDOR (28/11/2026): que usuario del
+    #  proveedor es cada tecnico de campo, elegido una vez por la oficina.
+    #  `[{"profile", "id", "nombre"}]`; ver campo/tecnico_en_el_proveedor.py.
+    #  Vacio = la ficha queda con el tecnico que ponga el proveedor, como hoy.
+    tecnicos_en_el_proveedor = models.JSONField(default=list, blank=True)
 
     class Meta:
         db_table = "campo_configuracion_contrato"
@@ -190,7 +195,8 @@ class ConfiguracionDeContrato(BaseModel):
                 "activar_onu": self.activar_onu,
                 "validar_antes_de_activar": self.validar_antes_de_activar,
                 "firma_en_el_proveedor": self.firma_en_el_proveedor,
-                "perfiles_de_velocidad": list(self.perfiles_de_velocidad or [])}
+                "perfiles_de_velocidad": list(self.perfiles_de_velocidad or []),
+                "tecnicos_en_el_proveedor": list(self.tecnicos_en_el_proveedor or [])}
 
 
 VACIA = {"nit": "", "servidores": [], "texto_condiciones": "",
@@ -198,7 +204,7 @@ VACIA = {"nit": "", "servidores": [], "texto_condiciones": "",
          "digitos_del_telefono": 0, "abreviaturas_de_direccion": [],
          "crear_en_el_isp": False, "activar_onu": False,
          "validar_antes_de_activar": False, "firma_en_el_proveedor": False,
-         "perfiles_de_velocidad": []}
+         "perfiles_de_velocidad": [], "tecnicos_en_el_proveedor": []}
 
 #: Tope de `digitos_del_telefono`: ningun pais pasa de 15 (E.164).
 MAXIMO_DIGITOS_DE_TELEFONO = 15

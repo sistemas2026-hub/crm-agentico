@@ -346,6 +346,179 @@ try:
 finally:
     api._config_de, alta.completar = viejos
 
+# --------------------------------------------------------------------------- #
+seccion("6. el tecnico de la ficha (28/11/2026)")
+#  Medido ese dia en WispHub (servicio de prueba): se escribe {"id": N}, se lee
+#  {"id", "nombre"}, y un id que NO existe da 200 y se descarta en silencio.
+#  El proveedor falso hace eso mismo.
+
+PERSONAL = [{"id": 1428053, "nombre": "Mario Vasquez", "username": "mario", "email": "m@x.co"},
+            {"id": 1425058, "nombre": "TOMAS ENRIQUE MORENO", "username": "t", "email": "t@x.co"}]
+
+
+class HerrPersonal:
+    nombre = "listar_personal"
+    lista_personal = True
+    solo_lectura = True
+    argumentos_fijos = {"limit": 300}
+    personal = None
+
+
+class HerrCompletarTecnico(HerrCompletar):
+    parametros_de_completar = schema.ParametrosDeCompletar(
+        campo_servicio="id_servicio",
+        campos={"serial_onu": "sn_onu", "tecnico": "tecnico"}, por_referencia=["tecnico"])
+
+
+class ProveedorConPersonal(Proveedor):
+    def __init__(self, *a, personal_roto=False, **k):
+        super().__init__(*a, **k)
+        self.personal_roto, self.lecturas_de_personal = personal_roto, []
+
+    def ejecutar(self, herramienta, argumentos, tenant, variables_tenant=None):
+        if herramienta.nombre == "listar_personal":
+            self.lecturas_de_personal.append(dict(argumentos))
+            if self.personal_roto:
+                raise RuntimeError("no contesto")
+            return {"count": len(PERSONAL), "results": [dict(p) for p in PERSONAL]}
+        if herramienta.nombre == "completar_cliente" and "tecnico" in argumentos:
+            self.escrituras.append((dict(argumentos), frontera.permiso_vigente()))
+            pedido = argumentos["tecnico"]
+            existe = next((p for p in PERSONAL if p["id"] == (pedido or {}).get("id")), None)
+            for c in self.clientes:
+                if str(c["id_servicio"]) == str(argumentos["id_servicio"]):
+                    c.update({k: v for k, v in argumentos.items()
+                              if k not in ("id_servicio", "tecnico")})
+                    if existe:                     # el que no existe: 200 y nada
+                        c["tecnico"] = {"id": existe["id"], "nombre": existe["nombre"]}
+            return {"ok": True}
+        return super().ejecutar(herramienta, argumentos, tenant, variables_tenant)
+
+
+def _cliente_con_tecnico(tecnico_id=1425058):
+    return [{"id_servicio": 8039, "ip": IP, "servicio": NOMBRE, "cedula": "1234500001",
+             "sn_onu": "", "tecnico": {"id": tecnico_id, "nombre": "ALGUIEN"}}]
+
+
+CON_PERSONAL = [HerrCrear(), HerrBuscar(), HerrCompletarTecnico(), HerrPersonal()]
+
+prov = ProveedorConPersonal(clientes=_cliente_con_tecnico())
+with escenario(Registro(), prov):
+    r = completar(config=Config(CON_PERSONAL),
+                  valores={"serial_onu": "zte-c1a2b3c4", "tecnico": 1428053})
+args, permiso = prov.escrituras[-1] if prov.escrituras else ({}, None)
+afirmar(r.estado == alta.COMPLETADO and not r.avisos,
+        f"con un tecnico del personal: completado ({r.estado} {r.motivo} {r.avisos})")
+afirmar(args.get("tecnico") == {"id": 1428053} and args.get("sn_onu") == "ZTE-C1A2B3C4",
+        f"el tecnico viaja POR REFERENCIA, junto con el serial: {args}")
+afirmar(permiso is not None and permiso.clase == "humana", "sale por la puerta humana")
+afirmar(prov.lecturas_de_personal == [{"limit": 300}],
+        f"antes de escribir lee el personal, con sus argumentos fijos ({prov.lecturas_de_personal})")
+
+prov = ProveedorConPersonal(clientes=_cliente_con_tecnico(1428053))
+with escenario(Registro(), prov):
+    r = completar(config=Config(CON_PERSONAL), valores={"tecnico": "1428053"})
+afirmar(r.estado == alta.YA_ESTABA and not prov.escrituras,
+        f"la ficha ya tiene ese tecnico: no escribe ({r.estado})")
+
+prov = ProveedorConPersonal(clientes=_cliente_con_tecnico())
+with escenario(Registro(), prov):
+    r = completar(config=Config(CON_PERSONAL),
+                  valores={"serial_onu": "zte-c1a2b3c4", "tecnico": 999999999})
+args = prov.escrituras[-1][0] if prov.escrituras else {}
+afirmar(r.estado == alta.COMPLETADO and "tecnico" not in args and args.get("sn_onu"),
+        f"un tecnico que ya no esta en el personal NO viaja; el serial si ({r.estado} {args})")
+afirmar(any("Sin el técnico" in a for a in r.avisos), f"y lo avisa: {r.avisos}")
+
+prov = ProveedorConPersonal(clientes=_cliente_con_tecnico())
+with escenario(Registro(), prov):
+    r = completar(config=Config(CON_PERSONAL), valores={"tecnico": 999999999})
+afirmar(r.estado == alta.NADA_QUE_COMPLETAR and not prov.escrituras and r.avisos,
+        f"si era lo unico: nada que completar, sin escribir y con el aviso ({r.estado})")
+
+prov = ProveedorConPersonal(clientes=_cliente_con_tecnico(), personal_roto=True)
+with escenario(Registro(), prov):
+    r = completar(config=Config(CON_PERSONAL),
+                  valores={"serial_onu": "zte-c1a2b3c4", "tecnico": 1428053})
+afirmar(r.estado == alta.NO_SE_PUDO_COMPROBAR and not prov.escrituras,
+        f"sin poder leer el personal: no se pudo comprobar, CERO escrituras ({r.estado})")
+
+prov = ProveedorConPersonal(clientes=_cliente_con_tecnico())
+with escenario(Registro(), prov):
+    r = completar(config=Config([HerrCrear(), HerrBuscar(), HerrCompletarTecnico()]),
+                  valores={"serial_onu": "zte-c1a2b3c4", "tecnico": 1428053})
+args = prov.escrituras[-1][0] if prov.escrituras else {}
+afirmar(r.estado == alta.COMPLETADO and "tecnico" not in args
+        and any("no tiene conectada" in a for a in r.avisos),
+        f"sin la lista del personal: el tecnico no viaja y se avisa ({r.estado} {r.avisos})")
+
+with escenario(Registro(), ProveedorConPersonal(clientes=_cliente_con_tecnico())):
+    r = completar(config=Config(CON_PERSONAL), valores={"tecnico": "mario"})
+afirmar(r.estado == alta.DATOS_INVALIDOS, f"un tecnico que no es un numero: datos invalidos ({r.estado})")
+
+prov = ProveedorConPersonal()
+with escenario(Registro(), prov), redirect_stdout(StringIO()):
+    lista = alta.personal_del_proveedor(Config(CON_PERSONAL), TENANT)
+afirmar(lista == {"disponible": True, "error": "", "personal": [
+    {"id": "1428053", "nombre": "Mario Vasquez"}, {"id": "1425058", "nombre": "TOMAS ENRIQUE MORENO"}]},
+    f"el personal: solo id y nombre, por nombre, SIN correo ni usuario ({lista})")
+with escenario(Registro(), ProveedorConPersonal(personal_roto=True)), redirect_stdout(StringIO()):
+    lista = alta.personal_del_proveedor(Config(CON_PERSONAL), TENANT)
+afirmar(lista["disponible"] and lista["error"] and lista["personal"] == [],
+        f"la lectura falla: lo dice, sin lista ({lista})")
+lista = alta.personal_del_proveedor(Config([HerrCrear(), HerrBuscar()]), TENANT)
+afirmar(lista == {"disponible": False, "personal": [], "error": ""}, "sin la herramienta: no disponible")
+
+for que, kw in (("por_referencia de un dato que no esta en campos",
+                 dict(campos={"serial_onu": "sn_onu"}, por_referencia=["tecnico"])),):
+    try:
+        schema.ParametrosDeCompletar(campo_servicio="id_servicio", **kw)
+        afirmar(False, f"no carga: {que}")
+    except Exception:                                    # noqa: BLE001
+        afirmar(True, f"no carga: {que}")
+_base_herr = dict(nombre="listar_personal", tipo="http", descripcion="x",
+                  roles_permitidos=["administracion"], base_url="https://x.test",
+                  endpoint="/api/staff/", metodo="GET", lista_personal=True)
+for que, kw in (("lista el personal y no es de solo lectura", dict(solo_lectura=False)),
+                ("lista el personal y es invocable por un servicio",
+                 dict(solo_lectura=True, invocable_por_servicio=True)),
+                ("dice como leer el personal sin listarlo",
+                 dict(solo_lectura=True, lista_personal=False,
+                      personal={"campo_id": "id", "campo_nombre": "nombre"}))):
+    try:
+        schema.Herramienta(**{**_base_herr, **kw})
+        afirmar(False, f"no carga: {que}")
+    except Exception:                                    # noqa: BLE001
+        afirmar(True, f"no carga: {que}")
+try:
+    schema.Herramienta(**{**_base_herr, "solo_lectura": True})
+    afirmar(True, "carga: la lectura del personal bien declarada")
+except Exception as e:                                   # noqa: BLE001
+    afirmar(False, f"carga: la lectura del personal bien declarada ({type(e).__name__}: {e})")
+
+viejos = (api._config_de, alta.completar, alta.personal_del_proveedor)
+api._config_de = lambda t: object()
+alta.completar = lambda config, tenant, **kw: vistos.append(kw) or alta.ResultadoAlta(alta.COMPLETADO)
+alta.personal_del_proveedor = lambda config, tenant: {"disponible": True, "error": "",
+                                                       "personal": [{"id": "1", "nombre": "A"}]}
+try:
+    base = "/interno/contrato/c-9/completar-cliente?tenant=t"
+    cuerpo = {"actor": "Encargada Rosa", "datos": DATOS, "intento": 1, "id_servicio": 8039,
+              "valores": {"serial_onu": "X1", "tecnico": 1428053}}
+    r = cliente.post(base, json=cuerpo)
+    afirmar(r.status_code == 200 and vistos[-1]["valores"]["tecnico"] == 1428053,
+            "la ruta acepta el tecnico")
+    for malo in ("mario", True, -3, "1" * 30):
+        r = cliente.post(base, json={**cuerpo, "valores": {"tecnico": malo}})
+        afirmar(r.status_code == 400, f"un tecnico {malo!r}: 400")
+    r = cliente.get("/configuracion/personal-del-proveedor?tenant=t")
+    afirmar(r.status_code == 200 and r.get_json()["personal"] == [{"id": "1", "nombre": "A"}],
+            "la ruta del personal devuelve la lista")
+    r = cliente.get("/configuracion/personal-del-proveedor")
+    afirmar(r.status_code == 400, "sin tenant: 400")
+finally:
+    api._config_de, alta.completar, alta.personal_del_proveedor = viejos
+
 print()
 if _fallos:
     print(f"FALLARON {len(_fallos)}:")

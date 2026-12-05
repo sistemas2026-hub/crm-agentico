@@ -43,6 +43,7 @@
   import AlertasDelDia from '$lib/supervisor/AlertasDelDia.svelte';
   import ResumenDelDia from '$lib/supervisor/ResumenDelDia.svelte';
   import TablaDeAnchoDeBanda from '$lib/supervisor/TablaDeAnchoDeBanda.svelte';
+  import TablaDeTecnicos from '$lib/supervisor/TablaDeTecnicos.svelte';
   import {
     aQuienSeLePuedeMover,
     cupoDeLaCuadrilla,
@@ -370,6 +371,34 @@
                 {:else}
                   <span class="snoc-body-sm snoc-error-txt">
                     No se pudieron leer los perfiles de SmartOLT. La tabla no se muestra y lo guardado no cambia al guardar.
+                  </span>
+                {/if}
+                <!-- EL TÉCNICO EN LA FICHA DE WISPHUB (28/11/2026). El usuario: «esta parte
+                     que registre el técnico, ¿se puede poner?». La oficina elige una vez qué
+                     usuario de WispHub es cada técnico. Igual que la tabla de arriba: sin la
+                     lista del proveedor no se muestra, y entonces el guardado no la toca. -->
+                <span class="snoc-label">El técnico en la ficha de WispHub</span>
+                {#if data.tecnicos?.disponible && !data.tecnicos?.error}
+                  <input type="hidden" name="tecnicos_en_el_formulario" value="1" />
+                  <span class="snoc-body-sm">
+                    Al completar la ficha del cliente activado, queda como técnico el usuario de WispHub
+                    del técnico que hizo la instalación. Lo «sugerido» es el usuario con el mismo nombre.
+                  </span>
+                  <TablaDeTecnicos filas={data.tecnicos.filas} personal={data.tecnicos.personal ?? []} />
+                  <span class="snoc-body-sm snoc-secundario">
+                    Un técnico sin usuario elegido no cambia nada: su ficha queda como hasta ahora.
+                  </span>
+                  <div class="snoc-fila" style="gap:var(--snoc-sm); align-items:center; flex-wrap:wrap;">
+                    <button class="snoc-btn" type="submit">Guardar</button>
+                    {#if form?.de === 'contrato'}<span class="snoc-body-sm" class:snoc-error-txt={!!form?.error}>{form?.hecho ?? form?.error}</span>{/if}
+                  </div>
+                {:else if data.tecnicos?.disponible === false}
+                  <span class="snoc-body-sm snoc-secundario">
+                    Tu empresa todavía no tiene conectada la lista de usuarios de WispHub.
+                  </span>
+                {:else}
+                  <span class="snoc-body-sm snoc-error-txt">
+                    No se pudo leer la lista de usuarios de WispHub. La tabla no se muestra y lo guardado no cambia al guardar.
                   </span>
                 {/if}
                 <label class="snoc-body-sm snoc-pila-xs">

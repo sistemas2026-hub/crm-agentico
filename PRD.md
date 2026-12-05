@@ -2316,3 +2316,61 @@ Los saltos de línea se siguen mandando: no estorban, y el texto se lee bien en 
   - las 10 suites de las notas al ticket: 138 en verde. Las 33 que fallan ya estaban en la lista de fallas conocidas (SQLite).
 
 **NO VERIFICADO:** cómo se ve una nota real con viñetas en el panel de WispHub. Va en la próxima instalación vigilada.
+
+**Verificado después (28/11/2026):** la plantilla v8 de las fotos de la instalación quedó publicada en producción. Tiene 11 fotos, 4 privadas, y las instrucciones de la «Guía Fotográfica de Evidencias FTTH».
+- Sale «Dónde queda el equipo», que repetía «ONU instalada».
+- Entran «Entrada de la fibra» y «Foto del titular con la cédula» (privada).
+
+Las 71 órdenes abiertas pasaron a la v8 con `repuntar_plantilla`; ninguna estaba empezada. Es dato de la empresa, no código: no hay commit.
+
+### 8.53 DECISIÓN — El técnico de la ficha del cliente en el proveedor: la oficina elige una vez qué usuario es cada técnico (28/11/2026)
+
+**Qué pidió el usuario.** Mostró la ficha de un cliente recién instalado en WispHub, con «Técnico: admin@rapilink-sas» (la cuenta de la API), y preguntó: «esta parte que registre el técnico, ¿se puede poner?». Eligió el diseño: «sí, hazlo así, con la oficina eligiendo».
+
+**Qué se midió antes** (prueba vigilada autorizada por el usuario sobre el servicio de prueba 5832, con respaldo y diff campo por campo contra un `GET` aparte):
+- `GET /api/staff/` da 34 usuarios `{id, nombre, username, email}`.
+- El técnico de la ficha se lee `{"id", "nombre"}`, igual en el detalle y en la lista por IP, que es la que lee el motor al completar.
+- `PUT {"tecnico": {"id": 999999999}}` dio **200 y no cambió nada**: lo descarta en silencio. En el ticket, el mismo valor da 400.
+- Con un usuario real, 200, y **solo cambió el técnico**.
+- Al restaurarlo, la ficha quedó idéntica al respaldo.
+
+El detalle quedó en la skill `wisphub-api`.
+
+**Qué se decidió.**
+1. **La oficina elige una vez** qué usuario de WispHub es cada técnico de campo, en Programación → El contrato de instalación → «El técnico en la ficha de WispHub».
+   - Hay una fila por técnico de campo: las personas de campo activas con cuenta, más los líderes de cuadrilla.
+   - La lista de usuarios la da el motor, solo con id y nombre.
+   - Se marca como «sugerido» el usuario con el mismo nombre, pero no se elige solo.
+   - Se guarda en `ConfiguracionDeContrato.tecnicos_en_el_proveedor` (migración 0069).
+   - Si el motor no puede leer la lista, la tabla no se muestra y el guardado no la toca, igual que la del ancho de banda.
+2. **Al completar la ficha del cliente activado** viaja el usuario del **técnico principal** de la orden (`tecnico_en_el_proveedor.usuario_del_tecnico`). Va en el mismo `PUT` que el costo, el serial, el precinto y la caja, como `{"id": N}` (`ParametrosDeCompletar.por_referencia`). Un técnico sin usuario elegido no viaja, y su ficha queda como hasta hoy.
+3. **El motor comprueba el usuario contra la lista del proveedor antes de escribir.** Como WispHub descarta en silencio un id que no existe, sin esa lectura la ficha quedaría sin técnico y el pedido se reintentaría hasta rendirse.
+   - Si el usuario ya no está, o la empresa no conectó la lista, se completa lo demás. Vuelve el aviso «Sin el técnico: …», que queda en `completar_detalle`.
+   - Si la lista no se puede leer, el resultado es «no se pudo comprobar» y no se escribe nada.
+4. **Configuración:** una herramienta nueva que lista el personal (`lista_personal`, `GET /api/staff/`), de solo lectura y de ningún agente, y `tecnico` en `parametros_de_completar`.
+
+**VERIFICADO:**
+- motor: `test_completar_cliente` §6 (27 casos):
+  - el técnico viaja por referencia y por la puerta humana, y antes se lee el personal;
+  - si ya lo tiene, no escribe;
+  - un usuario que no está no viaja, se avisa, y si era lo único no se escribe nada;
+  - sin poder leer la lista, cero escrituras;
+  - el personal sale sin correo ni usuario;
+  - el esquema y las rutas.
+  - Mutación: sin la comprobación, 4 casos fallan, con el mismo «en curso» para siempre que daría WispHub.
+  - La guarda de arquitectura, el alta, el editor y la ONU siguen en verde.
+- backend: `test_tecnico_en_el_proveedor` (12):
+  - la lista de técnicos de campo;
+  - la tabla se valida, rechaza cuentas de otra empresa y un guardado sin ella no la borra;
+  - viaja el del técnico principal y no el de un ayudante;
+  - el aviso del motor queda anotado.
+  - Mutación: sin `tecnico` en lo que viaja al motor, la prueba de la cadena falla.
+  - Las 9 suites de contrato e instalación: 276 en verde.
+- web:
+  - `tecnicos-en-el-proveedor.test.js` (13): la sugerencia sin tildes ni mayúsculas y sin adivinar entre dos parecidos; una fila de baja no desaparece; lo que dibuja la tabla.
+  - Más la carga y el guardado de Programación: 97 en verde.
+  - `svelte-check` sin errores nuevos.
+
+**NO VERIFICADO:**
+- la configuración de producción: la herramienta nueva y el técnico en `completar` hay que escribirlos en `tenant_config`;
+- una instalación real con el técnico en la ficha.

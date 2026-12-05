@@ -1183,6 +1183,29 @@ no distingue «funciono» de «no hizo nada» no prueba nada. Mover el ultimo
 decimal (misma ubicacion, ~10 cm) deja las dos preguntas separadas: que APLICO
 se ve en el campo, y que NO PISO se ve en el diff.
 
+### VERIFICADO el 28/11/2026: el `tecnico` de la ficha se escribe con PUT parcial, y un id que no existe se IGNORA EN SILENCIO
+
+Escritura vigilada autorizada por el usuario sobre el servicio de prueba
+**5832**, con respaldo en memoria y diff campo por campo contra un `GET`
+aparte (nunca el eco):
+
+    GET  /api/staff/?limit=300            -> 34 usuarios: id, nombre, username, email
+    GET  /api/clientes/5832/              -> tecnico: {"id": 1425058, "nombre": "..."}
+    PUT  {"tecnico": {"id": 999999999}}   -> 200   y NO CAMBIO NADA (0 campos)
+    PUT  {"tecnico": {"id": 1428053}}     -> 200   tecnico = 1428053, el UNICO campo que cambio
+    PUT  {"tecnico": {"id": 1425058}}     -> 200   ficha identica al respaldo
+
+**El valor imposible NO da 400.** En el ticket, el mismo valor por `PUT` si
+da `400 "Seleccione una opcion valida"` (arriba); en la ficha del cliente,
+`200` y lo descarta. O sea: **un `200` no dice que el tecnico quedo**. Quien
+escriba este campo tiene que (a) mandar solo ids sacados de `/api/staff/` y
+(b) volver a leer la ficha y comparar `tecnico.id`; si no coincide, es un
+fallo, aunque el codigo haya sido 200.
+
+El `id` del personal es el mismo en `/api/staff/` y en `tecnico.id` de la
+ficha (medido: el tecnico del 5832 coincidio por id con un usuario de la
+lista). El formato del `PUT` es `{"id": N}`, como los demas anidados.
+
 ### La IDENTIDAD del cliente no esta donde uno la busca (12/11/2026)
 
 **El detalle del servicio NO trae el nombre, la direccion, la cedula ni el

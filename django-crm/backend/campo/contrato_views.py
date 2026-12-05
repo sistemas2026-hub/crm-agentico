@@ -360,8 +360,14 @@ class ConfiguracionDeContratoView(APIView):
     def get(self, request):
         from campo.contrato import configuracion_de
 
+        from campo.tecnico_en_el_proveedor import tecnicos_de_campo
+
         _exigir_gestion(request)
-        return Response(configuracion_de(request.profile.org))
+        #  Y quienes son los tecnicos de campo (28/11/2026): las filas de la
+        #  tabla «el tecnico en la ficha del proveedor». Se calcula, no se
+        #  guarda.
+        return Response({**configuracion_de(request.profile.org),
+                         "tecnicos_de_campo": tecnicos_de_campo(request.profile.org)})
 
     def put(self, request):
         from campo.contrato import (MAXIMO_DIGITOS_DE_TELEFONO,
@@ -412,6 +418,17 @@ class ConfiguracionDeContratoView(APIView):
             if error:
                 return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
             cambios["perfiles_de_velocidad"] = filas
+        #  EL TECNICO EN LA FICHA DEL PROVEEDOR (28/11/2026). Igual que la de
+        #  arriba: solo si viene, y la pantalla la manda solo si pudo leer el
+        #  personal del proveedor.
+        if "tecnicos_en_el_proveedor" in datos:
+            from campo.tecnico_en_el_proveedor import tecnicos_validos
+
+            filas, error = tecnicos_validos(datos["tecnicos_en_el_proveedor"],
+                                            request.profile.org)
+            if error:
+                return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+            cambios["tecnicos_en_el_proveedor"] = filas
         if "abreviaturas_de_direccion" in datos:
             reglas, error = _abreviaturas_validas(datos["abreviaturas_de_direccion"])
             if error:

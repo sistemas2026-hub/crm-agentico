@@ -6771,9 +6771,34 @@ herramientas:
       #  «Password Antena» (el usuario, 27/11/2026; medido en un cliente real:
       #  `usuario_cpe` = 4 digitos del precinto, `password_cpe` = «CTO 3 ...»).
       #  Sin marca, la costumbre de la empresa: «CAJA NO MARCADA».
+      #  El tecnico (28/11/2026): el usuario de WispHub que la empresa eligio
+      #  para el tecnico de campo. Medido ese dia en el servicio de prueba: se
+      #  escribe {"id": N}, cambia solo ese campo, y un id que no existe da 200
+      #  y se descarta en silencio (por eso el motor lo comprueba antes).
       campos: {serial_onu: sn_onu, precinto_del_cliente: usuario_cpe,
-               marca_de_la_caja: password_cpe}
+               marca_de_la_caja: password_cpe, tecnico: tecnico}
+      por_referencia: [tecnico]
       texto_caja_sin_marca: CAJA NO MARCADA
+
+  - nombre: listar_personal_de_wisphub
+    tipo: http
+    descripcion: >
+      El personal de WispHub (id y nombre de cada usuario). Con el la empresa
+      elige en Programacion que usuario es cada tecnico de campo, y el motor
+      comprueba ese usuario antes de escribirlo en la ficha. No la llama el
+      modelo.
+    solo_lectura: true
+    roles_permitidos: [administracion]
+    base_url: https://api.wisphub.io
+    endpoint: /api/staff/
+    metodo: GET
+    auth_ref: WISPHUB_API_KEY
+    auth_esquema: Api-Key
+    auth_header: Authorization
+    # Medido el 28/11/2026 (solo lectura): {"count", "results": [34 usuarios
+    # {id, nombre, username, email}]}. El motor usa solo el id y el nombre.
+    argumentos_fijos: {limit: 300}
+    lista_personal: true
 
   - nombre: leer_tarea_de_wisphub
     tipo: http

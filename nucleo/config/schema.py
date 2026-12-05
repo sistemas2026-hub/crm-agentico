@@ -1224,8 +1224,13 @@ class ParametrosDeCompletar(Base):
     #: Lo que el motor sabe completar. EL PRECINTO DEL CLIENTE Y LA MARCA DE
     #: LA CAJA (27/11/2026): el usuario los escribe a mano en la ficha del
     #: cliente al instalar; ahora salen de lo que el tecnico anoto en la app.
+    #: EL TECNICO (28/11/2026): quien hizo la instalacion, como usuario del
+    #: proveedor. El usuario: «esta parte que registre el tecnico, ¿se puede
+    #: poner?» (la ficha quedaba con la cuenta de la API). La empresa elige
+    #: una vez que usuario del proveedor es cada tecnico de campo.
     COMPLETABLES: ClassVar[frozenset[str]] = frozenset(
-        {"costo_instalacion", "serial_onu", "precinto_del_cliente", "marca_de_la_caja"})
+        {"costo_instalacion", "serial_onu", "precinto_del_cliente", "marca_de_la_caja",
+         "tecnico"})
 
     #: El hueco de la ruta con el numero de servicio (p. ej. 'id_servicio').
     campo_servicio: str
@@ -1235,6 +1240,11 @@ class ParametrosDeCompletar(Base):
     #: dijo que la caja NO esta marcada (la costumbre de cada empresa: en la
     #: primera, «CAJA NO MARCADA»). Vacio: en ese caso no se escribe nada.
     texto_caja_sin_marca: str = ""
+    #: Los datos (de `campos`) que el proveedor recibe como REFERENCIA,
+    #: `{"id": N}`, y devuelve como objeto con su `id` (28/11/2026). Medido en
+    #: la primera empresa: el tecnico de la ficha se lee `{"id", "nombre"}` y
+    #: se escribe `{"id": N}`; mandado como numero suelto no es lo que pide.
+    por_referencia: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _con_nombres(self):
@@ -1246,6 +1256,28 @@ class ParametrosDeCompletar(Base):
         if self.texto_caja_sin_marca.strip() and "marca_de_la_caja" not in self.campos:
             raise ValueError("'texto_caja_sin_marca' sin 'marca_de_la_caja' en 'campos': "
                              "no hay donde escribirlo")
+        ajenos = sorted(set(self.por_referencia) - set(self.campos))
+        if ajenos:
+            raise ValueError(f"'por_referencia' nombra {ajenos}, que no estan en 'campos'")
+        return self
+
+
+class PersonalDelProveedor(Base):
+    """Como lista ESTE proveedor a su personal  --  28/11/2026.
+
+    Medido en la primera empresa (WispHub, `GET /api/staff/`, solo lectura):
+    34 usuarios `{id, nombre, username, email}`. El motor usa solo el id y el
+    nombre: el correo y el usuario de cada empleado no hacen falta para elegir
+    al tecnico, y no salen de aca.
+    """
+
+    campo_id: str = "id"
+    campo_nombre: str = "nombre"
+
+    @model_validator(mode="after")
+    def _con_nombres(self):
+        if not (self.campo_id.strip() and self.campo_nombre.strip()):
+            raise ValueError("el personal necesita el campo del id y el del nombre")
         return self
 
 
@@ -1997,6 +2029,14 @@ class Herramienta(Base):
     #: lee; con ella se comprueba el perfil antes de autorizar y la empresa
     #: elige el de cada plan en Programacion.
     lista_perfiles_de_velocidad: bool = False
+    #: La que lista el PERSONAL del proveedor (28/11/2026). Solo lee; con ella
+    #: la empresa elige que usuario del proveedor es cada tecnico, y el motor
+    #: comprueba ese usuario antes de escribirlo en la ficha: el proveedor
+    #: acepta un id que no existe con un 200 y lo descarta en silencio
+    #: (medido, skill de WispHub).
+    lista_personal: bool = False
+    #: Como se llaman alla el id y el nombre (por defecto, `id` y `nombre`).
+    personal: PersonalDelProveedor | None = None
     #: El pedido va como formulario (`application/x-www-form-urlencoded`) y
     #: no como JSON: lo exige, por ejemplo, la autorizacion de una ONU en
     #: SmartOLT (su OpenAPI, 26/11/2026). Excluye `multipart`.
@@ -2889,6 +2929,16 @@ class Herramienta(Base):
             raise ValueError(
                 f"'{self.nombre}' es una lectura de la autorizacion de ONU y no se "
                 f"declara de solo lectura.")
+        #  EL PERSONAL DEL PROVEEDOR (28/11/2026): una lectura que no es de
+        #  ningun agente (nombres de empleados) y que no sale por un servicio.
+        if self.personal is not None and not self.lista_personal:
+            raise ValueError(
+                f"'{self.nombre}': 'personal' dice como se lee el personal, y la "
+                f"herramienta no lo lista ('lista_personal').")
+        if self.lista_personal and (not self.solo_lectura or self.invocable_por_servicio):
+            raise ValueError(
+                f"'{self.nombre}' lista el personal del proveedor: es de solo lectura "
+                f"y no puede ser 'invocable_por_servicio'.")
         if self.form_urlencoded and self.multipart:
             raise ValueError(
                 f"'{self.nombre}': el cuerpo va como formulario o como multipart, "
@@ -5631,7 +5681,7 @@ class TenantConfig(Base):
                                   or h.activa_servicio or h.completa_cliente_activado
                                   or h.busca_onu_sin_autorizar or h.autoriza_onu
                                   or h.lee_onu or h.lista_zonas_de_red
-                                  or h.lista_perfiles_de_velocidad)
+                                  or h.lista_perfiles_de_velocidad or h.lista_personal)
                               and h.nombre in rol.puede_consultar)
             if del_alta:
                 raise ValueError(

@@ -103,15 +103,23 @@ def costo_y_serial(orden) -> dict:
 
 def valores_para_completar(orden) -> dict:
     """Lo que se escribe en la ficha del cliente activado: el costo, el serial,
-    y el precinto y la marca de la caja (27/11/2026)."""
+    el precinto y la marca de la caja (27/11/2026), y el tecnico (28/11/2026):
+    el usuario del proveedor que la oficina eligio para el tecnico principal
+    de la orden. Sin eleccion, no viaja y la ficha queda como hasta hoy."""
+    from campo.tecnico_en_el_proveedor import usuario_del_tecnico
+
     esquema = getattr(orden.tipo_trabajo_version, "esquema", None) or {}
-    return {**costo_y_serial(orden), **lo_que_va_al_proveedor(esquema, orden.datos or {})}
+    valores = {**costo_y_serial(orden), **lo_que_va_al_proveedor(esquema, orden.datos or {})}
+    tecnico = usuario_del_tecnico(orden)
+    if tecnico:
+        valores["tecnico"] = tecnico
+    return valores
 
 
 #: Lo que viaja al motor para completar al cliente activado (la ruta del motor
 #: acepta exactamente esto).
 VALORES_AL_PROVEEDOR = ("costo_instalacion", "serial_onu", "precinto_del_cliente",
-                        "marca_de_la_caja", "caja_sin_marca")
+                        "marca_de_la_caja", "caja_sin_marca", "tecnico")
 
 
 def lo_que_va_al_proveedor(esquema: dict, datos: dict) -> dict:
@@ -459,12 +467,17 @@ def completar(contrato) -> None:
         "intento": int(contrato.completar_intento or 1)}, ESPERA_DEL_PEDIDO)
     if estado is None or estado in ("en_curso", "no_se_pudo_comprobar"):
         return
+    #  Lo que el motor avisa sin que haya fallado (28/11/2026): «Sin el
+    #  técnico: ...» si el usuario elegido ya no esta en el proveedor.
+    avisos = " ".join(str(a) for a in ((cuerpo or {}).get("avisos") or [])
+                      if isinstance(a, str))[:300]
     if estado in ("completado", "ya_estaba"):
         _anotar_completar(contrato, completar_estado=ContratoDeServicio.COMPLETAR_HECHO,
-                          completar_detalle="")
+                          completar_detalle=avisos)
     elif estado == "nada_que_completar":
         _anotar_completar(contrato, completar_estado=ContratoDeServicio.COMPLETAR_NADA,
-                          completar_detalle="No había nada que escribir: la ONU no se activó desde la app.")
+                          completar_detalle=avisos or "No había nada que escribir: la ONU no se "
+                                                      "activó desde la app.")
     else:
         _anotar_completar(contrato, completar_estado=ContratoDeServicio.COMPLETAR_FALLIDO,
                           completar_detalle=_POR_QUE_COMPLETAR.get(

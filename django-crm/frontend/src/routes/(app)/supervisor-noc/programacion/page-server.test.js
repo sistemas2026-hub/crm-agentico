@@ -906,5 +906,60 @@ describe('Programación: el mensaje dice cuántos planes quedaron con ancho de b
     apiRequest.mockResolvedValue({ servidores: [{ id_zona: 20053, nombre: 'CORTE 15' }], texto_condiciones: 'x' });
     const r = /** @type {any} */ (await actions.contrato(pedido(SERVIDOR)));
     expect(r.hecho).not.toContain('Ancho de banda');
+    expect(r.hecho).not.toContain('WispHub');
+  });
+
+  it('con la tabla de técnicos, dice cuántos quedaron con usuario en WispHub (28/11/2026)', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({ servidores: [{ id_zona: 20053, nombre: 'CORTE 15' }], texto_condiciones: 'x',
+                                   tecnicos_en_el_proveedor: [{ profile: 'p-1', id: '1428053', nombre: 'Mario Vasquez' }] });
+    const r = /** @type {any} */ (await actions.contrato(pedido({
+      ...SERVIDOR, tecnicos_en_el_formulario: '1', personal_nombres: '{"1428053":"Mario Vasquez"}',
+      tecnico_profile_0: 'p-1', tecnico_usuario_0: '1428053' })));
+    expect(apiRequest.mock.calls[0][1].body.tecnicos_en_el_proveedor).toEqual(
+      [{ profile: 'p-1', id: '1428053', nombre: 'Mario Vasquez' }]);
+    expect(r.hecho).toContain('Técnicos con usuario en WispHub: 1.');
+  });
+});
+
+//  EL TÉCNICO EN LA FICHA DEL PROVEEDOR (28/11/2026): la carga trae del motor
+//  el personal y arma la tabla con los técnicos de campo; sin motor, no hay tabla.
+describe('Programación: el técnico en la ficha de WispHub (28/11/2026)', () => {
+  const PERSONAL = { disponible: true, error: '', personal: [{ id: '1428053', nombre: 'Mario Vasquez' }] };
+
+  /** @param {any} fetchFalso */
+  const ctxConMotor = (fetchFalso) => /** @type {any} */ ({
+    url: new URL('http://x/supervisor-noc/programacion'),
+    cookies: { get: () => 'token' },
+    locals: { org: { id: 'org-1' }, profile: { role: 'ADMIN' } },
+    fetch: fetchFalso
+  });
+
+  it('pide el personal al motor y arma una fila por técnico de campo', async () => {
+    tenant.destinoDelAsistente.mockResolvedValue({ baseUrl: 'http://motor', tenant: 'empresa-uno' });
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (/** @type {string} */ ruta) => (ruta === '/campo/contrato/configuracion/'
+      ? { servidores: [], tecnicos_de_campo: [{ profile: 'p-1', nombre: 'MARIO VASQUEZ' }],
+          tecnicos_en_el_proveedor: [] }
+      : {}));
+    const pedidos = /** @type {string[]} */ ([]);
+    const fetchFalso = vi.fn(async (/** @type {string} */ url) => {
+      pedidos.push(url);
+      return { ok: true, json: async () => (url.includes('personal-del-proveedor') ? PERSONAL : { pools: [] }) };
+    });
+    const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
+    expect(pedidos).toContain('http://motor/configuracion/personal-del-proveedor?tenant=empresa-uno');
+    expect(d.tecnicos.filas).toEqual([{ profile: 'p-1', nombre: 'MARIO VASQUEZ', id: '', guardadoComo: '',
+                                        sugerido: '1428053', yaNoEsta: false, deBaja: false }]);
+    tenant.destinoDelAsistente.mockResolvedValue(null);
+    apiRequest.mockReset();
+  });
+
+  it('si el motor no contesta, NO hay tabla (y el guardado no la toca)', async () => {
+    tenant.destinoDelAsistente.mockResolvedValue({ baseUrl: 'http://motor', tenant: 'empresa-uno' });
+    const fetchFalso = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
+    const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
+    expect(d.tecnicos).toBe(null);
+    tenant.destinoDelAsistente.mockResolvedValue(null);
   });
 });

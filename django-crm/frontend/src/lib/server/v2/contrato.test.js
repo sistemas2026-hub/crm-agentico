@@ -143,3 +143,19 @@ describe('cuerpoDeContrato · el ancho de banda de cada plan', () => {
     expect(cuerpoDeContrato(formulario({ perfiles_en_el_formulario: '1' })).perfiles_de_velocidad).toEqual([]);
   });
 });
+
+//  EL TÉCNICO EN LA FICHA DEL PROVEEDOR (28/11/2026): igual que la de arriba,
+//  solo viaja si la tabla estaba en pantalla.
+describe('cuerpoDeContrato · el técnico en la ficha del proveedor', () => {
+  it('SIN la tabla en pantalla no viaja', () => {
+    expect('tecnicos_en_el_proveedor' in cuerpoDeContrato(formulario({ nit: '900' }))).toBe(false);
+  });
+
+  it('con la tabla, cada técnico con su usuario', () => {
+    const c = cuerpoDeContrato(formulario({
+      tecnicos_en_el_formulario: '1', personal_nombres: '{"1428053":"Mario Vasquez"}',
+      tecnico_profile_0: 'p-1', tecnico_usuario_0: '1428053'
+    }));
+    expect(c.tecnicos_en_el_proveedor).toEqual([{ profile: 'p-1', id: '1428053', nombre: 'Mario Vasquez' }]);
+  });
+});

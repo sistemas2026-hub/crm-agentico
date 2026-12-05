@@ -166,6 +166,8 @@ def _herramientas(config) -> dict:
         "completar": next((h for h in hs if getattr(h, "completa_cliente_activado", False)),
                           None),
         "tarea": next((h for h in hs if getattr(h, "lee_tarea", False)), None),
+        #  El personal del proveedor, para el tecnico de la ficha (28/11/2026).
+        "personal": next((h for h in hs if getattr(h, "lista_personal", False)), None),
         "planes": next((h for h in hs
                         if getattr(h, "sincroniza_precio_plan", "") == "listado"), None),
     }
@@ -996,6 +998,63 @@ def _del_proveedor(fila: dict, campo: str):
     return next((v for k, v in fila.items() if str(k).lower() == buscado), None)
 
 
+#: Tope del personal que se lee (la primera empresa tiene 34).
+MAXIMO_PERSONAL = 500
+
+
+def _leer_personal(herr, config, tenant: str) -> list[dict]:
+    """`[{"id": "1428053", "nombre": "..."}]`, ordenado por nombre, o
+    `_NoSePudoLeer`. SOLO el id y el nombre: el resto de la fila (correo,
+    usuario) no sale de aca."""
+    from nucleo.herramientas import http as ejecutor_http
+
+    p = getattr(herr, "personal", None) or schema_personal()
+    try:
+        crudo = ejecutor_http.ejecutar(herr, dict(getattr(herr, "argumentos_fijos", None) or {}),
+                                       tenant, variables_tenant=config.variables_tenant)
+    except Exception as e:                                       # noqa: BLE001
+        raise _NoSePudoLeer(type(e).__name__) from None
+    salida, vistos = [], set()
+    for f in _filas(crudo)[:MAXIMO_PERSONAL]:
+        id_ = _el_numero(f.get(p.campo_id))
+        nombre = " ".join(str(f.get(p.campo_nombre) or "").split())[:120]
+        if id_ and id_ not in vistos:
+            vistos.add(id_)
+            salida.append({"id": id_, "nombre": nombre or id_})
+    return sorted(salida, key=lambda x: _llano(x["nombre"]))
+
+
+def schema_personal():
+    from nucleo.config.schema import PersonalDelProveedor
+
+    return PersonalDelProveedor()
+
+
+def personal_del_proveedor(config, tenant: str) -> dict:
+    """El personal del proveedor, para que la empresa elija que usuario es
+    cada tecnico (28/11/2026). SOLO LEE.
+
+    `disponible` = la empresa declaro como se lee; `error` = se declaro y la
+    lectura fallo (la pantalla lo dice y no muestra la tabla).
+    """
+    herr = _herramientas(config)["personal"]
+    if herr is None:
+        return {"disponible": False, "personal": [], "error": ""}
+    try:
+        return {"disponible": True, "personal": _leer_personal(herr, config, tenant), "error": ""}
+    except _NoSePudoLeer:
+        return {"disponible": True, "personal": [],
+                "error": "no se pudo leer el personal del proveedor"}
+
+
+def _mismo_id(leido, v: str) -> bool:
+    """Un dato por referencia leido del proveedor (`{"id": N, ...}`, o el
+    numero suelto) contra el id que se quiere."""
+    if isinstance(leido, dict):
+        leido = leido.get("id")
+    return _el_numero(leido) == v
+
+
 def completar(config, tenant: str, *, actor: str, origen: str, datos, id_servicio,
               valores) -> ResultadoAlta:
     """Escribe el costo y el serial en el cliente recien activado. Ver arriba."""
@@ -1040,9 +1099,43 @@ def completar(config, tenant: str, *, actor: str, origen: str, datos, id_servici
             marca = _texto_completar(pc.texto_caja_sin_marca)
         if marca:
             quiero["marca_de_la_caja"] = marca
+    #  EL TECNICO (28/11/2026): el usuario del proveedor que la empresa eligio
+    #  para el tecnico de esta instalacion. Un id del personal, nada mas.
+    avisos: list[str] = []
+    if valores.get("tecnico") not in (None, "") and "tecnico" in pc.campos:
+        tecnico = _el_numero(valores["tecnico"])
+        if not tecnico:
+            return ResultadoAlta(DATOS_INVALIDOS, "el tecnico no es un id del personal del "
+                                                  "proveedor", referencia=origen)
+        quiero["tecnico"] = tecnico
     if not quiero:
         return ResultadoAlta(NADA_QUE_COMPLETAR, "no hay nada que escribir en el cliente",
                              referencia=origen, id_cliente=numero)
+    #  ANTES DE ESCRIBIR, QUE ESE USUARIO EXISTA. El proveedor acepta un id que
+    #  no existe con un 200 y lo descarta en silencio (medido el 28/11/2026,
+    #  skill de WispHub): sin esta lectura, la ficha quedaria sin tecnico y el
+    #  pedido se reintentaria hasta rendirse. Si no esta (o la empresa no
+    #  declaro como se lee el personal), se completa lo demas y se avisa.
+    if "tecnico" in quiero:
+        if h["personal"] is None:
+            validos = None
+        else:
+            try:
+                validos = {p["id"] for p in _leer_personal(h["personal"], config, tenant)}
+            except _NoSePudoLeer as e:
+                return ResultadoAlta(NO_SE_PUDO_COMPROBAR, f"no se pudo leer el personal del "
+                                                           f"proveedor ({e})", referencia=origen)
+        if validos is None or quiero["tecnico"] not in validos:
+            quiero.pop("tecnico")
+            avisos.append("Sin el técnico: el usuario elegido para él ya no está en el "
+                          "proveedor. Elígelo otra vez en Programación."
+                          if validos is not None else
+                          "Sin el técnico: la empresa no tiene conectada la lista de su "
+                          "personal en el proveedor.")
+            if not quiero:
+                return ResultadoAlta(NADA_QUE_COMPLETAR, "no hay nada que escribir en el "
+                                                         "cliente", referencia=origen,
+                                     id_cliente=numero, avisos=avisos)
     comun = h["buscar"].parametros_de_busqueda_por_ip
 
     def _fila():
@@ -1056,6 +1149,8 @@ def completar(config, tenant: str, *, actor: str, origen: str, datos, id_servici
             return _mismo_costo(leido, v)
         if k == "serial_onu":
             return _serial(leido) == v
+        if k == "tecnico":
+            return _mismo_id(leido, v)
         return _texto_completar(leido).upper() == v.upper()
 
     def _ya_estan(f) -> bool:
@@ -1072,7 +1167,7 @@ def completar(config, tenant: str, *, actor: str, origen: str, datos, id_servici
                                             "con ese numero", referencia=origen)
     if _ya_estan(fila):
         return ResultadoAlta(YA_ESTABA, "el cliente ya tiene esos valores", referencia=origen,
-                             id_cliente=numero)
+                             id_cliente=numero, avisos=avisos)
 
     #  2. EL INTERRUPTOR, sin cache y pegado a la escritura.
     try:
@@ -1090,10 +1185,12 @@ def completar(config, tenant: str, *, actor: str, origen: str, datos, id_servici
     args = dict(getattr(herr, "argumentos_fijos", None) or {})
     args[pc.campo_servicio] = numero
     for k, v in quiero.items():
-        args[pc.campos[k]] = v
+        #  Por referencia, `{"id": N}`: como lo pide el proveedor (28/11/2026).
+        args[pc.campos[k]] = {"id": int(v)} if k in pc.por_referencia else v
 
     def _fin(estado: str, motivo: str = "") -> ResultadoAlta:
-        return ResultadoAlta(estado, motivo, referencia=origen, id_cliente=numero, emitido=True)
+        return ResultadoAlta(estado, motivo, referencia=origen, id_cliente=numero, emitido=True,
+                             avisos=avisos)
 
     def _hacer():
         ejecutor_http.ejecutar(herr, dict(args), tenant, variables_tenant=config.variables_tenant)

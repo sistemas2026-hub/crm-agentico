@@ -6260,12 +6260,19 @@ def interno_completar_cliente_del_contrato(contrato_id: str):
     valores = cuerpo.get("valores")
     #  Desde el 27/11/2026 tambien el precinto del cliente y la marca de la
     #  caja (texto), o `caja_sin_marca` (si o no). Lo demas, igual que antes.
+    #  Y desde el 28/11/2026 el `tecnico`: el id del usuario del proveedor que
+    #  la empresa eligio para el tecnico de la instalacion.
     aceptados = {"costo_instalacion", "serial_onu", "precinto_del_cliente",
-                 "marca_de_la_caja", "caja_sin_marca"}
+                 "marca_de_la_caja", "caja_sin_marca", "tecnico"}
     if not isinstance(valores, dict) or set(valores) - aceptados:
         return jsonify({"error": f"'valores' lleva solo {sorted(aceptados)}."}), 400
     if "caja_sin_marca" in valores and not isinstance(valores["caja_sin_marca"], bool):
         return jsonify({"error": "'caja_sin_marca' es si o no."}), 400
+    if "tecnico" in valores:
+        t = valores["tecnico"]
+        if isinstance(t, bool) or not (isinstance(t, int) and t > 0
+                                       or isinstance(t, str) and t.isdigit() and len(t) <= 20):
+            return jsonify({"error": "'tecnico' es el numero de un usuario del proveedor."}), 400
     for k in ("precinto_del_cliente", "marca_de_la_caja"):
         if k in valores and (not isinstance(valores[k], str) or len(valores[k]) > 200):
             return jsonify({"error": f"'{k}' es un texto corto."}), 400
@@ -7615,6 +7622,27 @@ def configuracion_perfiles_de_velocidad():
     except FileNotFoundError:
         return jsonify({"error": f"El tenant '{tenant}' no existe."}), 404
     return jsonify(activar_onu.perfiles_para_los_planes(config, tenant))
+
+
+@app.get("/configuracion/personal-del-proveedor")
+def configuracion_personal_del_proveedor():
+    """
+    El personal del proveedor, `{id, nombre}` de cada usuario (28/11/2026).
+    Para Programacion -> El contrato de instalacion, donde la empresa elige
+    que usuario del proveedor es cada tecnico de campo: ese queda como tecnico
+    en la ficha del cliente al completarla.
+
+    SOLO LEE: una llamada al proveedor. El correo y el usuario de cada
+    empleado NO salen (no hacen falta para elegir).
+    """
+    tenant = request.args.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta el parametro 'tenant'."}), 400
+    try:
+        config = _config_de(tenant)
+    except FileNotFoundError:
+        return jsonify({"error": f"El tenant '{tenant}' no existe."}), 404
+    return jsonify(alta_de_cliente.personal_del_proveedor(config, tenant))
 
 
 @app.get("/configuracion/rangos-de-ip")
