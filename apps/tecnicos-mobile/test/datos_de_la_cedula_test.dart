@@ -112,7 +112,8 @@ void main() {
   });
 
   test('un renglón con letras entre el rótulo y su valor: ya no es su valor', () {
-    expect(leerLaCedula('Apellidos\nNUIP 1.098.765.432\nPEREZ GOMEZ\nNombres\nJUAN CARLOS').apellidos, isNull);
+    //  El del NUIP sí se saca (en campo quedó justo ahí); otro rótulo no.
+    expect(leerLaCedula('Apellidos\nEstatura\nPEREZ GOMEZ\nNombres\nJUAN CARLOS').apellidos, isNull);
   });
 
   //  REVISIÓN DE LA 1.0.46 (04/12/2026): aflojar la búsqueda llenaba el nombre
@@ -147,6 +148,54 @@ void main() {
 
   test('un nombre que contiene «COL» no es el rótulo de nacionalidad', () {
     expect(leerLaCedula('Apellidos\nPEREZ GOMEZ\nNombres\nNICOLAS').nombres, 'NICOLAS');
+  });
+
+  //  LO QUE LEYÓ EL TELÉFONO DE VERDAD con la 1.0.46 (04/12/2026, «Ver lo que
+  //  se leyó de las fotos»), con los nombres cambiados: el rótulo salió
+  //  «Apelidos», el renglón del NUIP quedó entre el rótulo y su valor, y en
+  //  la franja del reverso una O salió como cero.
+  const String frenteDeCampo = 'CIUDADANIA  CÉDULA DE\nREPÚBLICA DE COLOMBIA\nApelidos\n'
+      'NUIP  1.098.765.432\nPEREZ GOMEZ\nNombres\nJUAN CARLOS\nNacionalidad\nEstatura\nSexo\n'
+      'COL\n1.70\nM\nFecha de nacimiento  GS\n03 FEB 2002  O+\nLugar de nacimiento\nBOGOTA';
+
+  test('el frente como lo leyó el teléfono en campo', () {
+    final DatosDeLaCedula d = leerLaCedula(frenteDeCampo);
+    expect(d.numero, '1098765432');
+    expect(d.apellidos, 'PEREZ GOMEZ');
+    expect(d.nombres, 'JUAN CARLOS');
+  });
+
+  test('el reverso como lo leyó el teléfono en campo: un cero por una O y un espacio de más', () {
+    final DatosDeLaCedula d = leerLaCedula('REGISTRADOR NACIONAL\nICCOL0012345678001<<<<<<<«<<\n'
+        '9001017 M30 01014 COL1098765432<5\nG0MEZ<PEREZ<<J UAN<CARLOS<<<\n04/12/2026, 17:17');
+    expect(d.apellidos, 'GOMEZ PEREZ');
+    expect(d.nombres, 'JUAN CARLOS');
+  });
+
+  //  REVISIÓN DE LA 1.0.47: en la AMARILLA el renglón «NUMERO» es la barrera
+  //  de arriba del apellido. Si el lector pierde el apellido, no puede entrar
+  //  lo que haya encima (la marca de agua con el nombre del técnico).
+  test('amarilla sin el valor del apellido: la marca de agua de arriba no entra', () {
+    final DatosDeLaCedula d = leerLaCedula(
+        'PEDRO RAMIREZ\n04/12/2026, 17:17\nNUMERO 1.234.567\nAPELLIDOS\nJUAN CARLOS\nNOMBRES');
+    expect(d.apellidos, isNull);
+    expect(d.nombres, isNull);
+  });
+
+  test('«REGISTRADOR NACIONAL» del reverso no es un apellido', () {
+    expect(leerLaCedula('REGISTRADOR NACIONAL\nAPELLIDOS\nJUAN CARLOS\nNOMBRES').apellidos, isNull);
+  });
+
+  test('digital con el NUIP pegado al rótulo en el mismo renglón: se lee igual', () {
+    final DatosDeLaCedula d =
+        leerLaCedula('Apellidos  NUIP 1.098.765.432\nPEREZ GOMEZ\nNombres\nJUAN CARLOS');
+    expect(d.numero, '1098765432');
+    expect(d.apellidos, 'PEREZ GOMEZ');
+  });
+
+  test('los renglones de la franja con muchos números no se vuelven nombres', () {
+    expect(leerLaCedula('ICC0L00123<<4567<<8001').apellidos, isNull);
+    expect(leerLaCedula('9001017M<<3001014COL1098765432').apellidos, isNull);
   });
 
   test('una marca rara del lector sobre una letra no tumba el nombre', () {
