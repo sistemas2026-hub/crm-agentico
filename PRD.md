@@ -2317,6 +2317,18 @@ Los saltos de línea se siguen mandando: no estorban, y el texto se lee bien en 
 
 **NO VERIFICADO:** cómo se ve una nota real con viñetas en el panel de WispHub. Va en la próxima instalación vigilada.
 
+**Verificado en producción (05/12/2026)**, leyendo en WispHub la forma de las respuestas, sin sus valores:
+- Ticket de la OT-610: el reporte trae 12 datos con viñeta y ningún guion.
+- Ticket de la OT-609: la nota de cierre trae solo el material, uno por viñeta (10 materiales).
+
+**Y una corrección.** En la OT-609 el reporte también llevaba el material, así que quedó dos veces en el ticket. El teléfono sincronizó el material a las 10:18:55, 31 s antes de enviarla a validación (10:19:26). La nota del proceso lo encontró cargado y lo puso, y la de cierre lo repitió.
+
+Desde ese día, en una instalación que valida una persona **la nota del proceso nunca lleva el material**, aunque ya esté cargado; va solo en la de cierre (`cierre_en_isp.material_va_en_el_cierre`). Ante la duda, si no se puede saber, el material se queda en la nota del proceso: repetirlo es menos malo que perderlo.
+
+Verificado:
+- `test_cierre_despues_de_aprobar` sección E: sin la validación de una persona sigue en el proceso, y ante la duda también;
+- la mutación (el proceso siempre con material) hace fallar la prueba.
+
 **Verificado después (28/11/2026):** la plantilla v8 de las fotos de la instalación quedó publicada en producción. Tiene 11 fotos, 4 privadas, y las instrucciones de la «Guía Fotográfica de Evidencias FTTH».
 - Sale «Dónde queda el equipo», que repetía «ONU instalada».
 - Entran «Entrada de la fibra» y «Foto del titular con la cédula» (privada).

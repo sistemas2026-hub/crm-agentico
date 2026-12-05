@@ -372,10 +372,14 @@ def anotar_reporte_del_tecnico(orden, profile=None) -> dict:
         return {"anotada": False, "codigo": "sin_ticket",
                 "detalle": "la orden no nacio de un ticket del ISP"}
 
+    from campo.services.cierre_en_isp import material_va_en_el_cierre
+
+    #  El proceso aca; el material, en la nota de cierre si va alla (05/12/2026).
     texto = resumen_de(
         orden, "",
         encabezado=f"Reporte de campo de la OT #{orden.numero}. "
-                   f"Pendiente de revision.")
+                   f"Pendiente de revision.",
+        con_material=not material_va_en_el_cierre(orden))
     return _pedir(orden, {
         "ticket": ticket,
         "texto": texto,

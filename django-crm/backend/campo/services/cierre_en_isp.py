@@ -102,8 +102,29 @@ def _material_consumido(orden) -> list[str]:
     return lineas
 
 
+def material_va_en_el_cierre(orden) -> bool:
+    """Si el material de esta orden va SOLO en la nota de cierre: una
+    instalacion que valida una persona (05/12/2026).
+
+    El usuario pidio el proceso en una respuesta y el material en otra
+    (28/11/2026). Pero el material puede estar cargado ANTES de enviar a
+    validacion: medido en produccion en la OT-609, el telefono sincronizo el
+    material 31 s antes de enviarla, la nota del proceso lo incluyo y la de
+    cierre lo repitio. Ante la duda, NO: el material se queda en la nota del
+    proceso, porque repetirlo es menos malo que perderlo.
+    """
+    try:
+        from campo.contrato import vigente_de
+        from campo.instalacion import _config
+
+        return (bool(_config(orden.org).get("validar_antes_de_activar"))
+                and vigente_de(orden) is not None)
+    except Exception:                                            # noqa: BLE001
+        return False
+
+
 def resumen_de(orden, nombre_de_quien_valida: str,
-               encabezado: str = "") -> str:
+               encabezado: str = "", con_material: bool = True) -> str:
     """Lo que queda escrito en el ticket del ISP: que se hizo, sin datos
     personales.
 
@@ -166,7 +187,8 @@ def resumen_de(orden, nombre_de_quien_valida: str,
         #  una lista de sistema.
         lineas.append(f"• {titulo}: {_tapar(valor)}{unidad}")
 
-    material = _material_consumido(orden)
+    #  Sin el material cuando va en la nota de cierre (`material_va_en_el_cierre`).
+    material = _material_consumido(orden) if con_material else []
     if material:
         lineas.append("")
         lineas.append("MATERIAL Y CANTIDAD")

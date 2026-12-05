@@ -171,3 +171,58 @@ def test_d2_sin_material_no_hay_bloque(orden, monkeypatch):
 
     monkeypatch.setattr(M, "materiales_de_orden", lambda o: {"consumido": []})
     assert cierre_en_isp.material_de(orden) == ""
+
+
+# --------------------------------------------------------------------------- #
+#  E. EL MATERIAL NO SE REPITE (05/12/2026)
+#     Medido en produccion en la OT-609: el telefono sincronizo el material
+#     31 s antes de enviarla a validacion, la nota del proceso lo incluyo y la
+#     de cierre lo repitio. El usuario habia pedido el proceso en una
+#     respuesta y el material en otra.
+# --------------------------------------------------------------------------- #
+@pytest.fixture
+def con_material(monkeypatch):
+    from campo.services import materiales_de_orden as M
+
+    monkeypatch.setattr(M, "materiales_de_orden", lambda o: {"consumido": [
+        {"material": {"nombre": "CONECTOR APC"}, "cantidad": "2"}]})
+    monkeypatch.setattr(cierre_en_isp, "numero_de_ticket", lambda contexto: "101476")
+
+
+def _nota_del_proceso(orden, monkeypatch):
+    from campo.services import nota_al_isp
+
+    pedidos = []
+    monkeypatch.setattr(nota_al_isp, "_pedir",
+                        lambda orden, cuerpo, profile=None: pedidos.append(cuerpo) or {})
+    nota_al_isp.anotar_reporte_del_tecnico(orden)
+    return pedidos[0]["texto"]
+
+
+def test_e1_instalacion_que_valida_una_persona_el_material_va_SOLO_en_el_cierre(
+        orden, config, user_profile, con_material, monkeypatch):
+    _contrato(_finalizada(orden), user_profile, estado=ContratoDeServicio.INSTALACION)
+    assert cierre_en_isp.material_va_en_el_cierre(orden) is True
+    texto = _nota_del_proceso(orden, monkeypatch)
+    assert texto.startswith("Reporte de campo de la OT")
+    assert "MATERIAL Y CANTIDAD" not in texto and "CONECTOR APC" not in texto
+    assert cierre_en_isp.material_de(orden) == "MATERIAL Y CANTIDAD\n• CONECTOR APC: 2"
+
+
+def test_e2_sin_la_validacion_de_una_persona_el_material_sigue_en_el_proceso(
+        orden, config, user_profile, con_material, monkeypatch):
+    config.validar_antes_de_activar = False
+    config.save()
+    _contrato(_finalizada(orden), user_profile, estado=ContratoDeServicio.INSTALACION)
+    assert cierre_en_isp.material_va_en_el_cierre(orden) is False
+    assert "• CONECTOR APC: 2" in _nota_del_proceso(orden, monkeypatch)
+
+
+def test_e3_ante_la_duda_el_material_se_queda_en_el_proceso(orden, monkeypatch):
+    from campo import instalacion
+
+    def _rompe(org):
+        raise RuntimeError("sin base")
+
+    monkeypatch.setattr(instalacion, "_config", _rompe)
+    assert cierre_en_isp.material_va_en_el_cierre(orden) is False

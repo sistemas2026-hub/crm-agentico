@@ -1532,14 +1532,17 @@ class CompletarTrabajoView(APIView):
         try:
             from campo import avisar_al_ticket
             from campo.services import nota_al_isp
-            from campo.services.cierre_en_isp import resumen_de
+            from campo.services.cierre_en_isp import material_va_en_el_cierre, resumen_de
 
             _quien = (getattr(getattr(request.profile, "user", None),
                               "name", "") or "").strip()
+            #  Igual que la nota al ticket del proveedor: sin el material si
+            #  va en la de cierre (05/12/2026).
             _texto = resumen_de(
                 orden, "",
                 encabezado=f"Reporte de campo de la OT #{orden.numero}. "
-                           f"Pendiente de revision.")
+                           f"Pendiente de revision.",
+                con_material=not material_va_en_el_cierre(orden))
             avisar_al_ticket.avisar(
                 orden,
                 f"{_quien + ': ' if _quien else ''}{_texto}",
