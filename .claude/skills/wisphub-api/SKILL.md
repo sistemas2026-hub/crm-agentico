@@ -1007,6 +1007,25 @@ con un `GET` posterior, no solo por el eco de la respuesta).
 > delante de cada dato**: separa un dato del otro aunque salgan seguidos. Es
 > lo que escribe `campo/services/cierre_en_isp.py` (PRD §8.52). Los saltos se
 > siguen mandando: no estorban y el texto se lee bien donde si se respetan.
+>
+> **CERRADO EL 05/12/2026: por la API no hay forma de que salgan renglones.**
+> El usuario pidio la nota de cierre «un material debajo del otro». Se midio
+> (ticket 101474, autorizado por el usuario, mismo estado y prioridad):
+>
+> | Se mando | WispHub |
+> |---|---|
+> | `<p>linea</p><p>linea</p>` -- lo que guarda SU PROPIO editor | **`400` «Se detectó contenido HTML no permitido.»**, no escribe nada |
+> | lineas separadas por U+2028 (separador de renglon de Unicode, texto) | `201`, lo guarda tal cual, y **el panel lo muestra como un espacio** |
+>
+> Por que las escritas a mano SI salen en renglones: leidas por la API (solo
+> la estructura), las del panel vienen como `<p>...</p>` (a veces con `<br>`);
+> las de Dexter, como texto con `\n` y sin etiquetas. El panel pinta el texto
+> crudo como HTML, y el HTML es justo lo que la API no deja entrar. No se
+> intenta nada para saltar ese control: la salida limpia seria que WispHub
+> muestre los saltos de linea de la API (pedido a su soporte).
+>
+> Tampoco sirve una respuesta por renglon: cada `POST /respuesta/` exige
+> `ticket-estado` (mueve el ticket) y llenaria el ticket de respuestas sueltas.
 
 > **No es "dejar un comentario": es responder Y MOVER EL TICKET.** `ticket-estado`
 > es obligatorio, asi que toda respuesta fija un estado. Comprobado sin querer:

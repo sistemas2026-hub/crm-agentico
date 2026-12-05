@@ -2329,6 +2329,14 @@ Verificado:
 - `test_cierre_despues_de_aprobar` sección E: sin la validación de una persona sigue en el proceso, y ante la duda también;
 - la mutación (el proceso siempre con material) hace fallar la prueba.
 
+**Renglones de verdad: no se puede por la API, y se le pide a WispHub (05/12/2026).** El usuario, viendo la nota de cierre de la OT-610 en un solo renglón: «quiero que la respuesta salga así», un material debajo del otro. Se midió en el ticket 101474, con su permiso:
+- `<p>` por renglón, que es lo que guarda el propio editor de WispHub: **400** «contenido HTML no permitido».
+- El separador de renglón de Unicode (U+2028): se guarda, pero **el panel lo muestra como un espacio**.
+
+Las respuestas escritas a mano salen en renglones porque el panel las guarda con `<p>`, y eso la API no lo deja entrar.
+
+El usuario eligió pedirle a WispHub que su panel muestre los saltos de línea de la API. No se adjunta una imagen ni se manda una respuesta por material. Dexter sigue mandando los saltos, así que el día que WispHub lo cambie salen solos. Detalle en la skill `wisphub-api`.
+
 **Verificado después (28/11/2026):** la plantilla v8 de las fotos de la instalación quedó publicada en producción. Tiene 11 fotos, 4 privadas, y las instrucciones de la «Guía Fotográfica de Evidencias FTTH».
 - Sale «Dónde queda el equipo», que repetía «ONU instalada».
 - Entran «Entrada de la fibra» y «Foto del titular con la cédula» (privada).
