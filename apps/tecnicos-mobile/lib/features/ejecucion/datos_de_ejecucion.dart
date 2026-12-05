@@ -182,6 +182,21 @@ abstract class FuenteDeEjecucion {
   /// Todo lo de la orden, o `null` si no hay identidad o la orden no está.
   Future<DatosDeEjecucion?> cargar(String ordenId);
 
+  /// EL TITULAR DEL CONTRATO elegido antes de la cédula (04/12/2026): si va a
+  /// nombre de otra persona. Solo vive en el teléfono.
+  Future<bool> titularEsOtraPersona({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  });
+
+  Future<void> guardarTitularDelContrato({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required bool otraPersona,
+  });
+
   /// Guarda una respuesta apenas se escribe. No espera a nada.
   Future<void> guardarCampo({
     required String orgId,
@@ -189,6 +204,16 @@ abstract class FuenteDeEjecucion {
     required String ordenId,
     required String clave,
     required dynamic valor,
+  });
+
+  /// Guarda varias respuestas JUNTAS, en una sola escritura (01/12/2026).
+  /// Para lo que el servidor exige completo en un solo envío --el cobro de
+  /// TV--: guardadas de a una, la sincronización podría llevarse la mitad.
+  Future<void> guardarCampos({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required Map<String, dynamic> valores,
   });
 
   /// Deja una foto o una firma esperando turno para subir.
@@ -357,6 +382,24 @@ class FuenteLocalDeEjecucion implements FuenteDeEjecucion {
   }
 
   @override
+  Future<bool> titularEsOtraPersona({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  }) =>
+      _db.titularEsOtraPersona(orgId: orgId, profileId: profileId, ordenId: ordenId);
+
+  @override
+  Future<void> guardarTitularDelContrato({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required bool otraPersona,
+  }) =>
+      _db.guardarTitularDelContrato(
+          orgId: orgId, profileId: profileId, ordenId: ordenId, otraPersona: otraPersona);
+
+  @override
   Future<void> guardarCampo({
     required String orgId,
     required String profileId,
@@ -370,6 +413,20 @@ class FuenteLocalDeEjecucion implements FuenteDeEjecucion {
         ordenId: ordenId,
         campoClave: clave,
         valor: valor,
+      );
+
+  @override
+  Future<void> guardarCampos({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required Map<String, dynamic> valores,
+  }) =>
+      _db.saveDatosCampos(
+        orgId: orgId,
+        profileId: profileId,
+        ordenId: ordenId,
+        valores: valores,
       );
 
   @override
@@ -613,6 +670,74 @@ List<GrupoDeEvidencias> agruparPorPaso({
 }
 
 
+/// «Este botón sale solo si el dato [campo] vale [valor]» (02/12/2026).
+class CondicionDeBoton {
+  const CondicionDeBoton({required this.campo, required this.valor});
+
+  /// El id del dato en la plantilla: así guarda la app las respuestas.
+  final String campo;
+  final String valor;
+
+  bool seCumple(Map<String, dynamic> valores) =>
+      (valores[campo] ?? '').toString().trim().toLowerCase() ==
+      valor.trim().toLowerCase();
+
+  /// `{"censo": {"campo": "...", "valor": "No"}}`. Lo que no se entiende se
+  /// descarta CON SU BOTÓN escondido, nunca mostrándolo siempre: una
+  /// condición ilegible no vuelve el botón incondicional.
+  static Map<String, CondicionDeBoton> leer(dynamic crudo) {
+    if (crudo is! Map) return const <String, CondicionDeBoton>{};
+    return <String, CondicionDeBoton>{
+      for (final MapEntry<dynamic, dynamic> e in crudo.entries)
+        e.key.toString(): (e.value is Map &&
+                (e.value['campo'] ?? '').toString().isNotEmpty &&
+                (e.value['valor'] ?? '').toString().isNotEmpty)
+            ? CondicionDeBoton(
+                campo: e.value['campo'].toString(), valor: e.value['valor'].toString())
+            : const CondicionDeBoton(campo: '', valor: '\u0000'),
+    };
+  }
+}
+
+/// «USAR ESTE PUERTO» CONTESTA LA PREGUNTA (03/12/2026). El usuario: «al
+/// momento de presionar usar puerto debería cambiar automático el hay puerto
+/// no a sí». El censo salió porque el técnico contestó la pregunta de su
+/// condición («¿Hay puerto disponible?» = «No»); al conseguir un puerto, la
+/// respuesta pasa a la OTRA opción.
+///
+/// Solo si la pregunta tiene exactamente dos opciones: con tres o más no hay
+/// una «otra» que se pueda elegir sin adivinar, y entonces no se toca nada.
+/// Devuelve `(id del dato, respuesta nueva)` o null.
+(String, String)? respuestaAlConseguirPuerto(
+    PasoDeEjecucion paso, List<dynamic> campos, {String boton = 'censo'}) {
+  final CondicionDeBoton? c = paso.botonesSi[boton];
+  if (c == null || c.campo.isEmpty) return null;
+  //  Un `for` y no `firstWhere(orElse: () => null)`: si la lista llega
+  //  tipada (`List<Map<String, dynamic>>`), ese `orElse` revienta en tiempo
+  //  de ejecucion. Lo encontro la prueba de la pantalla, no la unitaria.
+  //  Las opciones las lee el lector UNICO del esquema
+  //  (`CampoDelFormulario.desdeEsquema`): lo exige arquitectura_esquema_test.
+  CampoDelFormulario? campo;
+  for (final dynamic x in campos) {
+    if (x is! Map) continue;
+    final CampoDelFormulario leido = CampoDelFormulario.desdeEsquema(
+        Map<String, dynamic>.from(x), const <String, dynamic>{});
+    if (leido.id == c.campo) {
+      campo = leido;
+      break;
+    }
+  }
+  if (campo == null) return null;
+  final List<String> opciones = campo.opciones;
+  String llano(Object? o) => (o ?? '').toString().trim().toLowerCase();
+  if (opciones.length != 2) return null;
+  final List<String> otras = <String>[
+    for (final dynamic o in opciones)
+      if (llano(o) != llano(c.valor)) o.toString(),
+  ];
+  return otras.length == 1 ? (c.campo, otras.single) : null;
+}
+
 /// Un paso de la intervención, con lo que se registra en él.
 class PasoDeEjecucion {
   const PasoDeEjecucion({
@@ -622,12 +747,27 @@ class PasoDeEjecucion {
     required this.evidencias,
     this.descripcion = '',
     this.botones = const <String>[],
+    this.botonesSi = const <String, CondicionDeBoton>{},
   });
 
   /// Los botones que la plantilla pone en este paso: `contrato` y/o
   /// `reportar` (26/11/2026). Vacío en todos los pasos = la pantalla los
   /// pone donde siempre.
   final List<String> botones;
+
+  /// «MOSTRAR SOLO SI…» (02/12/2026). El usuario, probando el censo: «debería
+  /// salir apenas se presiona no en hay puerto disponible en la caja». Un
+  /// botón con condición sale recién cuando el técnico eligió esa respuesta.
+  /// La pregunta y la respuesta las pone cada empresa en su plantilla.
+  final Map<String, CondicionDeBoton> botonesSi;
+
+  /// Si el botón sale ahora, con lo que el técnico ya respondió. Solo
+  /// presentación: el servidor no confía en esto para nada.
+  bool muestra(String boton, Map<String, dynamic> valores) {
+    if (!botones.contains(boton)) return false;
+    final CondicionDeBoton? c = botonesSi[boton];
+    return c == null || c.seCumple(valores);
+  }
 
   /// El id del paso en la plantilla, o vacío para «Otros datos».
   final String id;
@@ -697,6 +837,7 @@ List<PasoDeEjecucion> pasosDeEjecucion({
       botones: <String>[
         for (final dynamic b in (paso['botones'] as List? ?? const <dynamic>[])) b.toString(),
       ],
+      botonesSi: CondicionDeBoton.leer(paso['botones_si']),
       campos: susCampos,
       evidencias: susFotos,
     ));

@@ -500,8 +500,22 @@ def clave_de_reparto(precios_por_plan=None, plazo_de=None, ahora=None):
     """La clave con que se ordena lo que se reparte, con su desempate estable
     por numero (ver «EL ORDEN, Y POR QUE ESE» arriba)."""
     if plazo_de is None:                      # import tardio: evita el ciclo
+        from operaciones.sla import _calendario_de
         from operaciones.sla import plazo_de as _plazo
-        plazo_de = _plazo
+
+        #  EL CALENDARIO, UNA VEZ POR EMPRESA (01/12/2026). `plazo_de` sin
+        #  calendario lo busca en la base en CADA llamada --calendario y
+        #  festivos, dos consultas-- y esta clave se llama una vez por orden:
+        #  Programacion, con 382 ordenes esperando, hacia 764 consultas
+        #  repetidas. En produccion, con la base lejos, eran ~15 s de espera
+        #  en cada visita. Es el mismo calendario: el orden no cambia.
+        calendarios: dict = {}
+
+        def plazo_de(o, ahora=None):
+            org = getattr(o, "org_id", None)
+            if org not in calendarios:
+                calendarios[org] = _calendario_de(o)
+            return _plazo(o, ahora=ahora, calendario=calendarios[org])
     precios = precios_por_plan or {}
 
     def clave(o):

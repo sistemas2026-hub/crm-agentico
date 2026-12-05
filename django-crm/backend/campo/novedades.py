@@ -247,21 +247,36 @@ def fuera_por_novedad(org, fecha, ahora=None) -> set:
 def pausa_de(org, profile_ids, ahora=None):
     """La novedad vigente de alguna de esas cuentas, o None. La lee la regla de
     los 30 minutos: mientras dure, no acusa."""
+    if not set(profile_ids):
+        return None
+    return pausa_entre(vigentes_con_afectados(org, ahora), profile_ids)
+
+
+def vigentes_con_afectados(org, ahora=None) -> list:
+    """[(novedad, cuentas que frena)] de hoy en la empresa. Se lee UNA vez y
+    se cruza con cada orden con `pausa_entre` (30/11/2026): `pausa_de` por
+    orden repetia esta lectura entera para cada una de las del dia."""
     from campo import reparto as R
     from campo.cuadrillas import destinatarios
 
     ahora = ahora or timezone.now()
     hoy = ahora.astimezone(R._zona_de(org)).date()
-    ids = set(profile_ids)
-    if not ids:
-        return None
+    lista = []
     for n in vigentes_de(org, hoy, ahora):
         afectados = {n.profile_id}
         if n.jornada is not None:
             afectados |= {r["profile"].id for r in destinatarios(n.jornada)["reciben"]}
-        if afectados & ids:
-            return n
-    return None
+        lista.append((n, afectados))
+    return lista
+
+
+def pausa_entre(vigentes, profile_ids):
+    """La primera novedad de `vigentes_con_afectados` que frena a alguna de
+    esas cuentas, o None."""
+    ids = set(profile_ids)
+    if not ids:
+        return None
+    return next((n for n, afectados in vigentes if afectados & ids), None)
 
 
 def a_json(n, ahora=None) -> dict:

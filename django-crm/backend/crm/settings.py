@@ -106,6 +106,9 @@ MIDDLEWARE = [
     # la org que pone GetProfileAndOrg, y falla en silencio para que una marca
     # de telemetria no pueda tumbar la peticion de un tecnico.
     "campo.middleware_contacto.ContactoDeCampoMiddleware",
+    # El calendario laboral se lee una vez por peticion, no una por caso
+    # (business_hours/calendar.py, 30/11/2026). Sin estado entre peticiones.
+    "business_hours.calendar.CalendarioPorPedido",
 ]
 
 ROOT_URLCONF = "crm.urls"

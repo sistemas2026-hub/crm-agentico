@@ -1,4 +1,4 @@
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import { mensajeDeError } from '$lib/server/v2/mensaje-de-error.js';
 import {
   leerExistencias,
@@ -15,10 +15,13 @@ import {
   leerReservas,
   reservar,
   liberarReserva,
+  ponerPlazoReservas,
   trasladar,
   leerConteos,
+  leerConteo,
   abrirConteo,
-  anotarConteo,
+  anotarConteoEnLote,
+  descartarConteo,
   cerrarConteo,
   // Fase 3
   leerProveedores,
@@ -36,9 +39,17 @@ import {
   leerMateriales,
   crearMaterial,
   editarMaterial,
+  editarUbicacion,
   subirImagenMaterial,
   quitarImagenMaterial,
 } from '$lib/server/v2/inventario.js';
+
+/** Las pestañas de la pantalla (las mismas que GRUPOS en +page.svelte).
+ *  Sin `export`: un +page.server.js no puede exportar otros nombres. */
+const PESTANAS_VALIDAS = new Set([
+  'existencias', 'entrada', 'despacho', 'devolucion', 'traslado', 'reservas',
+  'conteo', 'compras', 'reportes', 'serie', 'materiales', 'ubicaciones',
+]);
 
 /**
  * El inventario de la empresa.
@@ -58,7 +69,10 @@ export async function load({ url, cookies }) {
   // `apiRequest` lee el token de aca. `locals` no tiene cookies en un load.
   const ctx = { cookies };
   const serie = (url.searchParams.get('serie') ?? '').trim();
-  const ver = (url.searchParams.get('ver') ?? 'existencias').trim();
+  // Una pestaña que no existe abre Existencias: antes dejaba la pantalla en
+  // blanco, sin ninguna pestaña marcada (02/12/2026, `?ver=despachar`).
+  const pedida = (url.searchParams.get('ver') ?? '').trim();
+  const ver = PESTANAS_VALIDAS.has(pedida) ? pedida : 'existencias';
   const ubicacionPedida = (url.searchParams.get('ubicacion') ?? '').trim();
 
   const [existencias, catalogo, ubicaciones, personas] = await Promise.all([
@@ -100,9 +114,24 @@ export async function load({ url, cookies }) {
     extra.catalogo = m.materiales;
     extra.errorExtra = m.error;
   } else if (ver === 'conteo') {
-    const conteos = await leerConteos(ctx);
+    // El conteo que se muestra: el pedido por link (`?conteo=`, uno cerrado del
+    // historial o uno abierto de otra ubicación), o si no el abierto de la
+    // ubicación elegida. Con `?conteo=` las dos lecturas van en paralelo.
+    const pedido = (url.searchParams.get('conteo') ?? '').trim();
+    const [conteos, delPedido] = await Promise.all([
+      leerConteos(ctx),
+      pedido ? leerConteo(ctx, pedido) : Promise.resolve(null),
+    ]);
     extra.conteos = conteos.conteos;
-    extra.errorExtra = conteos.error;
+    let detalle = delPedido;
+    if (!pedido) {
+      const abierto = conteos.conteos.find(
+        (c) => c.estado === 'borrador' && c.ubicacion_id === elegida
+      );
+      if (abierto) detalle = await leerConteo(ctx, abierto.id);
+    }
+    extra.conteo = detalle?.conteo ?? null;
+    extra.errorExtra = conteos.error || Boolean(detalle?.error);
   } else if (ver === 'compras') {
     const [provs, val] = await Promise.all([
       leerProveedores(ctx),
@@ -405,6 +434,29 @@ export const actions = {
     }
   },
 
+  /** Las reservas sin plazo de una ubicación pasan a vencer (02/12/2026). */
+  plazoReservas: async ({ request, cookies }) => {
+    const f = await request.formData();
+    const horas = Number.parseInt(String(f.get('horas') ?? ''), 10);
+    if (!Number.isFinite(horas)) {
+      return fail(400, { error: 'Falta cuántas horas de plazo.' });
+    }
+    try {
+      const r = await ponerPlazoReservas({ cookies }, String(f.get('ubicacion') ?? ''), horas);
+      const n = r?.con_plazo ?? 0;
+      return {
+        //  Para que la pantalla lo diga donde estaba el aviso, no en el panel
+        //  de «Nueva reserva».
+        de: 'plazo',
+        hecho: n
+          ? `${n === 1 ? 'La reserva vence' : `Las ${n} reservas vencen`} en ${horas} h. Al vencer se liberan solas.`
+          : 'No había reservas sin plazo en esta ubicación.'
+      };
+    } catch (e) {
+      return fail(400, { error: mensajeDe(e) });
+    }
+  },
+
   /** Bodega atiende o rechaza un pedido del técnico (18/10/2026). */
   resolverPedido: async ({ request, cookies }) => {
     const f = await request.formData();
@@ -442,40 +494,55 @@ export const actions = {
   abrirConteo: async ({ request, cookies }) => {
     const f = await request.formData();
     try {
-      const r = await abrirConteo({ cookies }, String(f.get('ubicacion')));
-      return { hecho: 'Conteo abierto. Anotá lo que vayas contando.', conteo: r?.id };
+      await abrirConteo({ cookies }, String(f.get('ubicacion')));
+    } catch (e) {
+      return fail(409, { error: mensajeDe(e) });
+    }
+    // A la planilla de esa ubicación: la carga la encuentra como el abierto.
+    redirect(303, `?ver=conteo&ubicacion=${encodeURIComponent(String(f.get('ubicacion')))}`);
+  },
+
+  /** La planilla entera, sin cerrar (02/12/2026). */
+  guardarConteo: async ({ request, cookies }) => {
+    const f = await request.formData();
+    try {
+      const lineas = JSON.parse(String(f.get('lineas') ?? '[]'));
+      if (!lineas.length) return { hecho: 'No había nada nuevo que guardar.' };
+      const r = await anotarConteoEnLote({ cookies }, String(f.get('conteo')), lineas);
+      return { hecho: `Guardado: ${r?.anotadas ?? 0} material(es) contados${r?.quitadas ? `, ${r.quitadas} quitado(s)` : ''}.` };
     } catch (e) {
       return fail(409, { error: mensajeDe(e) });
     }
   },
 
-  anotarConteo: async ({ request, cookies }) => {
+  /** Tira un borrador: todavía no escribió nada en el libro. */
+  descartarConteo: async ({ request, cookies }) => {
     const f = await request.formData();
     try {
-      await anotarConteo({ cookies }, String(f.get('conteo')), {
-        material: f.get('material'),
-        cantidad: f.get('cantidad'),
-        motivo: f.get('motivo') ?? '',
-      });
-      return { hecho: 'Anotado.', conteo: String(f.get('conteo')) };
+      await descartarConteo({ cookies }, String(f.get('conteo')));
     } catch (e) {
       return fail(409, { error: mensajeDe(e) });
     }
+    redirect(303, `?ver=conteo&ubicacion=${encodeURIComponent(String(f.get('ubicacion') ?? ''))}`);
   },
+
 
   cerrarConteo: async ({ request, cookies }) => {
     const f = await request.formData();
+    const id = String(f.get('conteo'));
     try {
-      const r = await cerrarConteo({ cookies }, String(f.get('conteo')));
-      return {
-        hecho: `Conteo cerrado. ${r?.ajustes ?? 0} ajuste(s) escritos.`,
-        // Las líneas viajan enteras, las que cuadraron incluidas: un conteo que
-        // solo muestra diferencias no deja ver cuánto se revisó.
-        lineasConteo: r?.lineas ?? [],
-      };
+      // Lo que está en la planilla y no se guardó viaja con el cierre: cerrar
+      // sin guardar antes no puede perder lo que se acaba de escribir.
+      const lineas = JSON.parse(String(f.get('lineas') ?? '[]'));
+      if (lineas.length) await anotarConteoEnLote({ cookies }, id, lineas);
+      await cerrarConteo({ cookies }, id);
     } catch (e) {
       return fail(409, { error: mensajeDe(e) });
     }
+    // Al resultado guardado (02/12/2026): se puede volver a abrir desde el
+    // historial, y no solo verse una vez en la respuesta del cierre. Fuera del
+    // `try`: `redirect` se lanza, y el `catch` lo convertiría en error.
+    redirect(303, `?ver=conteo&conteo=${encodeURIComponent(id)}&ubicacion=${encodeURIComponent(String(f.get('ubicacion') ?? ''))}`);
   },
 
   // --- Fase 3 -------------------------------------------------------------
@@ -546,6 +613,30 @@ export const actions = {
       return { hecho: `${que} ${r?.nombre} quedó dada de alta.` };
     } catch (e) {
       return fail(409, { error: mensajeDe(e) });
+    }
+  },
+
+  // Corregir o dar de baja una bodega o vehículo (04/12/2026). Un solo
+  // formulario: `baja=1` es el botón de dar de baja; si no, se guardan el
+  // nombre y las notas. El backend se niega a dar de baja una con material.
+  editarUbicacion: async ({ request, cookies }) => {
+    const f = await request.formData();
+    const id = String(f.get('id') ?? '').trim();
+    const baja = String(f.get('baja') ?? '') === '1';
+    try {
+      const r = baja
+        ? await editarUbicacion({ cookies }, id, { activa: false })
+        : await editarUbicacion({ cookies }, id, {
+            nombre: String(f.get('nombre') ?? '').trim(),
+            notas: String(f.get('notas') ?? '').trim()
+          });
+      return {
+        hecho: baja
+          ? `${r?.nombre} quedó dada de baja: ya no aparece para operar. Sus movimientos siguen en el libro.`
+          : `${r?.nombre} quedó guardada.`
+      };
+    } catch (e) {
+      return fail(409, { error: mensajeDe(e), ubicacionConError: id });
     }
   },
 

@@ -179,6 +179,12 @@ class ApiEndpoints {
   static String activarOnuDeLaOrden(String ordenId) =>
       '$baseUrl/api/campo/trabajos/$ordenId/onu/activar/';
 
+  // El censo de una caja llena (02/12/2026). Ver campo/censo_de_caja.py.
+  static String censoDeCaja(String ordenId) =>
+      '$baseUrl/api/campo/trabajos/$ordenId/censo-de-caja/';
+  static String usarPuertoDelCenso(String ordenId) =>
+      '$baseUrl/api/campo/trabajos/$ordenId/censo-de-caja/usar/';
+
   // Aliases convenientes
   static String accionTrabajo(String id, String accion) {
     if (accion == 'completar') return trabajoCompletar(id);

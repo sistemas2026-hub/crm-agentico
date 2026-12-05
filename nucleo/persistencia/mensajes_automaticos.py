@@ -44,6 +44,28 @@ def ya_escribio(tenant: str, numero: str) -> bool:
         return cur.fetchone() is not None
 
 
+def ultimo_mensaje_del_cliente(tenant: str, numero: str):
+    """Cuando escribio por ultima vez este numero por WhatsApp, o None.
+
+    Es lo que abre la ventana de 24 h (whatsapp.estado_de_ventana): solo los
+    mensajes DEL CLIENTE, nunca una respuesta nuestra ni una plantilla. Se
+    compara con el numero tal como llega y solo con sus digitos: el aviso lo
+    toma de la ficha del ISP, y WhatsApp lo guarda sin '+' ni espacios.
+    """
+    digitos = "".join(ch for ch in str(numero or "") if ch.isdigit())
+    with sesion(tenant) as (cur, org):
+        cur.execute(
+            """select max(m.creado_en) as ultimo
+                 from asistente.messages m
+                 join asistente.conversations c
+                   on c.id = m.conversation_id and c.organization_id = m.organization_id
+                where c.organization_id = %s and c.canal = 'whatsapp'
+                  and c.usuario_externo in (%s, %s)
+                  and m.rol = 'user'""", (org, str(numero or ""), digitos))
+        fila = cur.fetchone()
+        return (fila or {}).get("ultimo") if fila else None
+
+
 def caidas_avisadas(tenant: str, servicios: list[str], dias: int) -> dict[str, str]:
     """
     {servicio: hora en que cayo} de los servicios a los que el aviso de caida
@@ -66,3 +88,39 @@ def caidas_avisadas(tenant: str, servicios: list[str], dias: int) -> dict[str, s
             _, servicio, cayo = str(fila["clave"]).split(":", 2)
             salida[servicio] = cayo
         return salida
+
+
+def avisos_de_suspension(tenant: str, dias: int) -> dict[str, list[dict]]:
+    """
+    {servicio: [{deuda, numero, creado_en}]} de los recordatorios a suspendidos
+    de los ultimos 'dias', EN CUALQUIER ESTADO: uno reservado sin confirmar o
+    uno que Meta rechazo tambien cuentan como intento, para no insistir mas de
+    lo que la empresa permite (aviso_de_suspension.py, 01/12/2026). Lo lee de
+    la clave 'suspension:<servicio>:<deuda>:<n>:<resumen del numero>'.
+    """
+    with sesion(tenant) as (cur, org):
+        cur.execute(
+            """select clave, creado_en from asistente.mensajes_automaticos
+                where organization_id = %s and evento = 'suspension'
+                  and creado_en >= now() - make_interval(days => %s::int)
+                order by creado_en""", (org, int(dias)))
+        salida: dict[str, list[dict]] = {}
+        for fila in cur.fetchall():
+            partes = str(fila["clave"]).split(":")
+            if len(partes) != 5:
+                continue
+            salida.setdefault(partes[1], []).append(
+                {"deuda": partes[2], "numero": partes[4], "creado_en": fila["creado_en"]})
+        return salida
+
+
+def cuantos_desde(tenant: str, evento: str, desde) -> int:
+    """Cuantos avisos de 'evento' se reservaron desde 'desde' (un datetime con
+    zona). Para el techo diario del recordatorio a suspendidos."""
+    with sesion(tenant) as (cur, org):
+        cur.execute(
+            """select count(*) as n from asistente.mensajes_automaticos
+                where organization_id = %s and evento = %s and creado_en >= %s""",
+            (org, evento, desde))
+        fila = cur.fetchone()
+        return int(fila["n"] if fila else 0)

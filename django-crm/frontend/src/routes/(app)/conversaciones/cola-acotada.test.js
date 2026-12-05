@@ -49,6 +49,24 @@ describe('la cola de Conversaciones', () => {
     expect(datos.conversaciones[0]).toMatchObject({ no_leidos: 3, etiquetas_del_equipo: ['vip'] });
   });
 
+  /* 01/12/2026: la marca de la cola. El sondeo la compara con la que
+     devuelve /api/conversaciones/marca; si este load la dejara caer, la
+     pantalla recargaría la cola entera cada 8 s como antes, sin ningún error
+     a la vista. Un motor viejo la deja en null, no en undefined. */
+  it('la marca de la cola llega a la pantalla, y sin ella es null', async () => {
+    const conMarca = vi.fn(async () => ({ ok: true, json: async () => ({ conversaciones: [], marca: 'a1b2' }) }));
+    const d1 = /** @type {any} */ (await load(/** @type {any} */ ({
+      fetch: conMarca, depends: () => {}, locals: { tenant: 'rapilink', user: { id: '1', name: 'Ana' } }
+    })));
+    expect(d1.marca).toBe('a1b2');
+
+    const sinMarca = vi.fn(async () => ({ ok: true, json: async () => ({ conversaciones: [] }) }));
+    const d2 = /** @type {any} */ (await load(/** @type {any} */ ({
+      fetch: sinMarca, depends: () => {}, locals: { tenant: 'rapilink', user: { id: '1', name: 'Ana' } }
+    })));
+    expect(d2.marca).toBe(null);
+  });
+
   it('un motor sin catálogo (versión vieja) deja una lista vacía, no undefined', async () => {
     const fetch = vi.fn(async () => ({ ok: true, json: async () => ({ conversaciones: [] }) }));
     const datos = /** @type {any} */ (await load(/** @type {any} */ ({

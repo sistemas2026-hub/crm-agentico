@@ -42,6 +42,7 @@
   import { ordenar, tramoEspera, esperaMaximaDe } from '$lib/conversaciones/cola/ordenamiento.js';
   import { deLaPestana, contarPestanas, titularDeCola } from '$lib/conversaciones/cola/pestanas.js';
   import { intencionDelEnlace, deLaBanda } from '$lib/conversaciones/cola/enlace.js';
+  import { hayQueRecargar } from '$lib/conversaciones/cola/sondeo.js';
   import { rotuloDe } from '$lib/conversaciones/rotulos.js';
   import CargaEquipo from '$lib/conversaciones/cola/CargaEquipo.svelte';
   import { restanteDeVentana } from '$lib/conversaciones/ventana.js';
@@ -102,16 +103,42 @@
   // apenas la pestaña vuelve a estar visible, en vez de esperar al proximo
   // tick -- confirmado en vivo (agosto 2026): sin esto, dos pestañas
   // (conversaciones + simulador) no mostraban el mensaje nuevo en minutos.
+  //
+  // PRIMERO LA MARCA, DESPUÉS LA COLA (01/12/2026). Medido en producción: la
+  // cola entera son 373 KB (268 chats) y tardaba 1 s o 27 s según cuán
+  // ocupado estuviera el motor; pedirla cada 8 s por pestaña era la mayor
+  // parte de lo que el motor atendía. Ahora cada vuelta pide solo la marca
+  // (`/api/conversaciones/marca`, una línea) y recarga únicamente si cambió
+  // (`hayQueRecargar`, que ante cualquier duda recarga como antes). Y de a
+  // una: si una vuelta no volvió, la siguiente no se apila encima.
   $effect(() => {
-    const intervalo = setInterval(() => {
-      if (document.visibilityState === 'visible') invalidate('app:conversaciones');
-    }, 8000);
+    let enCamino = false;
+    async function revisar() {
+      if (document.visibilityState !== 'visible' || enCamino) return;
+      enCamino = true;
+      try {
+        /** @type {{ marca?: string | null } | null} */
+        let respuesta = null;
+        try {
+          const r = await fetch('/api/conversaciones/marca');
+          if (r.ok) respuesta = await r.json();
+        } catch {
+          // Sin red: `respuesta` queda en null y se recarga como siempre.
+        }
+        if (hayQueRecargar(data.marca ?? null, respuesta)) await invalidate('app:conversaciones');
+      } finally {
+        enCamino = false;
+      }
+    }
+    const intervalo = setInterval(revisar, 8000);
     // Dos señales, no una: 'visibilitychange' no siempre alcanza (algunos
     // navegadores/arreglos de ventana no la disparan de forma confiable
     // segun como se cambia de pestaña o ventana). 'focus' de la ventana es
     // una segunda red -- entre las dos, es dificil que ninguna dispare al
     // volver.
-    const alVolver = () => invalidate('app:conversaciones');
+    const alVolver = () => {
+      revisar();
+    };
     document.addEventListener('visibilitychange', alVolver);
     window.addEventListener('focus', alVolver);
     return () => {

@@ -10,6 +10,8 @@ library;
 
 import 'package:campo/core/sync/sync_queue_service.dart';
 import 'package:campo/core/theme/app_theme.dart';
+import 'package:campo/features/censo_de_caja/censo_de_caja.dart';
+import 'package:campo/features/ejecucion/datos_de_ejecucion.dart';
 import 'package:campo/features/ejecucion/ejecucion_screen.dart';
 import 'package:campo/features/contrato/contrato_screen.dart';
 import 'package:flutter/material.dart';
@@ -26,13 +28,15 @@ void _pantallaAlta(WidgetTester t) {
   addTearDown(t.view.resetDevicePixelRatio);
 }
 
-Widget _app(FuenteDeEjecucionFalsa fuente, {ApiDelContrato api = const _SinContrato()}) =>
+Widget _app(FuenteDeEjecucionFalsa fuente,
+        {ApiDelContrato api = const _SinContrato(), ApiDelCenso censo = const ApiDelCenso()}) =>
     MaterialApp(
       theme: AppTheme.lightTheme,
       home: EjecucionScreen(
         ordenId: 'ot-1',
         fuente: fuente,
         apiDelContrato: api,
+        apiDelCenso: censo,
         resumenDeSync: const SyncSummary(
           status: SyncStatus.idle,
           isSyncing: false,
@@ -57,6 +61,24 @@ class _ContratoFalso extends ApiDelContrato {
 
 class _SinContrato extends _ContratoFalso {
   const _SinContrato() : super(const <String, dynamic>{'contrato': null});
+}
+
+/// Un censo ya consultado, con un puerto libre para usar.
+class _CensoConUnLibre extends ApiDelCenso {
+  const _CensoConUnLibre();
+  static const Map<String, dynamic> _censo = <String, dynamic>{
+    'id': 'c1', 'caja': 'CTO 2', 'estado': 'listo', 'estado_etiqueta': 'Listo',
+    'precintos': <Map<String, dynamic>>[
+      <String, dynamic>{'id': 'l1', 'precinto': '9429', 'veredicto': 'libre',
+        'veredicto_etiqueta': 'Libre', 'motivo': 'Es de un cliente cancelado.', 'usada': false},
+    ],
+  };
+  @override
+  Future<Map<String, dynamic>> leer(String ordenId) async =>
+      <String, dynamic>{'disponible': true, 'censo': _censo};
+  @override
+  Future<Map<String, dynamic>> usar(String ordenId, String lineaId) async =>
+      <String, dynamic>{'precinto': <String, dynamic>{'id': lineaId, 'usada': true}};
 }
 
 Map<String, dynamic> _seguimiento() => <String, dynamic>{
@@ -179,6 +201,239 @@ void main() {
     expect(find.text('Ver el contrato'), findsNothing, reason: 'un paso sin botones no los muestra');
     expect(find.text('Bloqueo'), findsNothing);
     expect(find.text('Cierre de trabajo'), findsNothing);
+  });
+
+  //  EL TITULAR DEL CONTRATO, ANTES DE LA CÉDULA (04/12/2026). El usuario:
+  //  «poner el botón de a nombre de otra persona afuera, antes de poner la
+  //  cédula».
+  testWidgets('en el paso del contrato se elige el titular, se recuerda y el contrato abre así',
+      (WidgetTester t) async {
+    _pantallaAlta(t);
+    final FuenteDeEjecucionFalsa f = _conBotonesPorPaso();
+    await t.pumpWidget(_app(f));
+    await t.pumpAndSettle();
+    expect(find.text('Titular del contrato'), findsNothing, reason: 'solo en el paso del contrato');
+
+    await t.tap(find.bySemanticsLabel(RegExp(r'^Paso 2(, completo)?$')));
+    await t.pumpAndSettle();
+    expect(find.text('Titular del contrato'), findsOneWidget);
+    expect(_alto(t, find.text('Titular del contrato')), lessThan(_alto(t, find.text('Ver el contrato'))));
+    await t.tap(find.text('Otra persona'));
+    await t.pumpAndSettle();
+    expect(f.titularOtraPersona['ot-1'], isTrue, reason: 'se recuerda por orden');
+
+    await t.tap(find.text('Ver el contrato'));
+    await t.pumpAndSettle();
+    expect(t.widget<ContratoScreen>(find.byType(ContratoScreen)).empezarConOtraPersona, isTrue);
+  });
+
+  //  REVISIÓN FINAL (04/12/2026): «antes de poner la cédula» es antes de la
+  //  FOTO de la cédula, esté en el paso que esté, no en el paso del botón.
+  FuenteDeEjecucionFalsa conCedulaEnElPaso1({bool yaTomada = false}) => FuenteDeEjecucionFalsa(
+        tipoCodigo: 'ftth_instalacion',
+        requisitos: const <Map<String, dynamic>>[
+          <String, dynamic>{'id': 'foto_cedula', 'titulo': 'Foto de la cédula', 'tipo': 'foto',
+            'paso': 'paso_1', 'cotejar': 'documento'},
+        ],
+        evidencias: <Map<String, dynamic>>[
+          if (yaTomada) FuenteDeEjecucionFalsa.evidencia(requisitoId: 'foto_cedula'),
+        ],
+        campos: <Map<String, dynamic>>[_campo('a', 'paso_1'), _campo('b', 'paso_2')],
+        pasos: const <Map<String, dynamic>>[
+          <String, dynamic>{'id': 'paso_1', 'titulo': 'Documentos', 'botones': <String>[]},
+          <String, dynamic>{'id': 'paso_2', 'titulo': 'Contrato', 'botones': <String>['contrato']},
+        ],
+      )..seguimientoDado = _seguimiento();
+
+  testWidgets('la tarjeta del titular va en el paso de la FOTO de la cédula, arriba de ella',
+      (WidgetTester t) async {
+    _pantallaAlta(t);
+    await t.pumpWidget(_app(conCedulaEnElPaso1()));
+    await t.pumpAndSettle();
+    expect(find.text('Titular del contrato'), findsOneWidget);
+    expect(_alto(t, find.text('Titular del contrato')), lessThan(_alto(t, find.text('Foto de la cédula'))));
+
+    await t.tap(find.bySemanticsLabel(RegExp(r'^Paso 2(, completo)?$')));
+    await t.pumpAndSettle();
+    expect(find.text('Titular del contrato'), findsNothing, reason: 'una sola vez, donde está la foto');
+  });
+
+  testWidgets('elegir «Otra persona» con la foto de la cédula ya tomada avisa que se rehaga',
+      (WidgetTester t) async {
+    _pantallaAlta(t);
+    await t.pumpWidget(_app(conCedulaEnElPaso1(yaTomada: true)));
+    await t.pumpAndSettle();
+    expect(find.textContaining('tomala de nuevo'), findsNothing);
+    await t.tap(find.text('Otra persona'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('tomala de nuevo'), findsOneWidget);
+  });
+
+  //  EL USUARIO, EN CAMPO (04/12/2026): «donde dice quién pidió sale el nombre
+  //  de Mario, y Mario es el cliente con que se crean los tickets de prueba».
+  //  La orden de una instalación se abre sobre un cliente DE PASO: quien pidió
+  //  el servicio es el de la solicitud, el mismo que lee el contrato.
+  testWidgets('«Quien pidió el servicio» nombra al de la solicitud, nunca al cliente de la orden',
+      (WidgetTester t) async {
+    _pantallaAlta(t);
+    await t.pumpWidget(_app(_conBotonesPorPaso(), api: const _ContratoFalso(<String, dynamic>{
+      'contrato': null,
+      'borrador': <String, dynamic>{
+        'cliente': <String, dynamic>{'nombre': 'Laura', 'apellido': 'Gómez'},
+      },
+    })));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel(RegExp(r'^Paso 2(, completo)?$')));
+    await t.pumpAndSettle();
+    final Finder opcion = find.ancestor(of: find.text('Quien pidió el servicio'), matching: find.byType(Row)).first;
+    expect(find.descendant(of: opcion, matching: find.text('Laura Gómez')), findsOneWidget);
+    expect(find.descendant(of: opcion, matching: find.text('Carlos Gómez Rincón')), findsNothing,
+        reason: 'el nombre de la orden es el del cliente de paso');
+  });
+
+  testWidgets('sin el contrato del servidor (sin señal), «Quien pidió» va sin nombre', (WidgetTester t) async {
+    _pantallaAlta(t);
+    await t.pumpWidget(_app(_conBotonesPorPaso()));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel(RegExp(r'^Paso 2(, completo)?$')));
+    await t.pumpAndSettle();
+    final Finder opcion = find.ancestor(of: find.text('Quien pidió el servicio'), matching: find.byType(Row)).first;
+    expect(find.descendant(of: opcion, matching: find.text('Carlos Gómez Rincón')), findsNothing);
+  });
+
+  testWidgets('el titular elegido antes se lee al abrir la orden', (WidgetTester t) async {
+    _pantallaAlta(t);
+    final FuenteDeEjecucionFalsa f = _conBotonesPorPaso()..titularOtraPersona['ot-1'] = true;
+    await t.pumpWidget(_app(f));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel(RegExp(r'^Paso 2(, completo)?$')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Ver el contrato'));
+    await t.pumpAndSettle();
+    expect(t.widget<ContratoScreen>(find.byType(ContratoScreen)).empezarConOtraPersona, isTrue);
+  });
+
+  testWidgets('«MOSTRAR SOLO SI…»: el botón sale recién al tocar «No», y se va al tocar «Sí»',
+      (WidgetTester t) async {
+    //  El usuario, probando el censo (02/12/2026): «debería salir apenas se
+    //  presiona no en hay puerto disponible en la caja». Se prueba con
+    //  «Reportar» porque pasa por la MISMA decisión (`sale`) que el censo y
+    //  no pide servidor.
+    _pantallaAlta(t);
+    await t.pumpWidget(_app(FuenteDeEjecucionFalsa(
+      tipoCodigo: 'ftth_instalacion',
+      requisitos: const <Map<String, dynamic>>[],
+      campos: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'puerto', 'titulo': '¿Hay puerto disponible?', 'tipo': 'seleccion',
+          'paso': 'paso_1',
+          'reglas': <String, dynamic>{'required': false, 'options': <String>['Sí', 'No']},
+        },
+        _campo('b', 'paso_2'),
+      ],
+      pasos: const <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'paso_1', 'titulo': 'Puerto y acceso', 'botones': <String>['reportar'],
+          'botones_si': <String, dynamic>{
+            'reportar': <String, dynamic>{'campo': 'puerto', 'valor': 'No'},
+          },
+        },
+        <String, dynamic>{'id': 'paso_2', 'titulo': 'Contrato', 'botones': <String>['contrato']},
+      ],
+    )..seguimientoDado = _seguimiento()));
+    await t.pumpAndSettle();
+
+    expect(find.text('Bloqueo'), findsNothing, reason: 'sin respuesta todavía, no sale');
+
+    await t.tap(find.byKey(const Key('opcion-puerto-No')));
+    await t.pumpAndSettle();
+    expect(find.text('Bloqueo'), findsOneWidget, reason: 'apenas toca «No»');
+
+    await t.tap(find.byKey(const Key('opcion-puerto-Sí')));
+    await t.pumpAndSettle();
+    expect(find.text('Bloqueo'), findsNothing, reason: 'cambió a «Sí»: se va');
+  });
+
+  testWidgets('«USAR ESTE PUERTO» en el censo contesta «¿Hay puerto?» = «Sí»',
+      (WidgetTester t) async {
+    //  El usuario (03/12/2026): «al momento de presionar usar puerto debería
+    //  cambiar automático el hay puerto no a sí».
+    _pantallaAlta(t);
+    final FuenteDeEjecucionFalsa f = FuenteDeEjecucionFalsa(
+      tipoCodigo: 'ftth_instalacion',
+      requisitos: const <Map<String, dynamic>>[],
+      campos: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'puerto', 'titulo': '¿Hay puerto disponible?', 'tipo': 'seleccion',
+          'paso': 'paso_1',
+          'reglas': <String, dynamic>{'required': false, 'options': <String>['Sí', 'No']},
+        },
+        _campo('b', 'paso_2'),
+      ],
+      pasos: const <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'paso_1', 'titulo': 'Puerto y acceso', 'botones': <String>['censo'],
+          'botones_si': <String, dynamic>{
+            'censo': <String, dynamic>{'campo': 'puerto', 'valor': 'No'},
+          },
+        },
+        <String, dynamic>{'id': 'paso_2', 'titulo': 'Contrato', 'botones': <String>['contrato']},
+      ],
+    )..seguimientoDado = _seguimiento();
+    await t.pumpWidget(_app(f, censo: const _CensoConUnLibre()));
+    await t.pumpAndSettle();
+
+    await t.tap(find.byKey(const Key('opcion-puerto-No')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Ver el censo'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Usar este puerto'));
+    await t.pumpAndSettle();
+    expect(f.guardados.last, <String, dynamic>{'clave': 'puerto', 'valor': 'Sí'});
+
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('¿La caja está llena?'), findsNothing,
+        reason: 'con «Sí», el censo ya no hace falta en el paso');
+  });
+
+  test('una condición que no se entiende ESCONDE el botón, nunca lo deja siempre a la vista', () {
+    final Map<String, CondicionDeBoton> c = CondicionDeBoton.leer(<String, dynamic>{
+      'censo': 'No',
+      'onu': <String, dynamic>{'campo': '', 'valor': 'No'},
+    });
+    final PasoDeEjecucion p = PasoDeEjecucion(
+        id: 'p', titulo: 'P', campos: const <dynamic>[], evidencias: const <dynamic>[],
+        botones: const <String>['censo', 'onu', 'ip'], botonesSi: c);
+    final Map<String, dynamic> valores = <String, dynamic>{'': 'No', 'x': 'No'};
+    expect(p.muestra('censo', valores), isFalse);
+    expect(p.muestra('onu', valores), isFalse);
+    expect(p.muestra('ip', valores), isTrue, reason: 'sin condición sale siempre');
+    expect(p.muestra('contrato', valores), isFalse, reason: 'no está en el paso');
+    expect(
+        const CondicionDeBoton(campo: 'x', valor: 'No').seCumple(<String, dynamic>{'x': ' no '}),
+        isTrue);
+  });
+
+  test('«USAR ESTE PUERTO» contesta la OTRA opción, y solo si hay exactamente dos', () {
+    PasoDeEjecucion paso(String valor) => PasoDeEjecucion(
+        id: 'p', titulo: 'P', campos: const <dynamic>[], evidencias: const <dynamic>[],
+        botones: const <String>['censo'],
+        botonesSi: <String, CondicionDeBoton>{'censo': CondicionDeBoton(campo: 'puerto', valor: valor)});
+    Map<String, dynamic> campo(List<String> opciones) => <String, dynamic>{
+          'id': 'puerto', 'tipo': 'seleccion', 'reglas': <String, dynamic>{'options': opciones}};
+
+    expect(respuestaAlConseguirPuerto(paso('No'), <dynamic>[campo(<String>['Sí', 'No'])]),
+        ('puerto', 'Sí'));
+    expect(respuestaAlConseguirPuerto(paso(' no '), <dynamic>[campo(<String>['No', 'Si'])]),
+        ('puerto', 'Si'), reason: 'la opción se escribe como en la plantilla');
+    expect(respuestaAlConseguirPuerto(paso('No'), <dynamic>[campo(<String>['Sí', 'No', 'Tal vez'])]),
+        isNull, reason: 'con tres opciones no hay una «otra» sin adivinar');
+    expect(respuestaAlConseguirPuerto(paso('No'), const <dynamic>[]), isNull);
+    final PasoDeEjecucion sinCondicion = PasoDeEjecucion(
+        id: 'p', titulo: 'P', campos: const <dynamic>[], evidencias: const <dynamic>[],
+        botones: const <String>['censo']);
+    expect(respuestaAlConseguirPuerto(sinCondicion, <dynamic>[campo(<String>['Sí', 'No'])]), isNull);
   });
 
   testWidgets('EN UNA INSTALACIÓN NO SALE «INICIO»; en un correctivo sí (el control)',

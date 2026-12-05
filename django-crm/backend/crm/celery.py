@@ -144,6 +144,14 @@ app.conf.beat_schedule = {
     # en 15, el segundo aviso sale entre el minuto 45 y el 50, no a los 45
     # exactos. Bajar la repeticion por debajo de 5 minutos no la haria mas
     # fina; habria que acelerar esta tarea tambien.
+    # Las reservas de material vencidas dejan de bloquearlo (02/12/2026). La
+    # funcion existia y nadie la llamaba: el plazo se guardaba y no hacia nada.
+    # Cada 15 minutos: una ONU que vencio vuelve a estar libre al rato, no al
+    # dia siguiente.
+    "vencer-reservas-de-material": {
+        "task": "campo.tasks.vencer_reservas",
+        "schedule": crontab(minute="*/15"),
+    },
     "recordar-reportes-de-campo": {
         "task": "campo.tasks.recordar_reportes",
         "schedule": crontab(minute="*/5"),
@@ -162,6 +170,16 @@ app.conf.beat_schedule = {
     "flush-expired-refresh-tokens": {
         "task": "common.tasks.flush_expired_refresh_tokens",
         "schedule": crontab(hour=3, minute=30),
+    },
+    # EL RECORDATORIO DE PAGO A LOS SUSPENDIDOS (01/12/2026). Cada 15 minutos,
+    # en los minutos 11, 26, 41 y 56 -- lejos de las rafagas de :00, :05, :07
+    # y :20 --, un lote por empresa. Mirar seguido NO manda seguido: el motor
+    # decide horario de cobranza, techo diario y no escribirle al mismo cliente
+    # mas de una vez por semana; con el aviso apagado contesta sin leer nada.
+    # Ver common/recordatorio_a_suspendidos.py.
+    "recordar-pago-a-suspendidos": {
+        "task": "common.tasks.recordar_pago_a_suspendidos",
+        "schedule": crontab(minute="11,26,41,56"),
     },
     # Aplica la retencion del asistente: adjuntos vencidos (30 dias) y
     # conversaciones vencidas (365). Hasta ahora esos plazos estaban declarados

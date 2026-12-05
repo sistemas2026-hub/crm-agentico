@@ -114,20 +114,81 @@ def _versiones_con_dinero(org) -> dict:
     return salida
 
 
+def _etiquetas_de_tv(org) -> dict:
+    """{work_type_id: etiqueta} de lo adicional de TV de cada tipo de trabajo."""
+    from campo.models import PuntosDeTv
+    from campo.puntos_de_tv import ETIQUETA_POR_DEFECTO
+
+    return {c["work_type_id"]: c["cobro_etiqueta"] or ETIQUETA_POR_DEFECTO
+            for c in PuntosDeTv.objects.filter(org=org).values("work_type_id", "cobro_etiqueta")}
+
+
+def _concepto_de_tv(datos: dict, etiqueta: str) -> dict | None:
+    """Lo adicional de TV de una orden, como concepto con SU etiqueta
+    (01/12/2026: «valor instalacion y adicional»). Si el tecnico cambio el
+    valor calculado, la nota dice cuanto era y por que se cambio: es lo que la
+    oficina tiene que poder leer al recibir esa plata."""
+    from campo import puntos_de_tv as TV
+
+    valor = _monto(datos.get(TV.ADICIONAL))
+    if valor <= 0:
+        return None
+    concepto = {"titulo": etiqueta, "valor": valor}
+    calculado = _monto(datos.get(TV.CALCULADO))
+    if TV.CALCULADO in datos and calculado != valor:
+        concepto["nota"] = (f"Calculado ${_numero(calculado):,}".replace(",", ".")
+                            + f": {str(datos.get(TV.EXPLICACION) or '').strip()}")
+    return concepto
+
+
+def _zona(org):
+    """La zona del dia de la EMPRESA (`common.org_time`), no la del servidor."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    from django.conf import settings
+
+    from common.org_time import resolve_timezone_name
+
+    try:
+        return ZoneInfo(resolve_timezone_name(org))
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo(settings.TIME_ZONE)
+
+
+def _dia_del_cobro(o, zona):
+    """EL DIA DEL COBRO (02/12/2026): el usuario, «debe ser separado por dia».
+    Es el dia en que el tecnico estuvo en la casa: cuando termino en campo; si
+    no consta, cuando se cerro, se empezo o estaba programada; y como ultimo
+    recurso, cuando se creo. Nunca `updated_at`: cualquier edicion posterior
+    movería el cobro de dia."""
+    for cuando in (o.completada_campo_en, o.cerrada_en, o.iniciada_en, o.programada_para,
+                   o.created_at):
+        if cuando is not None:
+            return cuando.astimezone(zona).date()
+    return None
+
+
 def _cuentas(org, ordenes=None) -> list[dict]:
     """Cada orden con dinero cobrado: sus conceptos, lo cobrado, lo entregado
     y lo pendiente. Si `ordenes` viene, solo esas (ya bloqueadas)."""
-    from django.db.models import Sum
+    from django.db.models import Q, Sum
 
+    from campo import puntos_de_tv as TV
     from campo.models import OrdenTrabajo
 
     versiones = _versiones_con_dinero(org)
-    if not versiones:
+    etiquetas_tv = _etiquetas_de_tv(org)
+    if not versiones and not etiquetas_tv:
         return []
+    zona = _zona(org)
     if ordenes is None:
+        #  Las de una plantilla con dinero, y las que cobraron lo adicional de
+        #  TV aunque su plantilla no tenga ningun campo de dinero.
         ordenes = (OrdenTrabajo.objects
-                   .filter(org=org, tipo_trabajo_version_id__in=list(versiones))
+                   .filter(Q(tipo_trabajo_version_id__in=list(versiones))
+                           | Q(datos__has_key=TV.ADICIONAL), org=org)
                    .exclude(estado_operativo=OrdenTrabajo.CANCELADA)
+                   .select_related("tipo_trabajo_version")
                    .prefetch_related("asignaciones__profile__user"))
     entregado = {f["orden_id"]: f["total"] or Decimal(0) for f in (
         EntregaDeDinero.objects.filter(org=org, orden__in=[o.id for o in ordenes])
@@ -138,12 +199,49 @@ def _cuentas(org, ordenes=None) -> list[dict]:
         datos = o.datos or {}
         conceptos = [{"titulo": c["titulo"], "valor": _monto(datos.get(c["id"]))} for c in campos]
         conceptos = [c for c in conceptos if c["valor"] > 0]
+        tv = _concepto_de_tv(datos, etiquetas_tv.get(
+            getattr(o.tipo_trabajo_version, "work_type_id", None), TV.ETIQUETA_POR_DEFECTO))
+        if tv is not None:
+            conceptos.append(tv)
         cobrado = sum((c["valor"] for c in conceptos), Decimal(0))
         ya = entregado.get(o.id, Decimal(0))
         if cobrado == 0 and ya == 0:
             continue
         salida.append({"orden": o, "conceptos": conceptos, "cobrado": cobrado,
-                       "entregado": ya, "pendiente": cobrado - ya, "tecnico": _principal(o)})
+                       "entregado": ya, "pendiente": cobrado - ya, "tecnico": _principal(o),
+                       "dia": _dia_del_cobro(o, zona)})
+    return salida
+
+
+def _orden_para_la_pantalla(c) -> dict:
+    o = c["orden"]
+    return {
+        "orden_id": str(o.id), "numero": o.numero, "cliente": o.cliente_nombre or "",
+        "dia": c["dia"].isoformat() if c["dia"] else None,
+        "conceptos": [{"titulo": x["titulo"], "valor": _numero(x["valor"]),
+                       **({"nota": x["nota"]} if x.get("nota") else {})}
+                      for x in c["conceptos"]],
+        "cobrado": _numero(c["cobrado"]), "entregado": _numero(c["entregado"]),
+        "pendiente": _numero(c["pendiente"]),
+        "actualizada_en": o.updated_at.isoformat() if o.updated_at else None,
+    }
+
+
+def _por_dia(ordenes: list[dict], mas_nuevo_primero: bool) -> list[dict]:
+    """Las ordenes de la pantalla, juntadas por su dia, con la suma de cada uno."""
+    dias: dict = {}
+    for o in ordenes:
+        d = dias.setdefault(o["dia"], {"fecha": o["dia"], "cobrado": Decimal(0),
+                                       "entregado": Decimal(0), "pendiente": Decimal(0),
+                                       "ordenes": []})
+        for k in ("cobrado", "entregado", "pendiente"):
+            d[k] += Decimal(str(o[k]))
+        d["ordenes"].append(o)
+    salida = sorted(dias.values(), key=lambda d: d["fecha"] or "", reverse=mas_nuevo_primero)
+    for d in salida:
+        for k in ("cobrado", "entregado", "pendiente"):
+            d[k] = _numero(d[k])
+        d["ordenes"].sort(key=lambda x: x["numero"] or 0)
     return salida
 
 
@@ -161,19 +259,15 @@ def por_tecnico(org) -> dict:
         g = grupos.setdefault(clave, {
             "tecnico": {"id": clave or None, "nombre": (nombre_de(t) if t else "") or "Sin técnico"},
             "pendiente": Decimal(0), "ordenes": []})
-        o = c["orden"]
         g["pendiente"] += c["pendiente"]
-        g["ordenes"].append({
-            "orden_id": str(o.id), "numero": o.numero, "cliente": o.cliente_nombre or "",
-            "conceptos": [{"titulo": x["titulo"], "valor": _numero(x["valor"])} for x in c["conceptos"]],
-            "cobrado": _numero(c["cobrado"]), "entregado": _numero(c["entregado"]),
-            "pendiente": _numero(c["pendiente"]),
-            "actualizada_en": o.updated_at.isoformat() if o.updated_at else None,
-        })
+        g["ordenes"].append(_orden_para_la_pantalla(c))
     tecnicos = sorted(grupos.values(), key=lambda g: (-g["pendiente"], g["tecnico"]["nombre"]))
     for g in tecnicos:
         g["pendiente"] = _numero(g["pendiente"])
         g["ordenes"].sort(key=lambda x: x["numero"] or 0)
+        #  POR DIA (02/12/2026), el mas viejo primero: es lo que lleva mas
+        #  tiempo sin entregarse. `ordenes` sigue entera para quien la lea.
+        g["dias"] = _por_dia(g["ordenes"], mas_nuevo_primero=False)
     ultimas = [{
         "orden_numero": e.orden.numero, "monto": _numero(e.monto),
         "tecnico": nombre_de(e.tecnico) if e.tecnico else "",
@@ -181,8 +275,87 @@ def por_tecnico(org) -> dict:
         "recibido_en": e.recibido_en.isoformat(),
     } for e in (EntregaDeDinero.objects.filter(org=org)
                 .select_related("orden", "tecnico__user", "recibido_por__user")[:20])]
-    return {"configurado": bool(_versiones_con_dinero(org)), "tecnicos": tecnicos,
+    return {"configurado": bool(_versiones_con_dinero(org)) or _cobra_tv(org), "tecnicos": tecnicos,
             "ultimas": ultimas}
+
+
+#: El historial muestra hasta tantos dias de una vez. Sin tope, «desde 2020»
+#: recorreria todas las ordenes con dinero en cada carga de la pantalla.
+DIAS_POR_DEFECTO = 30
+MAXIMO_DE_DIAS = 92
+
+
+class RangoInvalido(ValueError):
+    """Las fechas del historial no se entienden. El texto va tal cual."""
+
+
+def historial(org, desde=None, hasta=None) -> dict:
+    """EL REGISTRO DE DIAS ANTERIORES (02/12/2026). El usuario: «debe quedar
+    guardado el registro de dias anteriores». Cada dia, cada tecnico, con lo
+    cobrado, lo entregado y lo pendiente, INCLUIDOS los dias que ya se
+    entregaron enteros: la pantalla de arriba solo muestra lo que se debe.
+
+    No se guarda nada nuevo para esto, y es a proposito. Lo cobrado ya vive en
+    cada orden, y cada entrega es una fila que no se edita ni se borra
+    (`EntregaDeDinero`). Un resumen guardado aparte podria quedar distinto de
+    esas dos cosas; calculado, no puede.
+    """
+    import datetime as dt
+
+    from campo.services.inventario import nombre_de
+
+    hoy = dt.datetime.now(_zona(org)).date()
+
+    def fecha(valor, por_defecto):
+        if valor in (None, ""):
+            return por_defecto
+        try:
+            return dt.date.fromisoformat(str(valor).strip())
+        except ValueError:
+            raise RangoInvalido("Las fechas van como AAAA-MM-DD.") from None
+
+    hasta_d = fecha(hasta, hoy)
+    desde_d = fecha(desde, hasta_d - dt.timedelta(days=DIAS_POR_DEFECTO - 1))
+    if desde_d > hasta_d:
+        raise RangoInvalido("«Desde» es posterior a «hasta».")
+    if (hasta_d - desde_d).days + 1 > MAXIMO_DE_DIAS:
+        raise RangoInvalido(f"Se ven hasta {MAXIMO_DE_DIAS} días de una vez.")
+
+    dias: dict = {}
+    for c in _cuentas(org):
+        if c["dia"] is None or not desde_d <= c["dia"] <= hasta_d:
+            continue
+        t = c["tecnico"]
+        clave = str(t.id) if t else ""
+        d = dias.setdefault(c["dia"], {})
+        g = d.setdefault(clave, {
+            "tecnico": {"id": clave or None, "nombre": (nombre_de(t) if t else "") or "Sin técnico"},
+            "ordenes": []})
+        g["ordenes"].append(_orden_para_la_pantalla(c))
+
+    salida = []
+    for fecha_d in sorted(dias, reverse=True):
+        tecnicos = []
+        for g in dias[fecha_d].values():
+            total = _por_dia(g["ordenes"], mas_nuevo_primero=True)[0]
+            tecnicos.append({**g, "cobrado": total["cobrado"], "entregado": total["entregado"],
+                             "pendiente": total["pendiente"], "ordenes": total["ordenes"]})
+        tecnicos.sort(key=lambda g: (-g["cobrado"], g["tecnico"]["nombre"]))
+        salida.append({
+            "fecha": fecha_d.isoformat(),
+            "cobrado": _numero(sum((Decimal(str(g["cobrado"])) for g in tecnicos), Decimal(0))),
+            "entregado": _numero(sum((Decimal(str(g["entregado"])) for g in tecnicos), Decimal(0))),
+            "pendiente": _numero(sum((Decimal(str(g["pendiente"])) for g in tecnicos), Decimal(0))),
+            "tecnicos": tecnicos,
+        })
+    return {"desde": desde_d.isoformat(), "hasta": hasta_d.isoformat(), "dias": salida}
+
+
+def _cobra_tv(org) -> bool:
+    from campo.models import PuntosDeTv
+    from campo.puntos_de_tv import cobro_de
+
+    return any(cobro_de(c) for c in PuntosDeTv.objects.filter(org=org))
 
 
 def recibir(org, recibido_por, tecnico_id: str, ordenes: list) -> list[EntregaDeDinero]:

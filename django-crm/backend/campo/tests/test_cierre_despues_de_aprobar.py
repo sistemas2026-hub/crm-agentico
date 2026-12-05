@@ -120,8 +120,10 @@ def test_c1_antes_de_aprobar_el_reporte_y_el_material_se_piden_al_finalizar(
 
     _contrato(_finalizada(orden), user_profile, estado=ContratoDeServicio.INSTALACION)
     reporte, material = _reporte_y_material(orden, None)
-    assert reporte["ok"] is None and "al finalizar" in reporte["texto"]
-    assert material["ok"] is None and "al finalizar" in material["texto"]
+    #  04/12/2026, el usuario, mirando «Lo que revisó Dexter»: «no deberían
+    #  salir porque aún no se ha cerrado: este es un checklist de verificación
+    #  de la instalación». Antes se listaban como «?» (duda); no lo son.
+    assert reporte is None and material is None
 
 
 def test_c2_en_otra_orden_falta_el_reporte_sigue_siendo_una_falta(orden, config, user_profile):

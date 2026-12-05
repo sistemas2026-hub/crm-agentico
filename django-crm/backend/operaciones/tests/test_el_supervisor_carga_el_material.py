@@ -189,6 +189,31 @@ def test_c_carga_al_lider_y_reserva_los_equipos(
     assert op.libre(bodega, ont) == Decimal("1")
 
 
+def test_c2_los_equipos_del_dia_vencen_a_la_medianoche_de_la_empresa(
+        abierto, bodega, conector, ont, jornada):
+    """02/12/2026: se reservaban sin plazo y, si nadie los escaneaba, quedaban
+    apartados para siempre -- en produccion, una bodega con TODAS sus ONU
+    apartadas por reservas viejas del Supervisor --."""
+    from datetime import datetime, time, timedelta
+
+    from campo.reparto import _zona_de
+
+    _kit(abierto, (conector, 10), (ont, 1))
+    _stock(abierto, bodega, conector, ont, 50, ["S-1", "S-2"])
+    CM.cargar_el_material(abierto, _a_las(6))
+
+    reserva = ReservaDeMaterial.objects.get(org=abierto, material=ont)
+    medianoche = datetime.combine(MARTES + timedelta(days=1), time.min, tzinfo=_zona_de(abierto))
+    assert reserva.vence_en == medianoche
+
+    #  Y pasada esa hora, deja de bloquear la ONU. (Se corre el plazo al
+    #  pasado a mano: `vencer_reservas` compara contra el reloj de verdad.)
+    reserva.vence_en = medianoche.replace(year=2000)
+    reserva.save(update_fields=["vence_en"])
+    assert len(op.vencer_reservas(abierto)) == 1
+    assert op.libre(bodega, ont) == Decimal("2")
+
+
 # ---------------------------------------------------------------------------
 # U · una sola vez
 # ---------------------------------------------------------------------------

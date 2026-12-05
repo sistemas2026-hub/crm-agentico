@@ -542,7 +542,7 @@ describe('Programación: la carga', () => {
 
     expect(d.dia).toBe('2026-10-28');
     expect(apiRequest.mock.calls[0][0]).toBe('/campo/dia-publicado/?fecha=2026-10-28');
-    expect(d.publicado).toEqual(PUBLICADO);
+    expect((await d.loDelDia).publicado).toEqual(PUBLICADO);
   });
 
   it('el HOY DE LA EMPRESA viaja, y es el mismo con o sin día en la URL', async () => {
@@ -591,8 +591,27 @@ describe('Programación: la carga', () => {
 
     const d = /** @type {any} */ (await load(ctx('http://x/supervisor-noc/programacion', 'ADMIN')));
 
-    expect(d.publicado).toBe(null);
-    expect(d.error).toBe(true);
+    const lo = await d.loDelDia;
+    expect(lo.publicado).toBe(null);
+    expect(lo.error).toBe(true);
+    expect(lo.material).toBe(null);
+    expect(lo.errorMaterial).toBe(true);
+  });
+
+  //  01/12/2026: medido en producción, lo publicado y el material eran lo que
+  //  tardaba (6–7 s). La pantalla no los espera: con el backend colgado en lo
+  //  publicado, la carga termina igual y lo del día queda EN CAMINO.
+  it('la pantalla NO espera a lo del día: con lo publicado colgado, carga igual', async () => {
+    apiRequest.mockImplementation((/** @type {string} */ url) => (url.includes('dia-publicado')
+      ? new Promise(() => {})
+      : Promise.resolve(PUBLICADO)));
+
+    const d = /** @type {any} */ (await load(ctx('http://x/supervisor-noc/programacion', 'ADMIN')));
+
+    expect(d.puedeVer).toBe(true);
+    expect(d.loDelDia).toBeInstanceOf(Promise);
+    expect(d.contrato).toEqual(PUBLICADO);
+    expect('publicado' in d).toBe(false);
   });
 
   it('los seis pedidos salen A LA VEZ: ninguno espera a que otro conteste', async () => {
@@ -861,10 +880,24 @@ describe('Programación: el ancho de banda de cada plan (27/11/2026)', () => {
     });
     const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
     expect(pedidos).toContain('http://motor/configuracion/perfiles-de-velocidad?tenant=empresa-uno');
-    expect(d.perfiles.filas).toEqual([{ plan: 'PLAN FAMILIA', velocidad: '200M / 100M', bajada: 'PLAN_200MB_SV',
+    expect((await d.perfiles).filas).toEqual([{ plan: 'PLAN FAMILIA', velocidad: '200M / 100M', bajada: 'PLAN_200MB_SV',
                                         subida: 'PLAN_100MB', sugerido: true, seVende: true,
                                         sugeridos: { bajada: 'PLAN_200MB_SV', subida: 'PLAN_100MB' },
                                         kbps: { bajada: 200000, subida: 100000 } }]);
+    tenant.destinoDelAsistente.mockResolvedValue(null);
+  });
+
+  //  01/12/2026: «le doy a Programación y demora en cargar». La pantalla no
+  //  espera a SmartOLT: con la lectura de perfiles colgada, la carga termina
+  //  igual y los perfiles quedan EN CAMINO.
+  it('la pantalla NO espera a los perfiles: con SmartOLT colgado, carga igual', async () => {
+    tenant.destinoDelAsistente.mockResolvedValue({ baseUrl: 'http://motor', tenant: 'empresa-uno' });
+    const fetchFalso = vi.fn((/** @type {string} */ url) => (url.includes('perfiles-de-velocidad')
+      ? new Promise(() => {})
+      : Promise.resolve({ ok: true, json: async () => ({ pools: [] }) })));
+    const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
+    expect(d.puedeVer).toBe(true);
+    expect(d.perfiles).toBeInstanceOf(Promise);
     tenant.destinoDelAsistente.mockResolvedValue(null);
   });
 
@@ -872,7 +905,7 @@ describe('Programación: el ancho de banda de cada plan (27/11/2026)', () => {
     tenant.destinoDelAsistente.mockResolvedValue({ baseUrl: 'http://motor', tenant: 'empresa-uno' });
     const fetchFalso = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
     const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
-    expect(d.perfiles).toBe(null);
+    expect(await d.perfiles).toBe(null);
     tenant.destinoDelAsistente.mockResolvedValue(null);
   });
 });
@@ -948,8 +981,9 @@ describe('Programación: el técnico en la ficha de WispHub (28/11/2026)', () =>
       return { ok: true, json: async () => (url.includes('personal-del-proveedor') ? PERSONAL : { pools: [] }) };
     });
     const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
+    const tecnicos = await d.tecnicos;
     expect(pedidos).toContain('http://motor/configuracion/personal-del-proveedor?tenant=empresa-uno');
-    expect(d.tecnicos.filas).toEqual([{ profile: 'p-1', nombre: 'MARIO VASQUEZ', id: '', guardadoComo: '',
+    expect(tecnicos.filas).toEqual([{ profile: 'p-1', nombre: 'MARIO VASQUEZ', id: '', guardadoComo: '',
                                         sugerido: '1428053', yaNoEsta: false, deBaja: false }]);
     tenant.destinoDelAsistente.mockResolvedValue(null);
     apiRequest.mockReset();
@@ -959,7 +993,20 @@ describe('Programación: el técnico en la ficha de WispHub (28/11/2026)', () =>
     tenant.destinoDelAsistente.mockResolvedValue({ baseUrl: 'http://motor', tenant: 'empresa-uno' });
     const fetchFalso = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
     const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
-    expect(d.tecnicos).toBe(null);
+    expect(await d.tecnicos).toBe(null);
+    tenant.destinoDelAsistente.mockResolvedValue(null);
+  });
+
+  //  CLAUDE.md §3.4: la pantalla no espera al proveedor. Con la lectura del
+  //  personal colgada, la carga termina igual y la tabla queda EN CAMINO.
+  it('la pantalla NO espera al personal: con el proveedor colgado, carga igual', async () => {
+    tenant.destinoDelAsistente.mockResolvedValue({ baseUrl: 'http://motor', tenant: 'empresa-uno' });
+    const fetchFalso = vi.fn((/** @type {string} */ url) => (url.includes('personal-del-proveedor')
+      ? new Promise(() => {})
+      : Promise.resolve({ ok: true, json: async () => ({ pools: [] }) })));
+    const d = /** @type {any} */ (await load(ctxConMotor(fetchFalso)));
+    expect(d.puedeVer).toBe(true);
+    expect(d.tecnicos).toBeInstanceOf(Promise);
     tenant.destinoDelAsistente.mockResolvedValue(null);
   });
 });

@@ -11,6 +11,7 @@ from campo import (
     marca_de_agua_views,
     contrato_views,
     activacion_onu_views,
+    censo_de_caja_views,
     dinero_views,
     instalacion_views,
     ips_libres_views,
@@ -71,6 +72,7 @@ urlpatterns = [
     # por que el bodeguero es un rol aparte y no hereda lo de un supervisor.
     path("inventario/personas/", inventario_views.PersonasView.as_view(), name="inv_personas"),
     path("inventario/ubicaciones/", inventario_views.UbicacionesView.as_view(), name="inv_ubicaciones"),
+    path("inventario/ubicaciones/<uid:pk>/", inventario_views.UbicacionView.as_view(), name="inv_ubicacion"),
     # Las cuadrillas: quienes son, y que hacen cada dia.
     path("cuadrillas/", cuadrillas_views.CuadrillasView.as_view(), name="cuadrillas"),
     path("zonas/", cuadrillas_views.ZonasView.as_view(), name="zonas"),
@@ -156,9 +158,23 @@ urlpatterns = [
          name="onu_de_la_orden"),
     path("trabajos/<uuid:pk>/onu/activar/", activacion_onu_views.ActivarOnuView.as_view(),
          name="activar_onu_de_la_orden"),
+    #  El censo de una caja llena (02/12/2026). Ver campo/censo_de_caja.py.
+    path("trabajos/<uuid:pk>/censo-de-caja/", censo_de_caja_views.CensoDeLaOrdenView.as_view(),
+         name="censo_de_caja_de_la_orden"),
+    path("trabajos/<uuid:pk>/censo-de-caja/usar/", censo_de_caja_views.UsarPuertoView.as_view(),
+         name="usar_puerto_del_censo"),
+    path("censos-de-caja/", censo_de_caja_views.CensosDeLaOficinaView.as_view(),
+         name="censos_de_caja"),
+    path("censos-de-caja/configuracion/", censo_de_caja_views.ConfiguracionDelCensoView.as_view(),
+         name="configuracion_del_censo"),
+    path("censos-de-caja/lineas/<uuid:pk>/limpiada/", censo_de_caja_views.LineaLimpiadaView.as_view(),
+         name="linea_de_censo_limpiada"),
     #  El dinero que recibe el tecnico, para la oficina (26/11/2026). Ver campo/dinero.py.
     path("dinero/", dinero_views.DineroDeLosTecnicosView.as_view(), name="dinero_de_los_tecnicos"),
     path("dinero/recibir/", dinero_views.RecibirDineroView.as_view(), name="recibir_dinero"),
+    #  Cada dia, con lo de dias anteriores (02/12/2026).
+    path("dinero/historial/", dinero_views.HistorialDeDineroView.as_view(),
+         name="historial_de_dinero"),
     #  La instalacion que valida una persona (26/11/2026). Ver campo/instalacion.py.
     path("instalaciones/por-activar/", instalacion_views.InstalacionesPorActivarView.as_view(),
          name="instalaciones_por_activar"),
@@ -188,6 +204,7 @@ urlpatterns = [
     # `materiales/` administra (todos, y escribe).
     path("inventario/materiales/", inventario_views.MaterialesView.as_view(), name="inv_materiales"),
     path("inventario/materiales/<uid:pk>/", inventario_views.MaterialView.as_view(), name="inv_material"),
+    path("inventario/materiales/<uid:pk>/ficha/", inventario_views.MaterialFichaView.as_view(), name="inv_material_ficha"),
     path("inventario/materiales/<uid:pk>/imagen/", inventario_views.MaterialImagenView.as_view(), name="inv_material_imagen"),
     path("inventario/entradas/", inventario_views.EntradasView.as_view(), name="inv_entradas"),
     path("inventario/despachos/", inventario_views.DespachosView.as_view(), name="inv_despachos"),
@@ -201,8 +218,10 @@ urlpatterns = [
     path("inventario/libre/", inventario_operacion_views.LibreView.as_view(), name="inv_libre"),
     path("inventario/reservas/", inventario_operacion_views.ReservasView.as_view(), name="inv_reservas"),
     path("inventario/reservas/<uid:pk>/liberar/", inventario_operacion_views.LiberarReservaView.as_view(), name="inv_reserva_liberar"),
+    path("inventario/reservas/plazo/", inventario_operacion_views.PlazoDeReservasView.as_view(), name="inv_reservas_plazo"),
     path("inventario/traslados/", inventario_operacion_views.TrasladosView.as_view(), name="inv_traslados"),
     path("inventario/conteos/", inventario_operacion_views.ConteosView.as_view(), name="inv_conteos"),
+    path("inventario/conteos/<uid:pk>/", inventario_operacion_views.ConteoDetalleView.as_view(), name="inv_conteo_detalle"),
     path("inventario/conteos/<uid:pk>/anotar/", inventario_operacion_views.AnotarConteoView.as_view(), name="inv_conteo_anotar"),
     path("inventario/conteos/<uid:pk>/cerrar/", inventario_operacion_views.CerrarConteoView.as_view(), name="inv_conteo_cerrar"),
     # Fase 3: proveedores, compras y valorizacion.

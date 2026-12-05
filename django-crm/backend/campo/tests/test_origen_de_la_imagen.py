@@ -388,8 +388,11 @@ def test_la_de_origen_desconocido_DEJA_EN_DUDA_y_dice_cual(org_a):
     p = _punto(r)
 
     assert p["ok"] is None
-    assert "Daño encontrado" in p["texto"]
-    assert "no se sabe de dónde salió" in p["texto"]
+    #  04/12/2026, el usuario: «que salga más formateado, análisis de foto por
+    #  separado». Un renglón corto y una lista, una foto por renglón.
+    assert p["texto"] == "Revisá de dónde salió esta imagen:"
+    assert [d["titulo"] for d in p["detalles"]] == ["Daño encontrado"]
+    assert "no se sabe de dónde salió" in p["detalles"][0]["texto"]
     assert r["veredicto"] != RC.CERRAR
 
 

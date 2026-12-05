@@ -290,6 +290,34 @@ def test_la_historia_de_una_serie_se_consulta(
     assert activo["cuadra_con_el_libro"] is True
 
 
+def test_la_serie_se_encuentra_sin_importar_mayusculas(admin_client, org_a, bodega, ont):
+    inv.registrar_entrada(org=org_a, material=ont, cantidad=1,
+                          ubicacion_destino=bodega, serie="HWTC-INVENT-77")
+    r = admin_client.get("/api/campo/inventario/serie/hwtc-invent-77/")
+    assert r.status_code == 200, r.content
+    assert r.json()["activos"][0]["serie"] == "HWTC-INVENT-77"
+
+
+def test_una_serie_que_no_esta_sugiere_las_parecidas(admin_client, org_a, bodega, ont):
+    for s in ("HWTC-AAA-4471", "HWTC-BBB-4471", "ZTEG-CCC-9000"):
+        inv.registrar_entrada(org=org_a, material=ont, cantidad=1,
+                              ubicacion_destino=bodega, serie=s)
+    r = admin_client.get("/api/campo/inventario/serie/4471/")
+    assert r.status_code == 404
+    assert [p["serie"] for p in r.json()["parecidas"]] == ["HWTC-AAA-4471", "HWTC-BBB-4471"]
+    assert r.json()["parecidas"][0]["material"] == "ONT Huawei"
+    # Con menos de cuatro caracteres no se sugiere nada: «4» trae media bodega.
+    assert admin_client.get("/api/campo/inventario/serie/447/").json()["parecidas"] == []
+
+
+def test_las_parecidas_no_cruzan_de_empresa(org_b_client, org_a, bodega, ont):
+    inv.registrar_entrada(org=org_a, material=ont, cantidad=1,
+                          ubicacion_destino=bodega, serie="HWTC-AAA-4471")
+    r = org_b_client.get("/api/campo/inventario/serie/4471/")
+    assert r.status_code == 404
+    assert r.json()["parecidas"] == []
+
+
 # ---------------------------------------------------------------------------
 # F9 -- el rol de bodeguero, en las DOS direcciones
 # ---------------------------------------------------------------------------
@@ -358,3 +386,108 @@ def otro_profile(org_a, django_user_model):
     return Profile.objects.create(
         user=user, org=org_a, role="USER", is_active=True
     )
+
+
+# ---------------------------------------------------------------------------
+# La ficha lateral de un material (03/12)
+# ---------------------------------------------------------------------------
+
+def _ficha(material):
+    return f"/api/campo/inventario/materiales/{material.id}/ficha/"
+
+
+def test_la_ficha_trae_los_movimientos_del_mas_nuevo_al_mas_viejo_y_lo_apartado(
+    admin_client, org_a, bodega, conector, user_profile
+):
+    from campo.services import inventario_operacion as op
+
+    r = admin_client.post(ENTRADAS, {
+        "material": "CON-SC-APC", "cantidad": "100",
+        "ubicacion_destino": str(bodega.id), "origen_ref": "FAC-001",
+    }, format="json")
+    assert r.status_code == 201, r.content
+    r = admin_client.post(DESPACHOS, {
+        "ubicacion_origen": str(bodega.id),
+        "profile_destino": str(user_profile.id),
+        "acta": "K-0412",
+        "lineas": [{"material": "CON-SC-APC", "cantidad": "30"}],
+    }, format="json")
+    assert r.status_code == 201, r.content
+    op.reservar(org=org_a, ubicacion=bodega, material=conector, cantidad=Decimal("5"))
+
+    r = admin_client.get(_ficha(conector))
+    assert r.status_code == 200, r.content
+    ficha = r.json()
+    assert ficha["material"]["codigo"] == "CON-SC-APC"
+    assert ficha["total_movimientos"] == 2
+    despacho, entrada = ficha["movimientos"]
+    assert despacho["tipo"] == "despacho" and despacho["cantidad"] == "30.000"
+    assert despacho["desde"] == "Bodega Central" and despacho["hacia"]
+    assert despacho["referencia"] == "K-0412"
+    assert entrada["tipo"] == "entrada" and entrada["desde"] is None
+    assert entrada["referencia"] == "FAC-001"
+    assert entrada["quien"]  # quien la registro, con nombre y no un id
+    assert ficha["reservas"] == [{
+        "ubicacion": "Bodega Central", "cantidad": "5.000", "serie": "",
+        "orden_numero": None, "vence_en": None,
+    }]
+
+
+def test_la_ficha_corta_en_el_limite_pero_cuenta_todo(admin_client, org_a, bodega, conector):
+    for _ in range(27):
+        inv.registrar_entrada(org=org_a, material=conector, cantidad=1,
+                              ubicacion_destino=bodega)
+    ficha = admin_client.get(_ficha(conector)).json()
+    assert len(ficha["movimientos"]) == 25
+    assert ficha["total_movimientos"] == 27
+
+
+def test_la_ficha_de_un_material_de_otra_empresa_no_existe(org_b_client, conector):
+    assert org_b_client.get(_ficha(conector)).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Corregir o dar de baja una ubicacion (04/12)
+# ---------------------------------------------------------------------------
+
+def _ubic(u):
+    return f"/api/campo/inventario/ubicaciones/{u.id}/"
+
+
+def test_una_ubicacion_se_renombra_y_lleva_notas(admin_client, bodega):
+    r = admin_client.patch(_ubic(bodega), {"nombre": "Bodega Centro", "notas": "Zona inventada"}, format="json")
+    assert r.status_code == 200, r.content
+    bodega.refresh_from_db()
+    assert (bodega.nombre, bodega.notas) == ("Bodega Centro", "Zona inventada")
+    assert admin_client.patch(_ubic(bodega), {"nombre": "  "}, format="json").status_code == 400
+
+
+def test_una_ubicacion_con_material_no_se_da_de_baja(admin_client, org_a, bodega, conector):
+    inv.registrar_entrada(org=org_a, material=conector, cantidad=3, ubicacion_destino=bodega)
+    r = admin_client.patch(_ubic(bodega), {"activa": False}, format="json")
+    assert r.status_code == 409
+    assert "1 material" in r.json()["detail"]
+    bodega.refresh_from_db()
+    assert bodega.activa is True
+
+
+def test_una_ubicacion_vacia_se_da_de_baja_y_sale_de_las_listas(admin_client, org_a):
+    vacia = UbicacionInventario.objects.create(
+        org=org_a, tipo=UbicacionInventario.VEHICULO, nombre="XXX-INVENTADA")
+    r = admin_client.patch(_ubic(vacia), {"activa": False}, format="json")
+    assert r.status_code == 200, r.content
+    nombres = [u["nombre"] for u in admin_client.get(UBICACIONES).json()["ubicaciones"]]
+    assert "XXX-INVENTADA" not in nombres
+
+
+def test_la_custodia_de_un_tecnico_no_se_edita(admin_client, org_a, user_profile):
+    custodia = inv.ubicacion_de_tecnico(user_profile, org_a)
+    assert admin_client.patch(_ubic(custodia), {"nombre": "Otra"}, format="json").status_code == 400
+
+
+def test_un_tecnico_raso_no_edita_ubicaciones(user_client, bodega):
+    assert user_client.patch(_ubic(bodega), {"nombre": "X"}, format="json").status_code == 403
+
+
+def test_otra_empresa_no_ve_la_ubicacion(org_b_client, bodega):
+    assert org_b_client.patch(_ubic(bodega), {"nombre": "X"}, format="json").status_code == 404

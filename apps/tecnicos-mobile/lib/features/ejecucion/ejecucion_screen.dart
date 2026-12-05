@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../../demo/field_mock_data.dart';
 import '../../core/storage/evidencia_storage_service.dart';
 import '../../core/storage/local_database.dart';
+import '../../core/cotejo/texto_de_las_fotos.dart';
 import '../../core/storage/ubicacion_de_captura.dart';
 import '../../core/marca/marca_de_agua_local.dart';
 import '../detalle_orden/acciones_orden.dart';
@@ -26,6 +27,7 @@ import 'resumen_para_finalizar.dart';
 import 'widgets/consumo_de_material.dart';
 import 'widgets/activar_onu.dart';
 import 'widgets/ip_asignada.dart';
+import '../censo_de_caja/censo_de_caja.dart';
 import 'widgets/material_precargado.dart';
 import 'widgets/puntos_de_tv_tarjeta.dart';
 import 'widgets/firma_del_cliente.dart';
@@ -73,11 +75,15 @@ class EjecucionScreen extends StatefulWidget {
     this.acciones,
     this.apiDelContrato = const ApiDelContrato(),
     this.apiDeLaOnu = const ApiDeLaOnu(),
+    this.apiDelCenso = const ApiDelCenso(),
     this.soloMaterialYCierre = false,
   });
 
   /// De dónde se busca y se activa la ONU (26/11/2026). Reemplazable en pruebas.
   final ApiDeLaOnu apiDeLaOnu;
+
+  /// El censo de una caja llena (02/12/2026). Reemplazable en pruebas.
+  final ApiDelCenso apiDelCenso;
 
   /// «MATERIAL Y CIERRE» (27/11/2026): la instalación que valida una persona,
   /// ya aprobada. Solo el material y el reporte de cierre: los datos y las
@@ -169,6 +175,14 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
 
   List<dynamic> _campos = [];
   List<dynamic> _evidenciasRequisitos = [];
+  //  Lo que el teléfono leyó de las fotos marcadas para cotejar (04/12/2026).
+  Map<String, String> _textoDeFotos = <String, String>{};
+  //  El titular del contrato elegido antes de la cédula (04/12/2026).
+  bool _titularOtraPersona = false;
+  //  Se eligió «Otra persona» con la foto de la cédula ya tomada.
+  bool _cedulaAnteriorAlTitular = false;
+  //  El nombre de quien pidió el servicio, del borrador del contrato.
+  String _quienPidio = '';
   Map<String, dynamic> _valoresFormulario = {};
   List<Map<String, dynamic>> _evidenciasCapturadas = [];
 
@@ -237,6 +251,9 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     _puntosDeTv = datos.puntosDeTv;
     _evidenciasCapturadas = datos.evidenciasCapturadas;
     if (_materialHabitual.isNotEmpty || _puntosDeTv != null) _cargarKit();
+    _leerTextoDeFotos();
+    _marcarConElContrato();
+    _leerTitular();
 
     // Un controlador por campo, con lo que ya estaba respondido.
     //
@@ -276,7 +293,14 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
   Future<void> _onFieldChanged(String clave, dynamic valor) async {
     if (_orgId == null || _profileId == null) return;
 
-    _valoresFormulario[clave] = valor;
+    //  Con setState y ANTES de guardar: un botón con «Mostrar solo si…»
+    //  (02/12/2026) tiene que aparecer al tocar la respuesta, no después de
+    //  que SQLite conteste.
+    if (mounted) {
+      setState(() => _valoresFormulario[clave] = valor);
+    } else {
+      _valoresFormulario[clave] = valor;
+    }
 
     // Persistencia atómica inmediata en SQLite
     await _fuente.guardarCampo(
@@ -444,6 +468,9 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
       _fuente.procesarCola();
 
       if (mounted) setState(() {});
+      //  Una foto nueva puede ser la del precinto: se vuelve a leer (las ya
+      //  leídas no se releen, ver `TextoDeLasFotos`).
+      _leerTextoDeFotos();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -451,6 +478,102 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
         ).showSnackBar(SnackBar(content: Text('Error al capturar foto: $e')));
       }
     }
+  }
+
+  /// EL TITULAR DEL CONTRATO, ANTES DE LA CÉDULA (04/12/2026). El usuario:
+  /// «poner el botón de a nombre de otra persona afuera, antes de poner la
+  /// cédula». Se recuerda por orden en el teléfono; el contrato abre así.
+  Future<void> _leerTitular() async {
+    if (_orgId == null || _profileId == null) return;
+    try {
+      final bool otra = await _fuente.titularEsOtraPersona(
+          orgId: _orgId!, profileId: _profileId!, ordenId: widget.ordenId);
+      if (mounted) setState(() => _titularOtraPersona = otra);
+    } catch (_) {}
+    //  QUIÉN PIDIÓ EL SERVICIO (04/12/2026). El usuario, en campo: «sale el
+    //  nombre de Mario, y Mario es el cliente con que se crean los tickets de
+    //  prueba». La orden de una instalación se abre sobre un cliente DE PASO:
+    //  quien pidió es el de la solicitud, el mismo que lee el contrato. Sin
+    //  señal no hay nombre, y eso es mejor que uno equivocado. Solo en una
+    //  orden con contrato: las demás no tienen a quién nombrar.
+    if (!_pasos.any((PasoDeEjecucion p) => p.muestra('contrato', _valoresFormulario))) return;
+    try {
+      final RespuestaDelServidor r = await widget.apiDelContrato.leer(widget.ordenId);
+      final dynamic cliente = (r.cuerpo?['borrador'] as Map?)?['cliente'];
+      if (r.error != null || cliente is! Map) return;
+      final String nombre = <String>[
+        for (final String c in <String>['nombre', 'apellido'])
+          if ((cliente[c] ?? '').toString().trim().isNotEmpty) cliente[c].toString().trim(),
+      ].join(' ');
+      if (mounted && nombre.isNotEmpty) setState(() => _quienPidio = nombre);
+    } catch (_) {}
+  }
+
+  Future<void> _elegirTitular(bool otraPersona) async {
+    if (_orgId == null || _profileId == null) return;
+    setState(() {
+      _titularOtraPersona = otraPersona;
+      //  La foto ya estaba: puede ser la cédula de quien pidió el servicio.
+      _cedulaAnteriorAlTitular = otraPersona && _hayFotoDeLaCedula;
+    });
+    await _fuente.guardarTitularDelContrato(
+        orgId: _orgId!, profileId: _profileId!, ordenId: widget.ordenId, otraPersona: otraPersona);
+  }
+
+  /// Los requisitos de foto que la plantilla marca para cotejar la cédula.
+  bool _esFotoDeLaCedula(dynamic r) => r is Map && r['cotejar'] == 'documento';
+
+  bool get _hayFotoDeLaCedula {
+    final Set<String> ids = <String>{
+      for (final PasoDeEjecucion p in _pasos)
+        for (final dynamic r in p.evidencias)
+          if (_esFotoDeLaCedula(r)) (r as Map)['id'].toString(),
+    };
+    return _evidenciasCapturadas.any(
+        (Map<String, dynamic> e) => ids.contains(e['requisito_id']) && e['archivo_path'] != null);
+  }
+
+  /// Dónde va la tarjeta del titular: solo si la orden tiene contrato, en
+  /// el paso de la foto de la cédula; si la plantilla no la marca, en el
+  /// paso del contrato.
+  bool _llevaElTitular(List<PasoDeEjecucion> pasos, int indice) {
+    if (!pasos.any((PasoDeEjecucion p) => p.muestra('contrato', _valoresFormulario))) return false;
+    final int conCedula =
+        pasos.indexWhere((PasoDeEjecucion p) => p.evidencias.any(_esFotoDeLaCedula));
+    if (conCedula >= 0) return indice == conCedula;
+    return pasos[indice].muestra('contrato', _valoresFormulario);
+  }
+
+  /// EL CONTRATO MARCA SOLO SU VERIFICACIÓN (04/12/2026). El usuario: «el
+  /// hecho se marque automático al llenar el contrato». Las verificaciones
+  /// que la plantilla declara `se_marca_con: contrato` quedan en «Hecho» si
+  /// la orden tiene contrato (firmado o confirmado, no anulado). Sin señal no
+  /// se puede saber: no se toca nada. Nunca DESMARCA: eso lo ve la oficina.
+  Future<void> _marcarConElContrato() async {
+    final List<String> ids = <String>[
+      for (final CampoDelFormulario c in _camposNormalizados)
+        if (c.esVerificacion && c.seMarcaCon == 'contrato' && c.valor?.toString() != 'Hecho') c.id,
+    ];
+    if (ids.isEmpty) return;
+    try {
+      final RespuestaDelServidor r = await widget.apiDelContrato.leer(widget.ordenId);
+      final dynamic contrato = r.cuerpo?['contrato'];
+      if (r.error != null || contrato is! Map || (contrato['estado'] ?? '') == 'anulado') return;
+      for (final String id in ids) {
+        await _onFieldChanged(id, 'Hecho');
+      }
+    } catch (_) {
+      //  Sin contrato legible no se marca: el dato sigue pidiéndose.
+    }
+  }
+
+  /// LA FOTO COTEJA LO ESCRITO (04/12/2026): lo que dicen las fotos marcadas,
+  /// para el aviso del precinto. Nunca levanta: sin lectura no hay aviso.
+  Future<void> _leerTextoDeFotos() async {
+    try {
+      final Map<String, String> leido = await _textoParaCotejar();
+      if (mounted) setState(() => _textoDeFotos = leido);
+    } catch (_) {}
   }
 
   Future<void> _completarOrden() async {
@@ -961,6 +1084,22 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     return salida;
   }
 
+  /// Lo adicional de TV (01/12/2026): las claves `_tv_*`, JUNTAS, porque el
+  /// servidor las exige en un solo envío. Sin señal quedan en la cola, como
+  /// cualquier dato de la orden.
+  Future<void> _guardarCobroDeTv(Map<String, dynamic> valores) async {
+    if (_orgId == null || _profileId == null) return;
+    _valoresFormulario.addAll(valores);
+    await _fuente.guardarCampos(
+      orgId: _orgId!,
+      profileId: _profileId!,
+      ordenId: widget.ordenId,
+      valores: valores,
+    );
+    _fuente.refrescarResumen();
+    _triggerSavedBanner();
+  }
+
   /// Registra de una vez lo precargado: un consumo por material, cada uno con
   /// su clave, igual que si se hubieran agregado de a uno.
   Future<void> _registrarPrecargado(List<LineaDeConsumo> lineas) async {
@@ -1339,6 +1478,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
               config: _puntosDeTv!,
               kit: _kit,
               alRegistrar: _registrarPrecargado,
+              alCobrar: _guardarCobroDeTv,
             ),
           if (_materialesUsados.isEmpty && _precargadoPendiente.isEmpty)
             Text(
@@ -1697,9 +1837,11 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     //  reportar»). Si no lo dice, donde siempre.
     final List<PasoDeEjecucion> pasos = _pasos;
     final bool botonesPorPaso = pasos.any((PasoDeEjecucion p) => p.botones.isNotEmpty);
-    final List<String> botonesDelPaso = botonesPorPaso
-        ? pasos[_pasoActual.clamp(0, pasos.length - 1)].botones
-        : const <String>[];
+    final PasoDeEjecucion? pasoConBotones =
+        botonesPorPaso ? pasos[_pasoActual.clamp(0, pasos.length - 1)] : null;
+    //  «MOSTRAR SOLO SI…» (02/12/2026): un botón con condición sale recién
+    //  cuando el técnico eligió esa respuesta. Ver `PasoDeEjecucion.muestra`.
+    bool sale(String boton) => pasoConBotones?.muestra(boton, _valoresFormulario) ?? false;
 
     final LecturaDePasos pasoActual = LecturaDePasos.de(
       EstadoTrabajo.desde(_orden?['estado']?.toString()),
@@ -1778,11 +1920,11 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                       const SizedBox(height: AppSpacing.sm),
                       _pasoEnCurso(),
                       //  Los botones de ESTE paso, al final del paso.
-                      if (botonesDelPaso.contains('contrato')) ...<Widget>[
+                      if (sale('contrato')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
                         _accesoAlContrato(),
                       ],
-                      if (botonesDelPaso.contains('reportar')) ...<Widget>[
+                      if (sale('reportar')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
                         _reportes(),
                       ],
@@ -1790,7 +1932,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                       //  configurar el equipo (el usuario, 26/11/2026).
                       //  Activar la ONU en la red, con el serial escrito en
                       //  este paso (el usuario, 26/11/2026).
-                      if (botonesDelPaso.contains('onu')) ...<Widget>[
+                      if (sale('onu')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
                         ActivarOnu(
                           ordenId: widget.ordenId,
@@ -1798,10 +1940,34 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                           api: widget.apiDeLaOnu,
                         ),
                       ],
-                      if (botonesDelPaso.contains('ip')) ...<Widget>[
+                      if (sale('ip')) ...<Widget>[
                         const SizedBox(height: AppSpacing.md),
                         IpAsignada(ordenId: widget.ordenId, api: widget.apiDelContrato),
                       ],
+                      //  «La caja está llena»: el censo de los precintos, en
+                      //  el paso que diga la plantilla (el usuario, 02/12/2026).
+                      if (sale('censo')) ...<Widget>[
+                        const SizedBox(height: AppSpacing.md),
+                        CensoDeCaja(
+                          ordenId: widget.ordenId,
+                          api: widget.apiDelCenso,
+                          //  «Usar este puerto» contesta que ya hay puerto
+                          //  (el usuario, 03/12/2026). Ver
+                          //  `respuestaAlConseguirPuerto`.
+                          alUsarPuerto: () {
+                            final (String, String)? r = respuestaAlConseguirPuerto(
+                                pasos[_pasoActual.clamp(0, pasos.length - 1)], _campos);
+                            if (r != null) _onFieldChanged(r.$1, r.$2);
+                          },
+                        ),
+                      ],
+                      //  «Comprobar conexión», en el paso que diga la plantilla
+                      //  (04/12/2026). Si no lo dice ningún paso, no sale.
+                      if (sale('conexion'))
+                        if (_conexion() case final Widget bloque) ...<Widget>[
+                          const SizedBox(height: AppSpacing.md),
+                          bloque,
+                        ],
                       const SizedBox(height: AppSpacing.lg),
                     ] else ...<Widget>[
                       // LOS DATOS DEL TRABAJO, CON SU NOMBRE. Antes empezaban
@@ -1822,6 +1988,7 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                         controladores: _controllers,
                         alCambiar: _onFieldChanged,
                         mostrarDatosFuturos: widget.mostrarDatosFuturos,
+                        textoDelPrecinto: _textoDeFotos['precinto'],
                       ),
                       const SizedBox(height: AppSpacing.lg),
                     ],
@@ -1843,10 +2010,14 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                     if (_vanLosBloquesDelFinal) ...<Widget>[
                       // COMPROBAR CONEXION, SIN SALIR DE LA INTERVENCION.
                       // Antes vivia solo en la ficha.
-                      if (_conexion() case final Widget bloque) ...<Widget>[
-                        bloque,
-                        const SizedBox(height: AppSpacing.lg),
-                      ],
+                      //  Si la plantilla ubica bloques por paso, la conexión
+                      //  va en el suyo (arriba) o no va (04/12/2026, el
+                      //  usuario: «lo de probar conexión quitarlo»).
+                      if (!botonesPorPaso)
+                        if (_conexion() case final Widget bloque) ...<Widget>[
+                          bloque,
+                          const SizedBox(height: AppSpacing.lg),
+                        ],
                       _bloqueDeMateriales(),
                     ],
                     if (_pasos.isEmpty) _evidencias(),
@@ -2000,6 +2171,17 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
             alCambiar: _onFieldChanged,
             mostrarDatosFuturos: widget.mostrarDatosFuturos,
             conEncabezado: false,
+            textoDelPrecinto: _textoDeFotos['precinto'],
+          ),
+        //  EL TITULAR, ANTES DE LAS FOTOS (04/12/2026): en el paso de la
+        //  FOTO de la cédula (o, sin ella, en el del contrato), para que la
+        //  cédula que se fotografía sea la de quien firma.
+        if (_llevaElTitular(pasos, actual))
+          _TitularDelContrato(
+            cliente: _quienPidio,
+            otraPersona: _titularOtraPersona,
+            cedulaYaTomada: _cedulaAnteriorAlTitular,
+            alElegir: _elegirTitular,
           ),
         for (final dynamic r in paso.evidencias)
           if (r is Map) _buildEvidenciaRequisito(Map<String, dynamic>.from(r)),
@@ -2212,7 +2394,9 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
             child: Text(
               // Se nombra QUE falta, no cuantos. «Te faltan 2» obliga a bajar
               // igual para saber cuales, que es justo lo que esto evita.
-              'Falta: ${faltan.map((RequisitoDeCierre r) => r.titulo).join(' · ')}',
+              //  Y por NOMBRE (04/12/2026): «Falta: Cédula por delante · Valor
+              //  de la instalación», no «Datos del trabajo · Evidencia».
+              'Falta: ${textoDeLoQueFalta(faltan)}',
               style: AppTypography.cuerpoChico.copyWith(
                 color: tinta,
                 fontWeight: FontWeight.w600,
@@ -2633,6 +2817,17 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     );
   }
 
+  /// LA FOTO COTEJA LO ESCRITO (04/12/2026): el texto de las fotos de esta
+  /// orden que la plantilla marca para cotejar, leído en el teléfono. Lo usa
+  /// el contrato (documento, nombre, dirección) y el dato del precinto.
+  Future<Map<String, String>> _textoParaCotejar() async {
+    if (_orgId == null || _profileId == null) return <String, String>{};
+    return TextoDeLasFotos(
+      evidenciasDeLaOrden: () => _baseParaHojas.getEvidenciasOrden(
+          orgId: _orgId!, profileId: _profileId!, ordenId: widget.ordenId),
+    ).leer(_evidenciasRequisitos);
+  }
+
   /// El botón del contrato de una instalación.
   ///
   /// Hasta el 26/11/2026 era una franja arriba de todo («Contrato del
@@ -2640,9 +2835,14 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
   /// «Cierre de trabajo», que en una instalación ya no va.
   Widget _accesoAlContrato() {
     final String titulo = 'OT #${_orden?['numero'] ?? ''}';
-    void abrir() => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => ContratoScreen(ordenId: widget.ordenId, titulo: titulo),
-        ));
+    //  Al volver del contrato se mira si ya está: marca su verificación.
+    void abrir() => Navigator.of(context)
+        .push(MaterialPageRoute<void>(
+          builder: (_) => ContratoScreen(
+              ordenId: widget.ordenId, titulo: titulo, textoParaCotejar: _textoParaCotejar,
+              empezarConOtraPersona: _titularOtraPersona),
+        ))
+        .then((_) => _marcarConElContrato());
     //  UNA TARJETA COMO LAS DEMÁS, NO UNA FRANJA (el usuario, 26/11/2026:
     //  «con diseño bien, que no se vea genérico»). El mismo fondo, borde y
     //  sombra de `DexterBloque`, y toda la tarjeta se toca: es un blanco
@@ -2956,4 +3156,118 @@ class _CirculoDePaso extends StatelessWidget {
       ),
     );
   }
+}
+
+/// EL TITULAR DEL CONTRATO, ANTES DE LA CÉDULA (04/12/2026). Si el servicio va
+/// a nombre de otra persona, el técnico lo elige ACÁ, antes de fotografiar la
+/// cédula: la que se monta es la de quien firma, y el contrato abre ya con sus
+/// datos leídos de esa foto. Las dos opciones con el borde azul de la elegida,
+/// como los servidores del contrato: con guante y al sol, un radio no se ve.
+class _TitularDelContrato extends StatelessWidget {
+  const _TitularDelContrato({
+    required this.cliente,
+    required this.otraPersona,
+    required this.alElegir,
+    this.cedulaYaTomada = false,
+  });
+
+  final String cliente;
+  final bool otraPersona;
+  final bool cedulaYaTomada;
+  final ValueChanged<bool> alElegir;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.md),
+        child: DexterBloque(
+          titulo: 'Titular del contrato',
+          icono: Icons.person_outline,
+          children: <Widget>[
+            Text(
+              'Elegilo antes de tomar la foto de la cédula: si es otra persona, '
+              'se fotografía la cédula de ella y el contrato sale con sus datos.',
+              style: AppTypography.cuerpoChico.copyWith(color: AppColors.onSurfaceVariant),
+            ),
+            _OpcionDeTitular(
+              texto: 'Quien pidió el servicio',
+              detalle: cliente.trim().isEmpty ? null : cliente.trim(),
+              elegida: !otraPersona,
+              alTocar: () => alElegir(false),
+            ),
+            _OpcionDeTitular(
+              texto: 'Otra persona',
+              detalle: 'Se lee de la foto de su cédula',
+              elegida: otraPersona,
+              alTocar: () => alElegir(true),
+            ),
+            if (otraPersona && cedulaYaTomada)
+              const DexterFilaDeDato(
+                icono: Icons.photo_camera_outlined,
+                texto: 'Ya tomaste la foto de la cédula: si es la de quien pidió el '
+                    'servicio, tomala de nuevo con la de la persona nueva.',
+              ),
+          ],
+        ),
+      );
+}
+
+class _OpcionDeTitular extends StatelessWidget {
+  const _OpcionDeTitular({
+    required this.texto,
+    required this.elegida,
+    required this.alTocar,
+    this.detalle,
+  });
+
+  final String texto;
+  final String? detalle;
+  final bool elegida;
+  final VoidCallback alTocar;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: elegida,
+        child: Material(
+          color: elegida ? AppColors.infoFondo : AppColors.surfaceContainerLow,
+          borderRadius: AppRadius.brTarjeta,
+          child: InkWell(
+            onTap: alTocar,
+            borderRadius: AppRadius.brTarjeta,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: AppSpacing.objetivoTactil),
+              padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+              decoration: BoxDecoration(
+                borderRadius: AppRadius.brTarjeta,
+                border: Border.all(
+                  color: elegida ? AppColors.secondary : AppColors.surfaceContainerHigh,
+                  width: 1.5,
+                ),
+              ),
+              child: Row(children: <Widget>[
+                Icon(elegida ? Icons.check_circle : Icons.circle_outlined,
+                    size: 22, color: elegida ? AppColors.secondary : AppColors.outline),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(texto,
+                          style: AppTypography.etiquetaGrande.copyWith(
+                              color: elegida ? AppColors.secondary : AppColors.onSurface)),
+                      if (detalle != null)
+                        Text(detalle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.cuerpoChico
+                                .copyWith(color: AppColors.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
 }

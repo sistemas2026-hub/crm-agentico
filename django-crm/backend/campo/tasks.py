@@ -262,6 +262,32 @@ def recordar_reportes() -> dict:
     return salida
 
 
+@shared_task(name="campo.tasks.vencer_reservas")
+def vencer_reservas() -> dict:
+    """Cada 15 minutos: las reservas de material pasadas de plazo dejan de
+    bloquearlo (`inventario_operacion.vencer_reservas`).
+
+    LA FUNCION EXISTIA Y NADIE LA LLAMABA (02/12/2026). Una reserva con plazo
+    vencido seguia apartando material igual que una sin plazo: el plazo se
+    guardaba y no hacia nada. Cada empresa con su contexto y en su propio
+    try/except, como `recordar_reportes`."""
+    from campo.services.inventario_operacion import vencer_reservas as vencer
+    from common.tasks import clear_rls_context, set_rls_context
+
+    salida = {"vencidas": 0, "errores": []}
+    try:
+        for org in Org.objects.filter(is_active=True):
+            set_rls_context(org.id)
+            try:
+                salida["vencidas"] += len(vencer(org))
+            except Exception as e:                               # noqa: BLE001
+                salida["errores"].append({"org": str(org.id),
+                                          "error": type(e).__name__})
+    finally:
+        clear_rls_context()
+    return salida
+
+
 #  `max_retries=None` VA EN EL DECORADOR, no en la llamada a `retry` (21/11/2026,
 #  medido por el auditor con un worker real): pasarlo a `self.retry(...)` NO
 #  significa «sin tope», significa «usa el de la tarea», y el de la tarea es 3.
@@ -1273,6 +1299,34 @@ def activar_onu_en_la_red(org_id: str, activacion_id: str, vuelta: int = 0) -> d
         return {"resultado": a.estado}
     except Exception as e:                                       # noqa: BLE001
         logger.warning("activar la onu: fallo (%s)", type(e).__name__)
+        return {"resultado": "", "por_que": type(e).__name__}
+    finally:
+        clear_rls_context()
+
+
+@shared_task(name="campo.tasks.consultar_censo_de_caja")
+def consultar_censo_de_caja(org_id: str, censo_id: str, precintos: list) -> dict:
+    """El censo de una caja llena (02/12/2026): le pregunta al motor de quien es
+    cada precinto. Fuera de la peticion porque le habla a un tercero, una
+    consulta por precinto. NUNCA LEVANTA: lo que falle deja el censo en
+    «no se pudo», y el tecnico lo vuelve a pedir. Ver campo/censo_de_caja.py."""
+    from campo import censo_de_caja as C
+    from common.tasks import clear_rls_context, set_rls_context
+
+    try:
+        set_rls_context(org_id)
+        c = C.CensoDeCaja.objects.filter(pk=censo_id, org_id=org_id).first()
+        if c is None or c.estado != C.CensoDeCaja.CONSULTANDO:
+            return {"resultado": getattr(c, "estado", ""), "por_que": "no hay nada que consultar"}
+        C.consultar(c, list(precintos or []))
+        return {"resultado": c.estado}
+    except Exception as e:                                       # noqa: BLE001
+        logger.warning("censo de caja: fallo (%s)", type(e).__name__)
+        try:
+            C.CensoDeCaja.objects.filter(pk=censo_id, estado=C.CensoDeCaja.CONSULTANDO).update(
+                estado=C.CensoDeCaja.NO_SE_PUDO)
+        except Exception:                                        # noqa: BLE001
+            pass
         return {"resultado": "", "por_que": type(e).__name__}
     finally:
         clear_rls_context()

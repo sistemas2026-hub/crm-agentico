@@ -1378,11 +1378,103 @@ class ParametrosDeBusquedaPorIp(Base):
     #: Donde se lee el USUARIO del cliente en el proveedor (26/11/2026): el que
     #: pide el enlace para que firme su contrato. Vacio = no se lee.
     campo_usuario: str = ""
+    #: EL FILTRO POR DOCUMENTO de esta misma lista (30/11/2026). Con el, antes
+    #: de crear se pregunta si ya hay un cliente con esa cedula: un alta que
+    #: el proveedor rechaza por cedula repetida termina como «no se pudo
+    #: confirmar» y nadie sabe por que. Vacio = no se pregunta. Solo un filtro
+    #: VERIFICADO con un valor imposible: uno que el proveedor ignore devuelve
+    #: la lista entera (las filas igual se comparan contra `campo_documento`).
+    documento: str = ""
 
     @model_validator(mode="after")
     def _con_nombre(self):
         if not self.ip.strip() or not self.campo_id.strip():
             raise ValueError("faltan 'ip' (el filtro) o 'campo_id' (el id del cliente)")
+        return self
+
+
+class ParametrosDeBusquedaPorPrecinto(Base):
+    """Como se le pregunta a ESTE proveedor de quien es un precinto (02/12/2026).
+
+    El censo de una caja llena (`nucleo/seguimiento/censo_de_caja.py`): el
+    tecnico anota los precintos de los puertos y se busca el cliente de cada
+    uno, con su estado y su caja, para ver si alguno esta cancelado y su
+    puerto se puede ocupar.
+
+    Los nombres son del proveedor, no del motor: en la primera empresa el
+    precinto se guarda en el campo que el proveedor llama de la antena, y el
+    filtro que lo busca compara EXACTO (medido el 02/12/2026: «94» no trae
+    «9429»). Un filtro que compare «contiene» no sirve para esto.
+    """
+
+    #: El nombre del filtro (coincidencia exacta).
+    filtro: str
+    #: En cada fila de la respuesta, donde viene el id del cliente.
+    campo_id: str
+    #: Donde viene el estado del cliente, como texto.
+    campo_estado: str
+    #: Donde viene la caja a la que esta conectado. Vacio = no se compara.
+    #: Su VALOR no sale del motor, pero SI sale un bit: si coincidio con la
+    #: caja que escribio el tecnico (`otra_caja` contra `cancelado`, y solo de
+    #: clientes que ya estan en un estado que libera). En la primera empresa
+    #: es la caja; en otro proveedor ese campo puede ser una contraseña, y
+    #: entonces esta comparacion es un oraculo de igualdad: dejalo vacio
+    #: (revisor de PII, 02/12/2026).
+    campo_caja: str = ""
+    #: EL CENSO CON SMARTOLT Y DIRECCIONES (03/12/2026). Donde vienen el
+    #: serial de la ONU y la direccion del cliente en cada fila. Vacio = esa
+    #: señal no se calcula. Los dos se usan en memoria dentro del motor y no
+    #: salen: ni el serial ni la direccion (ver censo_de_caja.censar).
+    campo_sn_onu: str = ""
+    campo_direccion: str = ""
+    #: EL NOMBRE DEL CLIENTE, PARA LA OFICINA (03/12/2026, pedido del usuario:
+    #: una columna con el nombre en la pantalla de censos). SI sale del motor,
+    #: en `nombres` de cada precinto, hacia la plataforma; la app del tecnico
+    #: no lo recibe y el log no lo lleva. Vacio = no sale.
+    campo_nombre: str = ""
+
+    #: Lo que `campo_nombre` NO puede ser (revisor de PII, 03/12/2026): lo que
+    #: apunte ahi se muestra en la columna «Cliente», y una credencial o un
+    #: documento no salen por ninguna lista. Partes de nombre, sin mayusculas.
+    _NO_ES_UN_NOMBRE = ("password", "clave", "contrasen", "contraseñ", "cedula", "cédula",
+                        "documento", "token", "secret")
+
+    @model_validator(mode="after")
+    def _con_nombres(self):
+        if not self.filtro.strip() or not self.campo_id.strip() or not self.campo_estado.strip():
+            raise ValueError("faltan 'filtro', 'campo_id' o 'campo_estado'")
+        nombre = self.campo_nombre.lower()
+        if any(parte in nombre for parte in self._NO_ES_UN_NOMBRE):
+            raise ValueError(f"'campo_nombre' no puede apuntar a una credencial ni a un "
+                             f"documento ('{self.campo_nombre}'): se muestra en pantalla")
+        return self
+
+
+class ParametrosDePon(Base):
+    """Como se lee en ESTE proveedor en que puerto PON esta una ONU (03/12/2026).
+
+    El censo de una caja llena busca el PON de los clientes activos y
+    suspendidos de la caja: el que comparten casi todos es el de la caja, y un
+    precinto en otro PON probablemente esta mal leido. Los nombres son del
+    proveedor: en la primera empresa, SmartOLT `get_onu_details`.
+    """
+
+    #: El argumento de la herramienta que lleva el serial de la ONU.
+    argumento_serial: str
+    #: En la respuesta: la OLT (id estable), su nombre para mostrar, la
+    #: tarjeta, el puerto, y el nombre de la caja si el proveedor lo tiene.
+    campo_olt: str
+    campo_nombre_olt: str = ""
+    campo_tarjeta: str
+    campo_puerto: str
+    campo_caja: str = ""
+
+    @model_validator(mode="after")
+    def _con_nombres(self):
+        if not all(x.strip() for x in (self.argumento_serial, self.campo_olt,
+                                         self.campo_tarjeta, self.campo_puerto)):
+            raise ValueError("faltan 'argumento_serial', 'campo_olt', 'campo_tarjeta' "
+                             "o 'campo_puerto'")
         return self
 
 
@@ -1963,6 +2055,14 @@ class Herramienta(Base):
     parametros_de_alta: ParametrosDeAlta | None = None
     busca_cliente_por_ip: bool = False
     parametros_de_busqueda_por_ip: ParametrosDeBusquedaPorIp | None = None
+    #: EL CENSO DE UNA CAJA LLENA (02/12/2026): de quien es un precinto. La
+    #: dispara el backend cuando el tecnico manda el censo; no el modelo.
+    busca_cliente_por_precinto: bool = False
+    parametros_de_busqueda_por_precinto: ParametrosDeBusquedaPorPrecinto | None = None
+    #: Y EN QUE PUERTO PON ESTA LA ONU de un cliente (03/12/2026), para el
+    #: mismo censo. Solo lee; no es de ningun agente.
+    lee_pon_de_onu: bool = False
+    parametros_de_pon: ParametrosDePon | None = None
     lee_tarea: bool = False
     parametros_de_tarea: ParametrosDeTarea | None = None
     #: Pasa a cliente una instalacion (26/11/2026). La escritura que da
@@ -2872,6 +2972,9 @@ class Herramienta(Base):
                 ("crea_cliente", "parametros_de_alta", "crea un cliente"),
                 ("busca_cliente_por_ip", "parametros_de_busqueda_por_ip",
                  "busca un cliente por su IP"),
+                ("busca_cliente_por_precinto", "parametros_de_busqueda_por_precinto",
+                 "busca el cliente de un precinto"),
+                ("lee_pon_de_onu", "parametros_de_pon", "lee el PON de una ONU"),
                 ("lee_tarea", "parametros_de_tarea", "lee una tarea"),
                 ("activa_servicio", "parametros_de_activacion",
                  "pasa una instalacion a cliente"),
@@ -2895,14 +2998,25 @@ class Herramienta(Base):
         #  por IP devolveria la ficha cruda de un cliente a cualquier
         #  servicio. El alta no la necesita: llama al ejecutor directo, desde
         #  su propia ruta.
+        #  Y LA DEL CENSO (02/12/2026), por lo mismo que la de IP: por la ruta
+        #  generica devolveria la ficha cruda --contraseñas, cedula, GPS-- del
+        #  dueño de cualquier precinto a quien tenga el token.
         if ((self.crea_cliente or self.busca_cliente_por_ip or self.lee_tarea
-             or self.activa_servicio or self.completa_cliente_activado)
+             or self.activa_servicio or self.completa_cliente_activado
+             or self.busca_cliente_por_precinto or self.lee_pon_de_onu)
                 and self.invocable_por_servicio):
             raise ValueError(
                 f"'{self.nombre}' es una herramienta del alta y no puede ser "
                 f"'invocable_por_servicio': por la ruta generica saldria sin "
                 f"la persona que el alta exige.")
-        if (self.busca_cliente_por_ip or self.lee_tarea) and not self.solo_lectura:
+        #  Y LA DEL CENSO, POR GET (auditoria de frontera, 02/12/2026): la
+        #  frontera la trata como lectura por `solo_lectura`, y nada impedia
+        #  declararla con otro metodo.
+        if ((self.busca_cliente_por_precinto or self.lee_pon_de_onu)
+                and (self.metodo or "GET").upper() != "GET"):
+            raise ValueError(f"'{self.nombre}' es una lectura del censo y no es GET: solo lee.")
+        if (self.busca_cliente_por_ip or self.lee_tarea
+                or self.busca_cliente_por_precinto or self.lee_pon_de_onu) and not self.solo_lectura:
             raise ValueError(
                 f"'{self.nombre}' es una lectura del alta y no se declara de "
                 f"solo lectura.")
@@ -4830,6 +4944,63 @@ class AvisoDeCaida(Base):
     lote: int = Field(default=25, ge=1, le=100)
 
 
+class AvisoDeSuspension(Base):
+    """
+    El recordatorio de pago a quien tiene el servicio SUSPENDIDO (01/12/2026).
+    Ver nucleo/seguimiento/aviso_de_suspension.py. Reemplaza al CRM anterior,
+    que lo mandaba desde el sistema del ISP y se va a apagar.
+
+    Lo que sale y a quien lo decide el motor; esto son los limites de la
+    empresa. El encendido y la plantilla viven en
+    'mensajes_automaticos.suspension', como todo aviso.
+
+    HORARIO Y FRECUENCIA DE COBRANZA, NO LOS DE CUALQUIER AVISO. En Colombia la
+    Ley 2300 de 2023 limita el contacto de cobranza: lunes a viernes de 7 a 19,
+    sabados de 8 a 15, nunca domingos ni festivos, y como mucho una vez por
+    semana por el mismo canal. Los valores por defecto son esos; una empresa
+    de otro pais los ajusta, pero 'cada_dias' no baja de 7: escribirle mas
+    seguido a quien debe es lo que hace que bloquee el numero, y los bloqueos
+    le bajan el limite de envio a la empresa entera. Los festivos los pone el
+    calendario laboral de la empresa (lo mira el CRM antes de pedir).
+    """
+    # El estado del cliente en el ISP, tal cual lo devuelve ('Suspendido' en
+    # WispHub). SIN DEFAULT, como 'aviso_de_caida': el vocabulario es del ISP,
+    # y sin el no se arma ninguna lista.
+    estados: list[str] = Field(default_factory=list)
+    # Dias desde el vencimiento de la factura pendiente mas antigua. Mas alla,
+    # lo mas probable es que el cliente ya se fue: escribirle "pague" a quien
+    # se dio de baja solo trae bloqueos.
+    max_dias_en_mora: int = Field(default=90, ge=1, le=365)
+    # Dias minimos entre dos recordatorios al mismo servicio.
+    cada_dias: int = Field(default=7, ge=7, le=90)
+    # Cuantos recordatorios, como mucho, por la misma deuda (la misma factura
+    # pendiente mas antigua). Una deuda nueva vuelve a empezar la cuenta.
+    maximo_avisos: int = Field(default=3, ge=1, le=10)
+    # Cuantos por pedido del CRM, y un techo por dia: el limite de Meta es de
+    # personas nuevas por dia para TODA la empresa, y lo comparten los demas
+    # avisos.
+    lote: int = Field(default=25, ge=1, le=100)
+    maximo_por_dia: int = Field(default=200, ge=1, le=5000)
+    # Lunes a viernes y sabado; el domingo no se cobra. 'hasta' no incluido.
+    horario_semana: HorarioAvisos = Field(default_factory=lambda: HorarioAvisos(desde=7, hasta=19))
+    horario_sabado: HorarioAvisos | None = Field(
+        default_factory=lambda: HorarioAvisos(desde=8, hasta=15))
+    # Los festivos del pais los calcula el motor (nucleo/seguimiento/festivos.py):
+    # el calendario del CRM son fechas que alguien carga a mano, y un año sin
+    # cargar cobraria el 1 de enero. Vacio = solo los del calendario del CRM.
+    festivos_pais: str = ""
+
+    @field_validator("festivos_pais")
+    @classmethod
+    def _pais_conocido(cls, v):
+        from nucleo.seguimiento.festivos import PAISES
+        v = str(v or "").strip().upper()
+        if v and v not in PAISES:
+            raise ValueError(f"aviso_de_suspension.festivos_pais: '{v}' no se sabe calcular "
+                             f"(se saben: {', '.join(sorted(PAISES))})")
+        return v
+
+
 class UmbralesAutonomia(Base):
     """
     Cuanta evidencia pide ESTA empresa para que una accion gane autonomia
@@ -4909,6 +5080,58 @@ class PoolDeIp(Base):
     #: zona no puede ofrecer ninguna, y eso NO es un error: es una zona que
     #: todavia nadie configuro, y la pantalla lo tiene que decir asi.
     prefijos: list[str] = Field(default_factory=list)
+
+
+class CensoDeCaja(Base):
+    """EL CENSO DE UNA CAJA LLENA (02/12/2026). El usuario: «en algunos casos
+    se realiza un censo en caso de que la caja este llena; toca validar los
+    precintos de esa caja y confirmar que entre ellos haya un usuario
+    cancelado, y ocupar ese puerto». Ver `nucleo/seguimiento/censo_de_caja.py`.
+
+    QUE ESTADOS LIBERAN UN PUERTO es vocabulario y regla de cada empresa, y
+    no tiene valor por defecto, como `AvisoDeSuspension.estados`: vacio =
+    NINGUN puerto se libera (falla cerrado). Un «suspendido» sigue siendo
+    cliente, y la primera empresa decidio que solo «Cancelado» libera.
+    """
+
+    estados_que_liberan: list[str] = Field(default_factory=list)
+    #: Los textos de caja que dicen que NO se sabe la caja --en la primera
+    #: empresa, «CAJA NO MARCADA»--: cuentan como caja vacia, no como otra.
+    cajas_sin_dato: list[str] = Field(default_factory=list)
+    #: EL PON Y LA DIRECCION (03/12/2026). Que estados tienen ONU en el
+    #: proveedor de la red: de esos clientes se lee el PON. El usuario: «solo
+    #: los activos y suspendidos, porque cancelado no va a salir». Sin valor
+    #: por defecto: vacia = no se consulta (falla cerrado).
+    estados_con_onu: list[str] = Field(default_factory=list)
+    #: Debajo de esta similitud (0 a 1) la direccion de un cliente «no se
+    #: parece» a las de la caja. SIN VALOR POR DEFECTO a proposito: vacio = no
+    #: hay aviso de direccion. Se elige midiendo censos reales
+    #: (`medir_direcciones_del_censo`), no adivinando.
+    umbral_de_direccion: float | None = Field(default=None, ge=0, le=1)
+
+    @field_validator("estados_que_liberan", "cajas_sin_dato", "estados_con_onu")
+    @classmethod
+    def _sin_vacios(cls, v):
+        import re
+        import unicodedata
+
+        def llano(t: str) -> str:
+            #  La MISMA normalizacion con que se compara (alta_de_cliente._llano).
+            t = unicodedata.normalize("NFKD", t)
+            t = "".join(ch for ch in t if not unicodedata.combining(ch))
+            return " ".join(re.sub(r"[^a-z0-9]+", " ", t.lower()).split())
+
+        limpios = [str(x).strip() for x in (v or []) if str(x).strip()]
+        #  UN VALOR QUE AL COMPARAR QUEDA VACIO NO SE ACEPTA (auditoria de
+        #  frontera, 02/12/2026): «-», «?» o un texto sin letras latinas se
+        #  comparan como «», y entonces toda fila SIN estado contaba como
+        #  liberada. Un renglon suelto en el formulario liberaba puertos.
+        raros = [x for x in limpios if not llano(x)]
+        if raros:
+            raise ValueError(f"censo_de_caja: {raros} no tiene letras ni numeros")
+        if len({llano(x) for x in limpios}) != len(limpios):
+            raise ValueError("censo_de_caja: hay valores repetidos")
+        return limpios
 
 
 class TenantConfig(Base):
@@ -5245,6 +5468,10 @@ class TenantConfig(Base):
     #: Entre que horas salen los avisos proactivos (nucleo/seguimiento/avisos.py).
     horario_avisos: HorarioAvisos = Field(default_factory=HorarioAvisos)
     aviso_de_caida: AvisoDeCaida = Field(default_factory=AvisoDeCaida)
+    #: El recordatorio de pago a los suspendidos (01/12/2026).
+    aviso_de_suspension: AvisoDeSuspension = Field(default_factory=AvisoDeSuspension)
+    #: El censo de una caja llena (02/12/2026).
+    censo_de_caja: CensoDeCaja = Field(default_factory=lambda: CensoDeCaja())
     autonomia_ganada: AutonomiaGanada = Field(default_factory=AutonomiaGanada)
 
     @field_validator("mensajes_automaticos")
@@ -5678,6 +5905,7 @@ class TenantConfig(Base):
             # identidad verificada, a quien elija la IP.
             del_alta = sorted(h.nombre for h in self.herramientas
                               if (h.crea_cliente or h.busca_cliente_por_ip or h.lee_tarea
+                                  or h.busca_cliente_por_precinto or h.lee_pon_de_onu
                                   or h.activa_servicio or h.completa_cliente_activado
                                   or h.busca_onu_sin_autorizar or h.autoriza_onu
                                   or h.lee_onu or h.lista_zonas_de_red

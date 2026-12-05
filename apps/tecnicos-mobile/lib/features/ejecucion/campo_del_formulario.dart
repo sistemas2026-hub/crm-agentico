@@ -148,7 +148,33 @@ class CampoDelFormulario {
     this.textoOtro = '',
     this.escaneable = false,
     this.dinero = false,
+    this.alProveedor = '',
+    this.esVerificacion = false,
+    this.textoDelBoton = '',
+    this.lista = const <String>[],
+    this.seMarcaCon = '',
   });
+
+  /// LAS VERIFICACIONES COMO LAS DECLARA LA PLANTILLA (04/12/2026). Ver
+  /// SPEC/objetivos/pasos-de-instalacion-mas-claros.md.
+  ///
+  /// Si es una verificación («Hecho / No aplica», `presentacion: checklist`).
+  final bool esVerificacion;
+
+  /// Lo que dice el botón de «Hecho» (por ejemplo «Informado»). Vacío: «Hecho».
+  /// El valor guardado sigue siendo «Hecho»: esto lo cambia solo la pantalla.
+  final String textoDelBoton;
+
+  /// Sub-ítems para marcar: al marcarlos todos, el dato queda en «Hecho».
+  final List<String> lista;
+
+  /// Con qué se marca sola (`contrato`): sin botones.
+  final String seMarcaCon;
+
+  /// Qué le dice este dato al proveedor (`al_proveedor` de la plantilla).
+  /// `precinto_del_cliente` es el que se coteja con la foto del precinto
+  /// (04/12/2026, ver `core/cotejo/`).
+  final String alProveedor;
 
   /// Si este número es DINERO que recibe el técnico (26/11/2026): el valor de
   /// la instalación, los equipos o el material extra, en efectivo. Lo marca la
@@ -281,6 +307,14 @@ class CampoDelFormulario {
     //  la declaran no la mandan— y un campo ausente no es un error.
     final bool escaneable = campo['escaneable'] == true;
     final bool dinero = campo['dinero'] == true;
+    final String alProveedor = (campo['al_proveedor'] ?? '').toString();
+    final bool esVerificacion = campo['presentacion'] == 'checklist';
+    final String textoDelBoton = (campo['texto_del_boton'] ?? '').toString();
+    final List<String> lista = <String>[
+      for (final dynamic x in (campo['lista'] is List ? campo['lista'] as List : const <dynamic>[]))
+        if ((x ?? '').toString().trim().isNotEmpty) x.toString(),
+    ];
+    final String seMarcaCon = (campo['se_marca_con'] ?? '').toString();
     final String textoOtro = (valores['${id}_otro'] ?? '').toString();
 
     // --- El estado, en orden de gravedad ---------------------------------
@@ -363,6 +397,11 @@ class CampoDelFormulario {
       escaneable: escaneable,
       dinero: dinero,
       textoOtro: textoOtro,
+      alProveedor: alProveedor,
+      esVerificacion: esVerificacion,
+      textoDelBoton: textoDelBoton,
+      lista: lista,
+      seMarcaCon: seMarcaCon,
     );
   }
 

@@ -66,6 +66,22 @@ def test_1_no_queda_ningun_dato_personal(orden_con_persona):
     assert "190.24.7.11" not in str(orden_con_persona.contexto)
 
 
+def test_1b_los_NOMBRES_DEL_CENSO_se_borran(orden_con_persona):
+    """03/12/2026, revisor de PII: el censo guarda el nombre de cada cliente
+    de un precinto --activos de otra caja incluidos-- y este comando no lo
+    tocaba."""
+    from campo.censo_de_caja import CensoDeCaja, LineaDeCenso
+
+    c = CensoDeCaja.objects.create(org=orden_con_persona.org, orden=orden_con_persona,
+                                   caja="CTO 1", estado=CensoDeCaja.LISTO)
+    LineaDeCenso.objects.create(censo=c, precinto="2816", veredicto="ocupado",
+                                nombres=["María Fernández Restrepo"], servicios=["6582"])
+    call_command("anonimizar_campo", "--si-estoy-seguro", verbosity=0)
+    linea = LineaDeCenso.objects.get(censo=c)
+    assert linea.nombres == []
+    assert linea.servicios == ["6582"], "la forma se conserva"
+
+
 def test_2_las_coordenadas_dejan_de_senalar_la_casa(orden_con_persona):
     lat_original, lng_original = 6.2087, -75.5678
 

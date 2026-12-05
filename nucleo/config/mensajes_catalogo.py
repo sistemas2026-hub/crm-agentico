@@ -42,6 +42,7 @@ CAMPOS: dict[str, tuple[str, str]] = {
     "fecha_pago": ("Fecha del pago", "28/10/2026"),
     "fecha_promesa": ("Fecha prometida de pago", "02/11/2026"),
     "enlace_factura": ("Enlace a la factura", "https://…/factura"),
+    "enlace_pago": ("Enlace para pagar", "https://…/pagar"),
     "motivo_rechazo": ("Por qué se rechazó el pago", "el comprobante no se lee"),
     "motivo_factibilidad": ("Por qué no se puede instalar",
                             "todavía no tenemos red en su sector"),
@@ -113,11 +114,18 @@ EVENTOS: dict[str, dict] = {
         "descripcion": "Al cliente, cuando queda registrada su promesa de pago.",
         "destinatario": "cliente", "disparo": "dexter",
         "campos": _CLIENTE + ["servicio", "fecha_promesa", "total"]},
+    # 01/12/2026: el recordatorio de pago a los suspendidos. Lo dispara el CRM
+    # varias veces al dia y el motor decide a quien (aviso_de_suspension.py).
+    # 'total' es lo que DEBE de verdad -- la suma de sus facturas pendientes
+    # (herramientas/cuenta.py) --, no el 'saldo' de la ficha del ISP, que no
+    # lo es. Sin 'fecha_corte': el ISP no la da por cliente de forma fiable, y
+    # un dato que el disparador no llena dejaria el aviso sin salir.
     "suspension": {
-        "grupo": "Servicio", "etiqueta": "Suspensión del servicio",
-        "descripcion": "Al cliente, cuando su servicio pasa a suspendido.",
+        "grupo": "Pagos", "etiqueta": "Recordatorio a suspendidos",
+        "descripcion": "Al cliente con el servicio suspendido y saldo pendiente: "
+                       "le recuerda cuánto debe, como mucho una vez por semana.",
         "destinatario": "cliente", "disparo": "diario",
-        "campos": _CLIENTE + ["servicio", "total", "fecha_corte"]},
+        "campos": _CLIENTE + ["servicio", "total", "enlace_pago"]},
     # 30/10/2026 (PRD §8.17, Ola 2): cuando se cae un PON, sus clientes
     # escriben todos a la vez. Lo APRUEBA una persona desde "Fallas de red" y
     # sale por lotes; ver nucleo/seguimiento/aviso_de_caida.py. Solo el
@@ -214,8 +222,10 @@ SUGERENCIAS: dict[str, dict] = {
         "datos": ["cliente_nombre", "total", "fecha_promesa"]},
     "suspension": {
         "nombre": "servicio_suspendido", "categoria": "UTILITY",
-        "cuerpo": "Hola {{1}}, su servicio {{2}} fue suspendido por un saldo pendiente de {{3}}. "
-                  "Si ya pagó, responda este mensaje con el comprobante y lo revisamos.",
+        "cuerpo": "Hola {{1}}, su servicio de internet {{2}} está suspendido por un saldo "
+                  "pendiente de {{3}}. Al pagar se lo reactivamos. Si ya pagó, responda este "
+                  "mensaje con el comprobante y lo revisamos. Si no quiere recibir más "
+                  "recordatorios, responda BAJA.",
         "datos": ["cliente_nombre", "servicio", "total"]},
     "caida_masiva": {
         "nombre": "falla_en_la_red", "categoria": "UTILITY",
@@ -259,7 +269,7 @@ def sugerencia(evento: str) -> dict | None:
 #: encendido que nunca sale es peor que uno que dice "todavia no".
 LISTOS: frozenset[str] = frozenset({"seguimiento_ticket", "encuesta_cierre", "visita_programada",
                                    "ticket_creado_cliente", "caida_masiva", "caida_restablecida",
-                                   "solicitud_sin_factibilidad"})
+                                   "solicitud_sin_factibilidad", "suspension"})
 
 #: Los avisos que se piden desde afuera por POST /avisos/evento (30/10/2026).
 #: Lista CERRADA: esa ruta recibe contexto libre, y abrirla a cualquier aviso

@@ -158,28 +158,82 @@ def test_b4_crear_desde_cero(admin_client):
 # C · publicar cambia lo que viene, no lo que ya salio
 # ---------------------------------------------------------------------------
 
-def test_c_la_orden_vieja_conserva_su_version(admin_client, org_a):
+def test_c_al_publicar_pasan_todas_las_que_el_tecnico_no_termino(admin_client, org_a):
+    """04/12/2026, el usuario: «que al actualizar algo en plantilla se aplique
+    en todas las órdenes que la tengan cargada». Pasan las abiertas que el
+    técnico no terminó, EMPEZADAS O NO. Lo respondido se conserva si sigue
+    siendo válido; lo que la versión nueva no acepta se borra y se dice. La
+    que el técnico ya terminó conserva su versión."""
+    tipo_id = admin_client.post(LISTA, {"base": "trabajo_general"},
+                                format="json").json()["id"]
+    definicion = admin_client.get(_una(tipo_id)).json()["definicion"]
+    definicion["campos"].append({"titulo": "Revisado", "tipo": "checklist", "obligatorio": False})
+    assert admin_client.post(_publicar(tipo_id), {"definicion": definicion},
+                             format="json").status_code == 200
+    v2 = WorkTypeVersion.objects.get(work_type_id=tipo_id, version=2)
+    revisado = next(c["id"] for c in v2.esquema["campos"] if c["titulo"] == "Revisado")
+    for _ in range(4):
+        admin_client.post(CREAR_ORDEN, {"work_type_version_id": str(v2.id)}, format="json")
+    vale, no_vale, terminada, sin_empezar = OrdenTrabajo.objects.filter(org=org_a).order_by("numero")
+    OrdenTrabajo.objects.filter(pk=vale.pk).update(
+        datos={revisado: "Hecho"}, estado_operativo=OrdenTrabajo.EN_SITIO)
+    OrdenTrabajo.objects.filter(pk=no_vale.pk).update(datos={revisado: "No aplica", "viejo": "x"})
+    OrdenTrabajo.objects.filter(pk=terminada.pk).update(
+        datos={revisado: "No aplica"}, estado_operativo=OrdenTrabajo.COMPLETADA_CAMPO)
+
+    #  La versión nueva le quita el «No aplica» a «Revisado».
+    definicion = admin_client.get(_una(tipo_id)).json()["definicion"]
+    next(c for c in definicion["campos"] if c["titulo"] == "Revisado")["sin_no_aplica"] = True
+    r = admin_client.post(_publicar(tipo_id), {"definicion": definicion}, format="json")
+    assert r.status_code == 200, r.content
+    assert r.json()["version"] == 3
+    assert r.json()["ordenes_movidas"] == 3
+    assert r.json()["ordenes_en_otra_version"] == 1
+    assert r.json()["respuestas_borradas"] == [{"numero": no_vale.numero, "datos": ["Revisado"]}]
+
+    for o in (vale, no_vale, terminada, sin_empezar):
+        o.refresh_from_db()
+    assert vale.tipo_trabajo_version.version == 3 and vale.datos == {revisado: "Hecho"}, \
+        "lo que sigue valiendo se conserva"
+    assert no_vale.tipo_trabajo_version.version == 3
+    assert no_vale.datos == {"viejo": "x"}, \
+        "se borra SOLO lo que la nueva no acepta; un dato que ya no existe se conserva"
+    assert terminada.tipo_trabajo_version.version == 2 and terminada.datos == {revisado: "No aplica"}, \
+        "la que el técnico terminó no se toca"
+    assert sin_empezar.tipo_trabajo_version.version == 3
+    ofrecida = next(p for p in admin_client.get(DESPACHO).json()["plantillas"]
+                    if p["codigo"] == "trabajo_general")
+    assert ofrecida["version"] == 3
+
+    #  LO QUITADO QUEDA EN LA BITÁCORA DE LA ORDEN (revisión, 04/12/2026): con
+    #  su valor, de qué versión a cuál. Sin esto se perdía sin rastro.
+    from campo.models import EventoTrabajo
+    ev = EventoTrabajo.objects.filter(orden=no_vale, tipo="plantilla_actualizada").get()
+    assert ev.datos == {"de": 2, "a": 3, "quitadas": {revisado: "No aplica"}}
+    assert EventoTrabajo.objects.filter(orden=vale, tipo="plantilla_actualizada").get().datos == \
+        {"de": 2, "a": 3, "quitadas": {}}
+    assert not EventoTrabajo.objects.filter(orden=terminada, tipo="plantilla_actualizada").exists()
+
+
+def test_c2_guardar_sin_cambios_igual_mueve_las_que_quedaron_atras(admin_client, org_a):
+    """Revisión, 04/12/2026: si la publicación falló a mitad de mover, la
+    versión quedaba publicada y las órdenes que faltaban no se movían nunca:
+    reintentar decía «No había cambios». Mover es idempotente y corre siempre."""
+    from campo import plantillas as P
+
     tipo_id = admin_client.post(LISTA, {"base": "trabajo_general"},
                                 format="json").json()["id"]
     v1 = WorkTypeVersion.objects.get(work_type_id=tipo_id)
-    admin_client.post(CREAR_ORDEN, {"work_type_version_id": str(v1.id)},
-                      format="json")
-
+    admin_client.post(CREAR_ORDEN, {"work_type_version_id": str(v1.id)}, format="json")
     definicion = admin_client.get(_una(tipo_id)).json()["definicion"]
     definicion["evidencias"].append({"titulo": "Fachada", "obligatorio": False})
-    r = admin_client.post(_publicar(tipo_id), {"definicion": definicion},
-                          format="json")
+    #  La versión 2 queda publicada SIN mover nada (como si hubiera fallado).
+    P.publicar(v1.work_type, definicion)
+    r = admin_client.post(_publicar(tipo_id), {"definicion": definicion}, format="json")
     assert r.status_code == 200, r.content
-    assert r.json()["cambio"] is True
-    assert r.json()["version"] == 2
-    #  Se avisa cuantas ordenes NO cambian.
-    assert r.json()["ordenes_vivas"] == 1
-
-    orden = OrdenTrabajo.objects.get(org=org_a)
-    assert orden.tipo_trabajo_version_id == v1.id
-    ofrecida = next(p for p in admin_client.get(DESPACHO).json()["plantillas"]
-                    if p["codigo"] == "trabajo_general")
-    assert ofrecida["version"] == 2
+    assert r.json()["cambio"] is False
+    assert r.json()["ordenes_movidas"] == 1
+    assert OrdenTrabajo.objects.get(org=org_a).tipo_trabajo_version.version == 2
 
 
 # ---------------------------------------------------------------------------
@@ -575,9 +629,230 @@ def test_z3_una_marca_que_la_app_no_mostraria_SE_RECHAZA(botones, codigo):
     assert e.value.codigo == codigo
 
 
+@pytest.mark.parametrize("boton", P.BOTONES_DE_PASO)
+def test_z3b_TODO_boton_que_ofrece_el_editor_PASA_EL_VALIDADOR(boton):
+    """02/12/2026: «censo» se sumo a `BOTONES_DE_PASO` y el validador tenia
+    su propia lista, escrita a mano. `componer` lo aceptaba y GUARDAR la
+    plantilla lo rechazaba («tiene botones que la aplicacion no conoce»), en
+    produccion, con el usuario delante. Las dos puertas tienen que decir lo
+    mismo para cada boton."""
+    from campo.services.validador import validar_esquema_plantilla
+    esquema = P.componer({"campos": _DOS_PASOS, "botones_por_paso": {"Puerto y acceso": [boton]}})
+    validar_esquema_plantilla(esquema)
+    assert esquema["pasos"][0]["botones"] == [boton]
+
+
+# =========================================================================== #
+#  «MOSTRAR SOLO SI…»  --  02/12/2026
+#
+#  El usuario, probando el censo: «deberia salir apenas se presiona no en hay
+#  puerto disponible en la caja».
+# =========================================================================== #
+_CON_PUERTO = [{"titulo": "¿Hay puerto disponible en la caja?", "tipo": "seleccion",
+                "opciones": ["Sí", "No"], "paso": "Puerto y acceso"},
+               {"titulo": "Precintos", "paso": "Puerto y acceso"},
+               {"titulo": "Contrato firmado", "tipo": "checklist", "paso": "Contrato"}]
+
+
+def _con_condicion(cond, botones=("reportar", "censo")):
+    return P.componer({"campos": _CON_PUERTO,
+                       "botones_por_paso": {"Puerto y acceso": list(botones)},
+                       "condiciones_de_botones": {"Puerto y acceso": {"censo": cond}}})
+
+
+def test_z5_la_condicion_va_al_esquema_POR_ID_y_vuelve_al_editor_POR_TITULO():
+    from campo.services.validador import validar_esquema_plantilla
+    esquema = _con_condicion({"campo": "¿hay puerto disponible en la caja?", "valor": " no "})
+    paso = esquema["pasos"][0]
+    campo_id = esquema["campos"][0]["id"]
+    #  La respuesta se guarda ESCRITA COMO LA OPCION, no como la tipeo quien
+    #  edita: la app compara contra lo que el tecnico toco.
+    assert paso["botones_si"] == {"censo": {"campo": campo_id, "valor": "No"}}
+    assert "botones_si" not in esquema["pasos"][1]
+    validar_esquema_plantilla(esquema)
+    definicion, motivos = P.leer_definicion(esquema)
+    assert motivos == []
+    assert definicion["condiciones_de_botones"] == {
+        "Puerto y acceso": {"censo": {"campo": "¿Hay puerto disponible en la caja?",
+                                      "valor": "No"}}}
+    #  Y abrirla y guardarla sin tocar nada no la borra.
+    assert P.componer(definicion)["pasos"][0]["botones_si"] == paso["botones_si"]
+
+
+def test_z5b_sin_condicion_la_plantilla_queda_como_siempre():
+    esquema = P.componer({"campos": _CON_PUERTO,
+                          "botones_por_paso": {"Puerto y acceso": ["censo"]}})
+    assert "botones_si" not in esquema["pasos"][0]
+    assert "condiciones_de_botones" not in P.leer_definicion(esquema)[0]
+
+
+@pytest.mark.parametrize("cond,botones,codigo", [
+    ({"campo": "¿Hay puerto disponible en la caja?", "valor": "No"}, ("reportar",),
+     "CONDICION_SIN_BOTON"),
+    ({"campo": "No existe", "valor": "No"}, ("censo",), "CONDICION_DATO_INEXISTENTE"),
+    ({"campo": "Precintos", "valor": "No"}, ("censo",), "CONDICION_DATO_SIN_OPCIONES"),
+    ({"campo": "¿Hay puerto disponible en la caja?", "valor": "Tal vez"}, ("censo",),
+     "CONDICION_VALOR_INEXISTENTE"),
+    ({"campo": "", "valor": "No"}, ("censo",), "CONDICION_INCOMPLETA"),
+    ({"campo": "¿Hay puerto disponible en la caja?", "valor": ""}, ("censo",),
+     "CONDICION_INCOMPLETA"),
+    ("No", ("censo",), "DEFINICION_INVALIDA"),
+])
+def test_z6_una_condicion_que_esconderia_el_boton_PARA_SIEMPRE_se_rechaza(cond, botones, codigo):
+    with pytest.raises(P.ErrorPlantilla) as e:
+        _con_condicion(cond, botones)
+    assert e.value.codigo == codigo
+
+
+def test_z6b_dos_datos_con_el_mismo_nombre_no_dejan_saber_cual_mirar():
+    campos = _CON_PUERTO + [{"titulo": "¿Hay puerto disponible en la caja?", "tipo": "seleccion",
+                             "opciones": ["Sí", "No"], "paso": "Contrato"}]
+    with pytest.raises(P.ErrorPlantilla) as e:
+        P.componer({"campos": campos, "botones_por_paso": {"Puerto y acceso": ["censo"]},
+                    "condiciones_de_botones": {"Puerto y acceso": {"censo": {
+                        "campo": "¿Hay puerto disponible en la caja?", "valor": "No"}}}})
+    assert e.value.codigo == "CONDICION_DATO_AMBIGUO"
+
+
+def test_z6c_un_paso_que_no_existe_se_rechaza():
+    with pytest.raises(P.ErrorPlantilla) as e:
+        P.componer({"campos": _CON_PUERTO, "condiciones_de_botones": {"Otro paso": {}}})
+    assert e.value.codigo == "PASO_INEXISTENTE"
+
+
+@pytest.mark.parametrize("romper", [
+    lambda p, cid: p.update(botones_si={"onu": {"campo": cid, "valor": "No"}}),
+    lambda p, cid: p.update(botones_si={"censo": {"campo": "inventado", "valor": "No"}}),
+    lambda p, cid: p.update(botones_si={"censo": {"campo": cid, "valor": "Quizas"}}),
+    lambda p, cid: p.update(botones_si={"censo": {"campo": ["x"], "valor": "No"}}),
+    lambda p, cid: p.update(botones_si=["censo"]),
+])
+def test_z7_el_validador_de_siempre_dice_lo_mismo_que_el_editor(romper):
+    from campo.services.validador import ValidationError as VE, validar_esquema_plantilla
+    esquema = _con_condicion({"campo": "¿Hay puerto disponible en la caja?", "valor": "No"})
+    romper(esquema["pasos"][0], esquema["campos"][0]["id"])
+    with pytest.raises(VE):
+        validar_esquema_plantilla(esquema)
+
+
 def test_z4_el_validador_de_siempre_tampoco_deja_pasar_un_boton_desconocido():
     from campo.services.validador import ValidationError as VE, validar_esquema_plantilla
     esquema = P.componer({"campos": _DOS_PASOS})
     esquema["pasos"][0]["botones"] = ["borrar_todo"]
     with pytest.raises(VE, match="botones"):
         validar_esquema_plantilla(esquema)
+
+
+# =========================================================================== #
+#  UNA PLANTILLA ARMADA A MANO SE PUEDE EDITAR SIN PERDER NADA  --  03/12/2026
+#
+#  La de instalacion de Rapilink decia «No se edita acá: el reporte de
+#  bloqueo pide datos propios» (lo puso `motivos_del_bloqueo`), y por eso no
+#  podia recibir el «Mostrar solo si…». Ahora esos datos se conservan, y lo
+#  que de verdad se perderia lo detecta un control que no depende de haberlo
+#  previsto: rearmar y comparar.
+# =========================================================================== #
+def _a_mano():
+    """Con las formas que dejan los comandos y la mano, no `componer`."""
+    from campo.management.commands.motivos_del_bloqueo import campos_del_bloqueo
+    return {
+        "pasos": [{"id": "puerto", "titulo": "Puerto y acceso", "botones": ["reportar"]},
+                  {"id": "equipo", "titulo": "Equipo"}],
+        "campos": [
+            {"id": "hay_puerto", "titulo": "¿Hay puerto disponible en la caja?",
+             "tipo": "seleccion", "paso": "puerto", "obligatorio": True,
+             #  `permitir_otro` deja las opciones en las dos claves.
+             "opciones": ["Sí", "No"], "reglas": {"required": True, "options": ["Sí", "No"]}},
+            {"id": "serial", "titulo": "Serial de la ONU", "tipo": "texto",
+             "paso": "equipo", "escaneable": True, "reglas": {"required": True}},
+        ],
+        "evidencias": [{"id": "fachada", "titulo": "Fachada", "obligatorio": True,
+                        "paso": "puerto"}],
+        "seguimiento": {"bloqueo": {"campos": campos_del_bloqueo(
+            ["Falta material", "Sin acceso al sitio"])}},
+    }
+
+
+def _version_a_mano(org, esquema=None):
+    tipo = WorkType.objects.create(org=org, codigo="instalacion_a_mano",
+                                   nombre="Instalación de fibra")
+    WorkTypeVersion.objects.create(work_type=tipo, version=1,
+                                   estado=WorkTypeVersion.PUBLICADA,
+                                   esquema=esquema or _a_mano())
+    return tipo
+
+
+def test_r1_los_datos_propios_del_bloqueo_YA_NO_traban_el_editor():
+    definicion, motivos = P.leer_definicion(_a_mano())
+    assert motivos == []
+    assert definicion["datos_de_reportes"] == {
+        "bloqueo": ["Por qué no se puede seguir", "Contá qué pasó", "Qué se necesita del NOC"]}
+
+
+def test_r2_poner_el_censo_SOLO_SI_conserva_el_bloqueo_tal_cual(admin_client, org_a):
+    tipo = _version_a_mano(org_a)
+    cuerpo = admin_client.get(_una(tipo.id)).json()
+    assert cuerpo["editable"] is True, cuerpo.get("por_que_no")
+    definicion = cuerpo["definicion"]
+    definicion["botones_por_paso"]["Puerto y acceso"] = ["reportar", "censo"]
+    definicion["condiciones_de_botones"] = {"Puerto y acceso": {"censo": {
+        "campo": "¿Hay puerto disponible en la caja?", "valor": "No"}}}
+
+    r = admin_client.post(_publicar(tipo.id), {"definicion": definicion}, format="json")
+    assert r.status_code == 200, r.json()
+    assert r.json()["version"] == 2
+    nueva = WorkTypeVersion.objects.get(work_type=tipo, version=2).esquema
+    assert nueva["seguimiento"]["bloqueo"]["campos"] == _a_mano()["seguimiento"]["bloqueo"]["campos"]
+    puerto = next(p for p in nueva["pasos"] if p["titulo"] == "Puerto y acceso")
+    assert puerto["botones_si"] == {"censo": {"campo": "hay_puerto", "valor": "No"}}
+    #  Y la v2 se sigue pudiendo editar.
+    assert admin_client.get(_una(tipo.id)).json()["editable"] is True
+
+
+def test_r3_abrir_y_guardar_sin_tocar_nada_no_saca_version(admin_client, org_a):
+    """Los ids de los pasos cambian (los arma `componer`), y da igual."""
+    tipo = _version_a_mano(org_a)
+    definicion = admin_client.get(_una(tipo.id)).json()["definicion"]
+    r = admin_client.post(_publicar(tipo.id), {"definicion": definicion}, format="json")
+    assert r.json()["cambio"] is False
+    assert WorkTypeVersion.objects.filter(work_type=tipo).count() == 1
+
+
+def test_r4_el_navegador_NO_puede_escribir_los_datos_de_un_reporte(admin_client, org_a):
+    tipo = _version_a_mano(org_a)
+    definicion = admin_client.get(_una(tipo.id)).json()["definicion"]
+    definicion["datos_de_reportes"] = {"inicio": ["Inventado"]}
+    definicion["seguimiento"] = {"inicio": {"campos": [{"id": "x", "tipo": "texto"}]}}
+    definicion["evidencias"].append({"titulo": "Otra foto", "obligatorio": False})
+    admin_client.post(_publicar(tipo.id), {"definicion": definicion}, format="json")
+    nueva = WorkTypeVersion.objects.get(work_type=tipo, version=2).esquema
+    assert "campos" not in nueva["seguimiento"]["inicio"]
+    assert nueva["seguimiento"]["bloqueo"]["campos"][0]["id"] == "categoria"
+
+
+@pytest.mark.parametrize("romper,se_nombra", [
+    #  Una clave que el editor no conoce, en un paso.
+    (lambda e: e["pasos"][0].update(descripcion="Mirar la caja"), "descripcion"),
+    #  Un paso sin datos ni fotos: `componer` no lo armaria.
+    (lambda e: e["pasos"].append({"id": "x", "titulo": "Firma"}), "pasos"),
+    #  Una marca en un dato que el lector no devuelve.
+    (lambda e: e["campos"][1].update(mascara="AAAA"), "mascara"),
+])
+def test_r5_lo_que_se_perderia_SIN_que_nadie_lo_previera_traba_y_se_nombra(romper, se_nombra):
+    esquema = _a_mano()
+    romper(esquema)
+    definicion, motivos = P.leer_definicion(esquema)
+    assert definicion is None
+    assert len(motivos) == 1 and "cambiaria" in motivos[0] and se_nombra in motivos[0], motivos
+
+
+@pytest.mark.parametrize("base", P.CATALOGO_BASE, ids=lambda b: b["codigo"])
+def test_r6_lo_que_arma_el_editor_PASA_su_propio_control(base):
+    """Sin esto, el control nuevo podria trabar plantillas que hoy se editan."""
+    esquema = P.componer(P.definicion_de_base(base))
+    assert P.leer_definicion(esquema)[1] == []
+    #  Y con el bloqueo de `motivos_del_bloqueo` encima: el caso de produccion.
+    from campo.management.commands.motivos_del_bloqueo import campos_del_bloqueo
+    esquema.setdefault("seguimiento", {}).setdefault("bloqueo", {})["campos"] = \
+        campos_del_bloqueo(["Falta material"])
+    assert P.leer_definicion(esquema)[1] == []

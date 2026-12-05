@@ -1488,8 +1488,13 @@ def _atender_turno(config, tenant: str, rol: str, id_sesion: str,
         try:
             vencida = persistencia.conversacion_vencida(tenant, canal, id_sesion, horas)
             if vencida:
-                texto = (vencida["resumen_previo"]
-                        or resumen.redactar(config, vencida["historial"]) or "")
+                previo = vencida["resumen_previo"] or ""
+                #  Se reusa solo si cuenta todo; si hubo mensajes despues, se
+                #  redacta de nuevo y el previo queda de respaldo: si el nuevo
+                #  no sale, mejor el de antes que ninguno.
+                texto = ((previo if vencida.get("resumen_vigente", True) else "")
+                         or resumen.redactar(config, vencida["historial"])
+                         or previo)
                 persistencia.guardar_resumen(tenant, vencida["conversation_id"], texto)
                 # La sesion en memoria tambien se descarta: si no, el turno
                 # nuevo arrancaria con el historial viejo igual y el cierre no
@@ -2481,6 +2486,14 @@ def _atender_turno(config, tenant: str, rol: str, id_sesion: str,
             # que ese respaldo aparezca; uno de relleno se lo tapa.
             if pedido:
                 evaluacion.setdefault("resumen", f"Pedido del cliente: {pedido}")
+                # Y el proximo paso EMPIEZA por el pedido, exacto, aunque el
+                # evaluador haya escrito el suyo: quien lo aplica tiene que
+                # leer QUE poner sin buscarlo en el chat (pedido del usuario,
+                # 01/12/2026, PRD §8.54). El evaluador lo parafrasea --
+                # "aplicar el cambio de clave registrado" -- y el valor solo
+                # lo tiene exacto este texto, que armo el codigo.
+                evaluacion["siguiente_paso"] = resumen.paso_con_el_pedido(
+                    evaluacion.get("siguiente_paso", ""), pedido)
         # De que es esta conversacion. Se guarda SIEMPRE que el evaluador
         # haya clasificado, escale o no: el 'caso_manual' ya se calculaba en
         # cada turno pero solo se leia para decidir el agendamiento
@@ -6091,6 +6104,7 @@ _CODIGOS_DEL_ALTA = {
     alta_de_cliente.COMPLETADO: 200,
     alta_de_cliente.NADA_QUE_COMPLETAR: 200,
     alta_de_cliente.NO_ENCONTRADA: 409,
+    alta_de_cliente.CEDULA_EXISTENTE: 409,
 }
 
 #: Cuantos pedidos admite un mismo contrato. Cada numero es una clave
@@ -6155,7 +6169,10 @@ def interno_crear_cliente_del_contrato(contrato_id: str):
     cuerpo = request.get_json(silent=True) or {}
     if not isinstance(cuerpo, dict):
         return jsonify({"error": "El cuerpo tiene que ser un objeto JSON."}), 400
-    permitidos = {"actor", "datos", "intento"}
+    #  `aceptar_cedula_repetida` (30/11/2026): una persona miro en el proveedor
+    #  y dijo que el cliente con esa cedula es OTRO servicio de la misma
+    #  persona. El backend solo la manda cuando es `true`.
+    permitidos = {"actor", "datos", "intento", "aceptar_cedula_repetida"}
     sobra = sorted(set(cuerpo) - permitidos)
     if sobra:
         return jsonify({"error": f"esta ruta solo acepta {sorted(permitidos)}. "
@@ -6164,6 +6181,9 @@ def interno_crear_cliente_del_contrato(contrato_id: str):
     if not actor:
         return jsonify({"error": "Falta 'actor': la puerta humana necesita "
                                  "saber quien confirmo el contrato."}), 400
+    aceptar = cuerpo.get("aceptar_cedula_repetida", False)
+    if not isinstance(aceptar, bool):
+        return jsonify({"error": "'aceptar_cedula_repetida' es true o false."}), 400
     intento = cuerpo.get("intento", 1)
     if (isinstance(intento, bool) or not isinstance(intento, int)
             or not 1 <= intento <= _PEDIDOS_POR_CONTRATO):
@@ -6180,7 +6200,8 @@ def interno_crear_cliente_del_contrato(contrato_id: str):
 
     resultado = alta_de_cliente.crear(
         config, tenant, actor=actor, datos=datos,
-        origen=f"alta_de_contrato:{contrato_id}:{intento}")
+        origen=f"alta_de_contrato:{contrato_id}:{intento}",
+        aceptar_cedula_repetida=aceptar)
     return (jsonify(resultado.como_dict()),
             _CODIGOS_DEL_ALTA.get(resultado.estado, 409))
 
@@ -6529,6 +6550,88 @@ def _cuerpo_de_la_onu(permitidos: set):
         return None, None, (jsonify({"error": f"esta ruta solo acepta {sorted(permitidos)}. "
                                               f"No acepta {sobra}."}), 400)
     return tenant, cuerpo, None
+
+
+@app.post("/interno/censo/precintos")
+def interno_censo_de_precintos():
+    """SOLO LEE: de quien es cada precinto de una caja llena, y si su puerto se
+    puede ocupar (02/12/2026). Cuerpo: {caja, precintos: [...]}. Decide el
+    codigo (`nucleo/seguimiento/censo_de_caja.py`); de cada cliente sale su id,
+    su estado y su nombre (este solo para la oficina, 03/12/2026), nunca su
+    ficha."""
+    from nucleo.seguimiento import censo_de_caja
+
+    tenant, cuerpo, error = _cuerpo_de_la_onu({"caja", "precintos"})
+    if error:
+        return error
+    try:
+        config = _config_de(tenant)
+    except Exception as e:                                    # noqa: BLE001
+        return fallo(500, "config_no_cargada", "No se pudo cargar la configuracion.",
+                     componente="interno", e=e)
+    #  CON UNA CONFIG DEGRADADA NO HAY CENSO (auditoria de frontera,
+    #  02/12/2026). Si la oficina apago el censo vaciando los estados, un
+    #  motor sin base caeria al YAML de la imagen --que trae [Cancelado]-- y lo
+    #  reencenderia: un veredicto «libre» que manda a desconectar un cable no
+    #  sale de una copia de respaldo. Mismo marcador que `api.py` ya usa para
+    #  no omitir la banda.
+    if getattr(config, "_origen", "base") != "base":
+        registrar("censo_de_caja", "config degradada: el censo no corre", tenant=tenant,
+                  origen=getattr(config, "_origen", "?"))
+        return jsonify({"disponible": False, "precintos": []}), 200
+    try:
+        return jsonify(censo_de_caja.censar(config, tenant, cuerpo.get("caja"),
+                                            cuerpo.get("precintos"))), 200
+    except censo_de_caja.CensoInvalido as e:
+        return jsonify({"error": str(e)}), 400
+
+
+def _censo_json(config) -> dict:
+    from nucleo.seguimiento import censo_de_caja
+
+    c = config.censo_de_caja
+    return {"estados_que_liberan": list(c.estados_que_liberan),
+            "cajas_sin_dato": list(c.cajas_sin_dato),
+            #  El PON y la direccion (03/12/2026).
+            "estados_con_onu": list(c.estados_con_onu),
+            "umbral_de_direccion": c.umbral_de_direccion,
+            "tiene_el_pon": censo_de_caja.herramienta_de_pon(config) is not None,
+            #  Si la empresa tiene como buscar un precinto: sin eso, la lista
+            #  de estados no alcanza y la app no ofrece el censo.
+            "tiene_la_busqueda": censo_de_caja.herramienta(config) is not None,
+            "disponible": censo_de_caja.disponible(config)}
+
+
+@app.route("/interno/censo/configuracion", methods=["GET", "PUT"])
+def interno_censo_configuracion():
+    """La configuracion del censo de caja, para la pantalla de la oficina
+    (02/12/2026). La empresa la pone el backend desde la org del usuario, no
+    el navegador. PUT: {estados_que_liberan?: [...], cajas_sin_dato?: [...]}."""
+    from nucleo.config.editor import CENSO_DE_CAJA
+
+    tenant = request.args.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta el parametro 'tenant'."}), 400
+    if request.method == "GET":
+        try:
+            return jsonify(_censo_json(_config_de(tenant))), 200
+        except Exception as e:                                # noqa: BLE001
+            return fallo(500, "config_no_cargada", "No se pudo cargar la configuracion.",
+                         componente="interno", e=e)
+    cuerpo = request.get_json(silent=True) or {}
+    if not isinstance(cuerpo, dict):
+        return jsonify({"error": "El cuerpo tiene que ser un objeto JSON."}), 400
+    valores = {k: cuerpo[k] for k in CENSO_DE_CAJA if k in cuerpo}
+    if not valores:
+        return jsonify({"error": "No llegó nada que guardar."}), 400
+    try:
+        config = editor.guardar_censo_de_caja(tenant, valores)
+    except editor.ErrorEdicion as e:
+        return jsonify({"error": mensaje_publico(e, "No se pudo guardar.")}), 400
+    except Exception as e:
+        return _error_al_guardar(e)
+    olvidar_config(tenant)
+    return jsonify(_censo_json(config)), 200
 
 
 @app.post("/interno/onu/buscar")
@@ -8186,18 +8289,39 @@ def conversaciones():
     # arma la pantalla, en un solo lugar y con pruebas.
     canal_whatsapp = persistencia.salud_canal_whatsapp(tenant)
 
-    return jsonify({"tenant": tenant, "conversaciones": salida,
-                    "agrupada": por_numero,
-                    "cerradas_dias": cerradas_dias,
-                    "sla_toma_minutos": sla,
-                    "rotulos": rotulos,
-                    # Las areas de la empresa, para decir «Escalada a Soporte
-                    # Técnico» con la etiqueta y filtrar por area (T22).
-                    "areas": areas_cola,
-                    # El catalogo de etiquetas del equipo: clave, nombre y
-                    # color, uno solo para la empresa (11/11/2026).
-                    "etiquetas_del_equipo": catalogo_etiquetas,
-                    "canal_whatsapp": canal_whatsapp})
+    cuerpo = {"tenant": tenant, "conversaciones": salida,
+              "agrupada": por_numero,
+              "cerradas_dias": cerradas_dias,
+              "sla_toma_minutos": sla,
+              "rotulos": rotulos,
+              # Las areas de la empresa, para decir «Escalada a Soporte
+              # Técnico» con la etiqueta y filtrar por area (T22).
+              "areas": areas_cola,
+              # El catalogo de etiquetas del equipo: clave, nombre y
+              # color, uno solo para la empresa (11/11/2026).
+              "etiquetas_del_equipo": catalogo_etiquetas,
+              "canal_whatsapp": canal_whatsapp}
+    #  LA MARCA DE LA COLA (01/12/2026). La Bandeja volvia a pedir esta
+    #  respuesta ENTERA --450 KB, 265 chats-- cada 8 s por cada pestaña
+    #  abierta, aunque nada hubiera cambiado. Armarla cuesta 0,05 s; lo que
+    #  pesaba era mandarla y volver a dibujarla. La marca es la huella de todo
+    #  lo que viaja: si es la misma, la pantalla no tiene nada que recargar.
+    #  Con `solo_marca=1` se contesta solo la huella (se calcula igual: no hay
+    #  un atajo que pueda decir «no cambio» cuando si cambio).
+    cuerpo["marca"] = _marca_de_la_cola(cuerpo)
+    if (request.args.get("solo_marca") or "").strip().lower() in ("1", "true", "si"):
+        return jsonify({"tenant": tenant, "marca": cuerpo["marca"]})
+    return jsonify(cuerpo)
+
+
+def _marca_de_la_cola(cuerpo: dict) -> str:
+    """La huella de lo que la cola manda: cambia si cambia cualquier cosa que
+    la pantalla dibuja (una fila, su orden, un rotulo, la salud del canal)."""
+    import hashlib
+    import json as _json
+
+    texto = _json.dumps(cuerpo, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha1(texto.encode("utf-8")).hexdigest()
 
 
 #: Los limites de lo que se busca. Menos de 3 letras («de», «ok») coincide con
@@ -9157,6 +9281,9 @@ def _cuerpo_mensajes(tenant: str, id_conversacion: str) -> dict | None:
     vigentes = {e["clave"] for e in _catalogo_de_etiquetas(tenant)}
     conv["etiquetas_del_equipo"] = [c for c in (conv.get("etiquetas_del_equipo") or [])
                                     if c in vigentes]
+    # CUANDO SE PREPARO EL RESUMEN, Y QUIEN (01/12/2026). Todo None sin la
+    # migracion o sin registro; la funcion nunca lanza.
+    conv.update(persistencia.cuando_se_resumio(tenant, id_conversacion))
 
     # Los identificadores tecnicos del equipo del cliente, FILTRADOS por la
     # misma lista que decide que se persiste al verificar. 'datos_sesion'
@@ -9477,6 +9604,7 @@ def mensajes_automaticos_listar():
     return jsonify({
         "eventos": eventos,
         "encuesta": {"espera_minutos": config.encuesta_whatsapp.espera_minutos},
+        "suspension": _limites_suspension_json(config),
         "campos": {k: {"etiqueta": e, "ejemplo": ej} for k, (e, ej) in CAMPOS.items()},
         "respaldos": {**RESPALDOS_POR_DEFECTO, **(config.respaldos_mensajes or {})},
         "plantillas": plantillas, "error_meta": error_meta})
@@ -9533,6 +9661,49 @@ def mensajes_automaticos_guardar(evento):
     m = config.mensajes_automaticos[evento]
     return jsonify({"evento": evento, "activo": m.activo, "plantilla": m.plantilla,
                     "datos": list(m.datos), "solo_a": list(m.solo_a)})
+
+
+def _limites_suspension_json(config) -> dict:
+    """Horario y frecuencia del recordatorio a suspendidos, como los edita la
+    pantalla (01/12/2026). Ver nucleo/seguimiento/aviso_de_suspension.py."""
+    s = config.aviso_de_suspension
+
+    def horario(h):
+        return {"desde": h.desde, "hasta": h.hasta} if h else None
+
+    return {"horario_semana": horario(s.horario_semana),
+            "horario_sabado": horario(s.horario_sabado),
+            "festivos_pais": s.festivos_pais, "cada_dias": s.cada_dias,
+            "maximo_avisos": s.maximo_avisos, "max_dias_en_mora": s.max_dias_en_mora,
+            "maximo_por_dia": s.maximo_por_dia}
+
+
+@app.put("/mensajes-automaticos/suspension/limites")
+def mensajes_automaticos_limites_suspension():
+    """
+    Horario y frecuencia del recordatorio a suspendidos (01/12/2026). Cuerpo:
+    {tenant, horario_semana: {desde, hasta}, horario_sabado: {desde, hasta} |
+    null, festivos_pais, cada_dias, maximo_avisos, max_dias_en_mora,
+    maximo_por_dia}. Lo que falta no se toca; los rangos los valida el
+    esquema (cada_dias no baja de 7: Ley 2300) y el error vuelve legible.
+    """
+    from nucleo.config.editor import LIMITES_SUSPENSION
+
+    cuerpo = request.get_json(force=True, silent=True) or {}
+    tenant = cuerpo.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta el campo 'tenant'"}), 400
+    valores = {k: cuerpo[k] for k in LIMITES_SUSPENSION if k in cuerpo}
+    if not valores:
+        return jsonify({"error": "No llegó nada que guardar."}), 400
+    try:
+        config = editor.guardar_limites_suspension(tenant, valores)
+    except editor.ErrorEdicion as e:
+        return jsonify({"error": mensaje_publico(e, "No se pudo guardar.")}), 400
+    except Exception as e:
+        return _error_al_guardar(e)
+    olvidar_config(tenant)
+    return jsonify(_limites_suspension_json(config))
 
 
 @app.put("/encuestas/espera")
@@ -9949,34 +10120,14 @@ def conversaciones_enviar_plantilla(id_conversacion, ticket_del_caso: str | None
     return jsonify(salida), 201
 
 
-def _rellenar(texto: str, huecos: list[str], valores: list[str]) -> str:
-    """Cada hueco con su valor, por posicion en la lista de huecos."""
-    for hueco, valor in zip(huecos, valores):
-        texto = texto.replace("{{" + hueco + "}}", valor)
-    return texto
-
-
 def _armar_plantilla(plantilla: dict, variables: list[str]) -> str:
     """
     El texto final, con los huecos reemplazados -- lo que va a leer el cliente
-    y lo que queda en el hilo.
-
-    Reparte la lista plana igual que whatsapp.componentes_de_plantilla:
-    primero el encabezado, despues el cuerpo. Y rellena CADA componente con
-    los suyos, porque en posicional los dos numeran desde 1 -- el {{1}} del
-    cuerpo no es el mismo valor que el {{1}} del encabezado.
-
-    Si este reparto dejara de coincidir con el del envio, el cliente leeria
-    una cosa y el hilo guardaria otra.
+    y lo que queda en el hilo. Lo arma whatsapp.texto_de_plantilla (01/12/2026:
+    lo usan tambien los avisos que salen como texto con la ventana abierta, y
+    tiene que ser una sola cuenta).
     """
-    del_encabezado = list(plantilla.get("variables_encabezado") or [])
-    del_cuerpo = list(plantilla.get("variables_cuerpo") or [])
-    corte = len(del_encabezado)
-    encabezado = _rellenar(plantilla.get("encabezado") or "",
-                           del_encabezado, variables[:corte]).strip()
-    cuerpo = _rellenar(plantilla.get("cuerpo") or "", del_cuerpo,
-                       variables[corte:corte + len(del_cuerpo)])
-    return f"{encabezado}\n\n{cuerpo}".strip() if encabezado else cuerpo
+    return whatsapp.texto_de_plantilla(plantilla, variables)
 
 
 @app.post("/mantenimiento/cerrar-sin-respuesta")
@@ -10504,6 +10655,87 @@ def aviso_caida_lote():
               aprobo=autor[:64], enviados=resultado["enviados"],
               descartados=descartados, pendientes=len(resultado["pendientes"]))
     return jsonify({**resultado, "descartados": descartados}), 200
+
+
+@app.post("/avisos/suspension/lote")
+def aviso_suspension_lote():
+    """
+    Un lote del recordatorio de pago a los suspendidos (01/12/2026). Lo pide
+    el CRM varias veces al dia; el motor decide a quien, cuanto y cuando --
+    ver nucleo/seguimiento/aviso_de_suspension.py.
+
+    Cuerpo: {tenant}. Nada mas: quien pide no elige a quien se le escribe ni
+    que monto le llega. Contesta conteos, nunca servicios ni telefonos:
+    {enviados, revisados, motivos, quedan[, motivo, reintentar_en]} o
+    {no_listo} si el aviso no puede salir (apagado, sin plantilla...).
+    """
+    from nucleo.herramientas import cuenta as estado_de_cuenta
+    from nucleo.persistencia import mensajes_automaticos as registro_avisos
+    from nucleo.seguimiento import aviso_de_suspension as suspension
+    from nucleo.seguimiento import buscar_cliente, mensajes_automaticos
+    from zoneinfo import ZoneInfo
+
+    cuerpo = request.get_json(force=True, silent=True) or {}
+    tenant = cuerpo.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta 'tenant'."}), 400
+    try:
+        config = _config_de(tenant)
+        #  Lo barato primero: apagado, sin plantilla o fuera de hora no lee
+        #  el padron ni una ficha.
+        no_listo = suspension.no_listo(config, tenant, mensajes_automaticos.listo)
+        if no_listo:
+            return jsonify({"no_listo": no_listo}), 200
+        ahora = datetime.now(timezone.utc)
+        c = config.aviso_de_suspension
+        espera = suspension.segundos_hasta_poder(c, config.identidad.zona_horaria, ahora)
+        if espera:
+            return jsonify({"enviados": 0, "quedan": True, "motivo": "todavia_no",
+                            "reintentar_en": espera}), 200
+        candidatos = buscar_cliente.servicios_en_estado(config, tenant, c.estados)
+        if candidatos is None:
+            return jsonify({"enviados": 0, "quedan": True, "motivo": "cargando",
+                            "reintentar_en": 120}), 200
+        zona = ZoneInfo(config.identidad.zona_horaria)
+        local = ahora.astimezone(zona)
+        inicio_del_dia = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        previos = registro_avisos.avisos_de_suspension(tenant, c.max_dias_en_mora + c.cada_dias + 1)
+        enviados_hoy = registro_avisos.cuantos_desde(tenant, suspension.EVENTO, inicio_del_dia)
+        herr_cuenta = suspension.herramienta_de_cuenta(config)
+
+        def ya_escribio(numero):
+            return registro_avisos.ya_escribio(tenant, numero)
+
+        def avisar_uno(clave, numero, contexto, momento):
+            #  'numero' ya es el elegido (de la ficha, en forma de WhatsApp):
+            #  la puerta comun lo reconoce tal cual. Ninguna conversacion.
+            return avisos_proactivos.avisar(
+                config, tenant, suspension.EVENTO, clave,
+                caso_id=None, telefono_crudo=numero, contexto=contexto, ahora=momento,
+                conversacion_de=lambda caso: None, ya_escribio=ya_escribio,
+                de_baja=lambda ident: persistencia.esta_de_baja(tenant, ident, "whatsapp"),
+                enviar=mensajes_automaticos.enviar)
+
+        resultado = suspension.lote(
+            config, ahora, candidatos=candidatos, previos=previos, enviados_hoy=enviados_hoy,
+            memo=suspension.memo_del_dia(tenant, local.date()),
+            ficha_de=lambda s: importacion_io.contacto_del_servicio(config, tenant, s,
+                                                                     con_estado=True),
+            cuenta_de=lambda s: estado_de_cuenta.estado_de_cuenta(
+                herr_cuenta, {"id_servicio": s}, tenant, config.variables_tenant,
+                catalogo=config.herramientas, hoy=local.date()),
+            ya_escribio=ya_escribio, avisar_uno=avisar_uno)
+    except FileNotFoundError:
+        return jsonify({"error": f"El tenant '{tenant}' no existe."}), 404
+    except Exception as e:
+        #  La base no contesto (los previos, la baja o la reserva): no sale nada.
+        return fallo(503, "aviso_no_enviado", "No se pudo decidir si mandar los recordatorios.",
+                     componente="avisos", e=e)
+    registrar("avisos", "lote de recordatorio a suspendidos", tenant=tenant,
+              enviados=resultado["enviados"], revisados=resultado["revisados"],
+              motivos=resultado["motivos"], quedan=resultado["quedan"])
+    return jsonify({**resultado,
+                    "modo_prueba": mensajes_automaticos.en_prueba(config, suspension.EVENTO)}), 200
 
 
 @app.post("/avisos/caida/restablecida")
@@ -11274,6 +11506,56 @@ def _serial_de(identidad: dict) -> str:
     return str((datos or {}).get("sn_onu") or "").strip()
 
 
+SERIAL_DE_LA_CONVERSACION = "conversacion"
+SERIAL_DEL_ISP = "isp"
+
+
+def _serial_del_equipo(config, tenant: str, identidad: dict) -> tuple:
+    """(serial, origen, como_por_mac) del equipo del cliente de una conversacion.
+
+    LA PESTANA EQUIPO BUSCA COMO LA FICHA (01/12/2026). Hasta ese dia usaba
+    SOLO el serial guardado al verificar la identidad. Visto en produccion con
+    el servicio 1283: conversacion del 13/08 --dos dias antes de que el serial
+    empezara a guardarse-- y la pestana decia «no se identifico el equipo»
+    mientras la ficha completa del mismo cliente lo leia de WispHub y mostraba
+    la senal fuera de rango que explicaba el reclamo. Y no es solo lo viejo:
+    1.299 de 4.163 clientes activos no tenian serial en WispHub al verificar
+    (14/08/2026), y la conversacion nunca volvia a mirar.
+
+    En orden:
+      1. lo guardado en la conversacion al verificar;
+      2. si falta, el serial de la ficha del ISP AHORA (alguien pudo cargarlo
+         despues): una lectura, la misma que hace la ficha;
+      3. si tampoco, la ONU detras de la MAC del router (`_serial_por_mac`, la
+         misma busqueda en segundo plano que usa `contexto_tecnico`).
+
+    SOLO CON EL CLIENTE IDENTIFICADO. `id_cliente` lo escribe unicamente la
+    verificacion de identidad (`identificar_cliente`): sin el no se le
+    pregunta nada a nadie. No se guarda lo encontrado, por lo mismo que
+    `contexto_tecnico` no lo guarda: el dato es del ISP y se relee.
+
+    `como_por_mac` es el resultado de la busqueda por MAC si se llego a ella
+    ('' si no): 'pendiente' quiere decir que la proxima consulta ya lo trae.
+    """
+    guardado = _serial_de(identidad)
+    if guardado:
+        return guardado, SERIAL_DE_LA_CONVERSACION, ""
+    id_cliente = str(identidad.get("id_cliente") or "").strip()
+    if not id_cliente or config is None:
+        return "", "", ""
+    ficha = _ficha_cliente(config, id_cliente, tenant)
+    vivo = str((ficha or {}).get("sn_onu") or "").strip()
+    if vivo:
+        return vivo, SERIAL_DEL_ISP, ""
+    olt = ((getattr(config, "variables_tenant", None) or {}).get("SMARTOLT_SUBDOMINIO") or "")
+    if not olt or not ficha:
+        return "", "", ""
+    por_mac = _serial_por_mac(config, tenant, ficha)
+    if por_mac.get("sn"):
+        return str(por_mac["sn"]).strip(), ORIGEN_SERIAL_MAC, por_mac.get("como") or ""
+    return "", "", por_mac.get("como") or ""
+
+
 # Las rutas EXACTAS de lo que puede salir de la lectura profunda.
 #
 # POR QUE UNA LISTA BLANCA Y NO UN FILTRO DE LO MALO: la misma respuesta trae
@@ -11375,10 +11657,18 @@ def conversaciones_optica(id_conversacion):
     if not identidad:
         return jsonify({"error": "No existe esa conversacion."}), 404
 
-    serial = _serial_de(identidad)
+    try:
+        config_equipo = _config_de(tenant)
+    except Exception:
+        config_equipo = None
+    serial, serial_origen, por_mac = _serial_del_equipo(config_equipo, tenant, identidad)
     if not serial:
-        # El asistente todavia no identifico el equipo. No es una falla.
-        return jsonify({"disponible": False, "motivo": "sin_equipo", "optica": None})
+        # No se pudo identificar el equipo. No es una falla del sistema: el
+        # cliente puede no estar verificado, o el ISP no tener serial ni MAC.
+        # Si la busqueda por MAC quedo pedida, se dice: la proxima consulta
+        # ya trae el serial, y «no se identifico» mandaria a buscar otra cosa.
+        motivo = "buscando_por_mac" if por_mac == onu_por_mac.PENDIENTE else "sin_equipo"
+        return jsonify({"disponible": False, "motivo": motivo, "optica": None})
 
     clave = (tenant, serial)
     if not forzar:
@@ -11387,7 +11677,7 @@ def conversaciones_optica(id_conversacion):
         if guardado and (time.monotonic() - guardado[0]) < SEGUNDOS_CACHE_OPTICA:
             return jsonify(guardado[1])
 
-    config = _config_de(tenant)
+    config = config_equipo if config_equipo is not None else _config_de(tenant)
     por_nombre = {h.nombre: h for h in config.herramientas}
     estado_h = por_nombre.get("consultar_estado_ont")
     senal_h = por_nombre.get("consultar_senal_ont")
@@ -11469,6 +11759,10 @@ def conversaciones_optica(id_conversacion):
         "umbral_rx_dbm": umbral,
         "optica": {"serial": serial, "estado": estado, "senal": senal,
                    "topologia": topologia, "profundidad": profundidad},
+        # De donde salio el serial: 'conversacion' (lo guardado al
+        # verificar), 'isp' (la ficha del ISP, ahora) o 'mac' (la OLT vio la
+        # MAC del router detras de esa ONU). Ver _serial_del_equipo.
+        "serial_origen": serial_origen,
     }
 
     # UNA LECTURA LIVIANA NO BORRA LA PROFUNDA. Si alguien ya pago los diez
@@ -12452,6 +12746,157 @@ def consumo_resumen():
         # uno de servicio.
         "conciliacion": consumo.veredicto_conciliacion(config, tenant),
     })
+
+
+#: Cuanto vale lo que contesto Meta sobre el uso del mes. Las analiticas de
+#: Meta no son de tiempo real, y la pantalla se abre muchas veces: sin esto,
+#: cada visita a Consumo seria una llamada a Meta.
+SEGUNDOS_USO_WHATSAPP = 600.0
+_uso_whatsapp: dict = {}
+_uso_whatsapp_lock = threading.Lock()
+
+#: Cuantos dias mira el «cuantos mensajes lleva cada tipo de caso».
+DIAS_POR_TIPO_DE_CASO = 90
+
+
+@app.get("/consumo/whatsapp")
+def consumo_whatsapp():
+    """
+    WHATSAPP EN EL MES: lo que cobra Meta, lo que mando Dexter y cuanto lleva
+    resolver cada tipo de caso (01/12/2026).
+
+    Desde el 1/10/2026 Meta cobra por mensaje tambien las respuestas dentro de
+    la ventana de 24 h (con un cupo gratis por numero y por mes), y nadie veia
+    cuanto se estaba usando hasta que llegara la factura. Tres bloques, de
+    tres fuentes, y cada uno dice lo suyo:
+
+      meta       lo que Meta cuenta y cobra (whatsapp.uso_del_mes): la fuente
+                 de la factura. 'disponible: false' con su motivo si el canal
+                 esta apagado o Meta no contesta -- NUNCA un cero inventado.
+      propios    lo que salio desde Dexter este mes, por quien lo escribio
+                 (IA, una persona, el sistema), los avisos automaticos y las
+                 encuestas. Explica el numero de Meta; no lo reemplaza.
+      por_tipo   de los ultimos DIAS_POR_TIPO_DE_CASO dias, cuantos mensajes
+                 lleva una conversacion de cada tipo. Es donde se ve que
+                 conviene resolver en menos idas y vueltas.
+
+    El mes es el de la EMPRESA (su zona horaria), desde el dia 1.
+    """
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+
+    tenant = request.args.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta el parametro 'tenant'."}), 400
+    try:
+        config = _config_de(tenant)
+    except FileNotFoundError:
+        return jsonify({"error": f"El tenant '{tenant}' no existe."}), 404
+
+    try:
+        zona = ZoneInfo(config.identidad.zona_horaria)
+    except Exception:                                            # noqa: BLE001
+        zona = timezone.utc
+    ahora = _dt.now(zona)
+    inicio_mes = ahora.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    meta = _uso_de_meta(config, tenant, int(inicio_mes.timestamp()), int(ahora.timestamp()))
+
+    try:
+        with persistencia.sesion(tenant) as (cur, org):
+            cur.execute(
+                """select m.rol, coalesce(m.origen, 'sin_registro') as origen, count(*) as n
+                     from asistente.messages m
+                     join asistente.conversations c
+                       on c.id = m.conversation_id and c.organization_id = m.organization_id
+                    where c.organization_id = %s and c.canal = 'whatsapp'
+                      and m.rol in ('assistant', 'user') and m.creado_en >= %s
+                    group by 1, 2""", (org, inicio_mes))
+            por_origen = {(f["rol"], f["origen"]): int(f["n"]) for f in cur.fetchall()}
+            cur.execute(
+                """select evento, count(*) as n from asistente.mensajes_automaticos
+                    where organization_id = %s and estado = 'enviado' and enviado_en >= %s
+                    group by 1 order by 2 desc""", (org, inicio_mes))
+            avisos = [{"evento": f["evento"], "n": int(f["n"])} for f in cur.fetchall()]
+            cur.execute(
+                """select count(*) as n from asistente.encuestas_whatsapp
+                    where organization_id = %s and enviada_en >= %s""", (org, inicio_mes))
+            encuestas = int((cur.fetchone() or {}).get("n") or 0)
+            cur.execute(
+                """select coalesce(nullif(c.etiqueta, ''), 'sin_tipo') as tipo,
+                          count(distinct c.id) as conversaciones,
+                          count(m.id) filter (where m.rol = 'user') as del_cliente,
+                          count(m.id) filter (where m.rol = 'assistant'
+                                                and coalesce(m.origen, 'ia') <> 'humano') as de_la_ia,
+                          count(m.id) filter (where m.rol = 'assistant' and m.origen = 'humano') as de_personas,
+                          count(distinct c.id) filter (where c.escalada_a_humano) as escaladas
+                     from asistente.conversations c
+                     left join asistente.messages m
+                       on m.conversation_id = c.id and m.organization_id = c.organization_id
+                    where c.organization_id = %s and c.canal = 'whatsapp'
+                      and c.creado_en >= now() - make_interval(days => %s)
+                    group by 1 order by 2 desc""", (org, DIAS_POR_TIPO_DE_CASO))
+            tipos = cur.fetchall()
+    except Exception as e:
+        registrar("consumo", "fallo al leer el uso de whatsapp", error=e)
+        return jsonify({"error": "No se pudo leer el uso de WhatsApp."}), 500
+
+    salientes = {origen: n for (rol, origen), n in por_origen.items() if rol == "assistant"}
+    por_tipo = []
+    for f in tipos:
+        conv = int(f["conversaciones"] or 0)
+        if not conv:
+            continue
+        salen = int(f["de_la_ia"] or 0) + int(f["de_personas"] or 0)
+        por_tipo.append({
+            "tipo": f["tipo"],
+            "conversaciones": conv,
+            # Por conversacion, con un decimal: es un promedio, y redondearlo
+            # a entero esconderia justo la diferencia que se busca.
+            "del_cliente": round(int(f["del_cliente"] or 0) / conv, 1),
+            "respuestas": round(salen / conv, 1),
+            "de_personas": round(int(f["de_personas"] or 0) / conv, 1),
+            "escaladas": int(f["escaladas"] or 0),
+        })
+
+    return jsonify({
+        "desde": inicio_mes.isoformat(),
+        "cupo_servicio_gratis": whatsapp.CUPO_SERVICIO_GRATIS_MES,
+        "meta": meta,
+        "propios": {
+            "respuestas_ia": salientes.get("ia", 0),
+            "respuestas_personas": salientes.get("humano", 0),
+            "del_sistema": salientes.get("sistema", 0),
+            # Filas viejas, de antes de registrar quien escribio cada mensaje.
+            "sin_registro": salientes.get("sin_registro", 0),
+            "mensajes_del_cliente": sum(n for (rol, _), n in por_origen.items() if rol == "user"),
+            "avisos_automaticos": sum(a["n"] for a in avisos),
+            "avisos_por_evento": avisos,
+            "encuestas": encuestas,
+        },
+        "por_tipo": {"dias": DIAS_POR_TIPO_DE_CASO, "filas": por_tipo},
+    })
+
+
+def _uso_de_meta(config, tenant: str, desde: int, hasta: int) -> dict:
+    """El bloque 'meta' de /consumo/whatsapp, con su memoria de unos minutos.
+    Nunca levanta: dice por que no hay dato."""
+    if not whatsapp.activo(config):
+        return {"disponible": False, "motivo": "canal_apagado"}
+    clave = (tenant, desde)
+    with _uso_whatsapp_lock:
+        guardado = _uso_whatsapp.get(clave)
+    if guardado and (time.monotonic() - guardado[0]) < SEGUNDOS_USO_WHATSAPP:
+        return guardado[1]
+    try:
+        uso = whatsapp.uso_del_mes(config, tenant, desde, hasta)
+    except Exception as e:                                       # noqa: BLE001
+        registrar("consumo", "Meta no devolvio el uso de whatsapp", tenant=tenant, error=e)
+        return {"disponible": False, "motivo": "meta_no_contesta"}
+    salida = {"disponible": True, "leido_en": datetime.now(timezone.utc).isoformat(), **uso}
+    with _uso_whatsapp_lock:
+        _uso_whatsapp[clave] = (time.monotonic(), salida)
+    return salida
 
 
 @app.put("/consumo/tarifa")
@@ -15281,6 +15726,92 @@ def conversaciones_nota(id_conversacion):
     if nota_id is None:
         return jsonify({"error": f"La conversacion '{id_conversacion}' no existe."}), 404
     return jsonify({"ok": True, "nota_id": nota_id}), 201
+
+
+@app.post("/conversaciones/<id_conversacion>/resumen")
+def conversaciones_resumen(id_conversacion):
+    """
+    Hace o actualiza el resumen de una conversacion, a pedido de una persona
+    (01/12/2026). El boton «Hacer el resumen» / «Actualizar el resumen» de la
+    bandeja. Ver nucleo/seguimiento/resumen.py::redactar_para_el_equipo.
+
+    No le escribe nada al cliente ni toca el control de la conversacion: lee
+    el chat, le pide al modelo los dos campos que el evaluador escribe al
+    escalar, y los guarda. Si habia un resumen, queda como nota interna.
+
+    Cuerpo: {tenant, autor, autor_usuario_id} -- autor obligatorio: el
+    resumen queda firmado, y la nota con el anterior tambien.
+      200  {resumen, siguiente_paso, resumen_en, resumen_por, resumen_origen}
+      404  no existe en este tenant
+      409  otro resumen se guardo mientras se preparaba este
+      422  todavia no hay conversacion que resumir
+      502  el modelo no contesto algo usable
+    """
+    cuerpo = request.get_json(force=True, silent=True) or {}
+    tenant = cuerpo.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta el campo 'tenant'"}), 400
+    try:
+        autor, autor_id, _clave = _autor_y_clave(cuerpo)
+    except persistencia.AutorInvalido as e:
+        return jsonify({"error": f"Autor invalido: {mensaje_publico(e, 'datos de autor incompletos')}"}), 400
+
+    try:
+        antes = persistencia.resumen_actual(tenant, id_conversacion)
+    except Exception as e:
+        registrar("resumen", "no se pudo leer la conversacion", error=e)
+        return jsonify({"error": "No se pudo leer la conversación."}), 500
+    if antes is None:
+        return jsonify({"error": f"La conversacion '{id_conversacion}' no existe."}), 404
+
+    historial = persistencia.historial_para_el_modelo(
+        tenant, id_conversacion, limite=resumen.MENSAJES_PARA_RESUMIR)
+    turnos = [m for m in historial
+              if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
+    if len(turnos) < 2 or not any(m["role"] == "user" for m in turnos):
+        return jsonify({"error": "Todavía no hay conversación para resumir."}), 422
+    try:
+        herramientas = persistencia.herramientas_de(tenant, id_conversacion)
+    except Exception as e:
+        #  Sin la lista de herramientas el resumen sale igual, del chat.
+        registrar("resumen", "no se pudieron leer las herramientas", error=e)
+        herramientas = []
+
+    config = _config_de(tenant)
+    #  Este camino no pasa por un turno: abre su propio acumulador para que
+    #  la llamada cuente en el gasto del dia (ver el camino de la pausa).
+    with consumo.abrir(config):
+        nuevo = resumen.redactar_para_el_equipo(config, historial, herramientas)
+    if nuevo is None:
+        return jsonify({"error": "La IA no pudo escribir el resumen. Probá de nuevo en un rato."}), 502
+
+    try:
+        guardado = persistencia.reescribir_resumen(
+            tenant, id_conversacion, resumen=nuevo["resumen"],
+            siguiente_paso=nuevo["siguiente_paso"], antes=antes,
+            autor=autor, autor_usuario_id=autor_id)
+    except persistencia.AutorInvalido as e:
+        return jsonify({"error": f"Autor invalido: {mensaje_publico(e, 'datos de autor incompletos')}"}), 400
+    except Exception as e:
+        registrar("resumen", "no se pudo guardar el del equipo", error=e)
+        return jsonify({"error": "No se pudo guardar el resumen."}), 500
+    if not guardado:
+        return jsonify({"error": "Mientras se preparaba, el resumen cambió. "
+                                 "Recargá la conversación y volvé a intentarlo."}), 409
+
+    registrar("resumen", "preparado por una persona",
+              conversation_id=id_interno(id_conversacion),
+              habia_anterior=bool(antes.get("resumen")),
+              caracteres=len(nuevo["resumen"]))
+    sello = persistencia.cuando_se_resumio(tenant, id_conversacion)
+    actual = persistencia.resumen_actual(tenant, id_conversacion) or {}
+    return jsonify({
+        "resumen": actual.get("resumen", nuevo["resumen"]),
+        "siguiente_paso": actual.get("siguiente_paso", nuevo["siguiente_paso"]),
+        "resumen_en": sello["resumen_en"].isoformat() if sello.get("resumen_en") else None,
+        "resumen_por": sello.get("resumen_por"),
+        "resumen_origen": sello.get("resumen_origen"),
+    })
 
 
 @app.get("/canales/limites-media")

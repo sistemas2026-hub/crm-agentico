@@ -23,12 +23,18 @@
    * ejemplo del diseño tampoco: serían enlaces a números que no están en la base.
    */
 
+  import { NOMBRE_MOVIMIENTO, fechaCorta } from './ficha.js';
+
   /** @type {{ consulta: any, serieConsultada: string }} */
   let { consulta, serieConsultada } = $props();
 
-  /** @param {string|null} iso */
+  /**
+   * En hora de Bogotá (04/12). Antes cortaba el texto ISO tal cual llegaba,
+   * y el backend lo manda en UTC: un despacho de las 9 a. m. decía 14:00.
+   * @param {string|null} iso
+   */
   function fecha(iso) {
-    return iso ? iso.slice(0, 16).replace('T', ' ') : '—';
+    return fechaCorta(iso) || '—';
   }
 
   const ICONO_TIPO = {
@@ -37,7 +43,7 @@
     despacho: 'local_shipping',
     traslado: 'swap_horiz',
     devolucion: 'assignment_return',
-    consumo: 'home_work',
+    consumo: 'engineering',
     ajuste: 'tune',
     baja: 'delete_forever'
   };
@@ -97,11 +103,34 @@
         <span class="font-label-code text-label-code">{serieConsultada}</span> no está en el
         sistema
       </h3>
-      <p class="font-body-md text-body-md text-secondary max-w-2xl">
-        No es un error de consulta: esa serie nunca entró al inventario de esta empresa. Si
-        el aparato está físicamente en una bodega, la forma de incorporarlo es registrar su
-        entrada.
-      </p>
+      {#if consulta.parecidas?.length}
+        <p class="font-body-md text-body-md text-secondary max-w-2xl">
+          Exacta no hay, pero {consulta.parecidas.length === 1 ? 'esta se parece' : 'estas se parecen'}. ¿Es alguna?
+        </p>
+        <ul class="flex flex-wrap gap-space-xs mt-space-xs">
+          {#each consulta.parecidas as p (p.serie)}
+            <li>
+              <a
+                href="?ver=serie&serie={encodeURIComponent(p.serie)}"
+                class="inline-flex items-center gap-space-xs h-9 px-space-md rounded bg-surface-container hover:bg-surface-container-high text-on-surface transition-colors"
+              >
+                <span class="font-label-code text-label-code font-semibold">{p.serie}</span>
+                <span class="font-body-sm text-body-sm text-secondary">{p.material}</span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+        <p class="font-body-sm text-body-sm text-secondary max-w-2xl mt-space-xs">
+          Si no es ninguna, esa serie nunca entró al inventario de esta empresa.
+        </p>
+      {:else}
+        <p class="font-body-md text-body-md text-secondary max-w-2xl">
+          No es un error de consulta: esa serie nunca entró al inventario de esta empresa. Si
+          el aparato está físicamente en una bodega, la forma de incorporarlo es registrar su
+          entrada. Si leíste solo una parte de la etiqueta, escribí al menos cuatro caracteres:
+          se buscan las series que los contienen.
+        </p>
+      {/if}
       <a
         href="?ver=entrada"
         class="mt-space-xs h-9 px-space-md self-start bg-surface-container hover:bg-surface-container-high text-on-surface rounded font-body-sm text-body-sm font-medium transition-colors inline-flex items-center gap-space-xs"
@@ -195,12 +224,12 @@
                   <span class="font-label-numeric text-body-sm text-secondary tabular-nums">
                     {fecha(h.en)}
                   </span>
-                  <span class="font-headline-sm text-body-md text-on-surface font-semibold capitalize">
-                    {h.tipo}
+                  <span class="font-headline-sm text-body-md text-on-surface font-semibold">
+                    {NOMBRE_MOVIMIENTO[h.tipo] ?? h.tipo}
                   </span>
                   {#if h.estado !== 'aceptado'}
                     <span class="px-2 py-0.5 rounded font-table-header text-table-header uppercase bg-error-container text-error">
-                      {h.estado}
+                      {h.estado === 'descuadre' ? 'Descuadre' : h.estado === 'conflicto' ? 'Conflicto' : h.estado}
                     </span>
                   {/if}
                 </div>
@@ -245,16 +274,6 @@
           Esta historia es el libro, no un resumen: cada línea es un movimiento que alguien
           registró, y nada se edita ni se borra.
         </p>
-        <button
-          type="button"
-          disabled
-          data-sin-dato="exportar-acta-del-aparato"
-          class="h-9 px-space-md bg-surface-container-lowest text-outline rounded font-body-sm text-body-sm font-medium shadow-sm inline-flex items-center gap-1"
-          title="Pendiente: todavía no hay un acta exportable"
-        >
-          <span class="material-symbols-outlined text-[16px]">file_download</span>
-          <span>Exportar acta</span>
-        </button>
       </div>
     </section>
   {/each}

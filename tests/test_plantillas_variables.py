@@ -200,8 +200,10 @@ revisar(cruzada["formato_variables"] == "mixto",
 # Y el endpoint la rechaza ANTES de comparar cantidades.
 ruta = Path(__file__).resolve().parents[1] / "nucleo" / "canales" / "api.py"
 api = ruta.read_text(encoding="utf-8")
+#  Hasta la funcion que le sigue (01/12/2026: `_rellenar` paso a whatsapp.py;
+#  la que sigue al endpoint ahora es `_armar_plantilla`).
 cuerpo_endpoint = api[api.index("def conversaciones_enviar_plantilla("):
-                      api.index("\ndef _rellenar(")]
+                      api.index("\ndef _armar_plantilla(")]
 revisar('"mixto"' in cuerpo_endpoint,
         "el endpoint de enviar rechaza una plantilla mixta")
 revisar(cuerpo_endpoint.index('"mixto"') < cuerpo_endpoint.index('!= elegida["variables"]'),

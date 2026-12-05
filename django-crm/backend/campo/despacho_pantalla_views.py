@@ -112,37 +112,35 @@ class PlantillasDeTrabajoView(APIView):
 
 
 
-def _orden_activa_de(org, case_id: str):
-    """La orden viva de ese caso, si ya tiene una.
+def _orden_activa_y_quien(org, case_id: str) -> tuple:
+    """La orden viva de ese caso (su numero) y a quien esta asignada.
 
-    NO bloquea el despacho: una segunda visita al mismo caso es legitima --el
-    tecnico fue y falto un material, o el cliente no estaba-- y lo que evita el
-    duplicado accidental es la `Idempotency-Key`. Pero quien despacha tiene que
-    VERLO antes, que es distinto de que el sistema decida por el.
-    """
-    from campo.services.despacho import ordenes_vivas_del_caso
-    return (ordenes_vivas_del_caso(org, case_id)
-            .values_list("numero", flat=True).first())
+    LA ORDEN VIVA: NO bloquea el despacho. Una segunda visita al mismo caso es
+    legitima --el tecnico fue y falto un material, o el cliente no estaba-- y
+    lo que evita el duplicado accidental es la `Idempotency-Key`. Pero quien
+    despacha tiene que VERLO antes, que es distinto de que el sistema decida
+    por el.
 
+    A QUIEN: el estado con que nace una orden se llama «Asignada» aunque no
+    tenga a nadie (13/10/2026) -- y eso hacia creer que ya le habia llegado a
+    alguien. Esto dice la verdad: el nombre del principal, o None = SIN
+    ASIGNAR.
 
-def _quien_tiene(org, case_id: str) -> str | None:
-    """A quien esta asignada la orden viva de ese caso, o None si a nadie.
-
-    El estado con que nace una orden se llama «Asignada» aunque no tenga a
-    nadie (13/10/2026) -- y eso hacia creer que ya le habia llegado a alguien.
-    Esto dice la verdad: el nombre del principal, o None = SIN ASIGNAR.
+    UNA SOLA LECTURA DE LA ORDEN (01/12/2026): antes eran dos funciones que
+    buscaban la misma orden por separado, dos viajes a la base por cada caso
+    de la lista. Misma consulta, mismo `.first()`: la misma fila.
     """
     from campo.services.despacho import ordenes_vivas_del_caso
     orden = ordenes_vivas_del_caso(org, case_id).first()
     if orden is None:
-        return None
+        return None, None
     a = (orden.asignaciones.select_related("profile__user")
          .order_by("-es_principal").first())
     if a is None:
-        return None
+        return orden.numero, None
     from campo.services.inventario import nombre_de
 
-    return nombre_de(a.profile)
+    return orden.numero, nombre_de(a.profile)
 
 
 def _casos_con_tecnico(org) -> list:
@@ -311,6 +309,7 @@ class CasosDespachablesView(APIView):
 
         casos = []
         for caso in qs:
+            orden_activa, quien = _orden_activa_y_quien(org, caso.id)
             fila = {
                 "id": str(caso.id),
                 "nombre": caso.name,
@@ -327,9 +326,9 @@ class CasosDespachablesView(APIView):
                 "ticket": (caso.external_ticket_id or "").strip(),
                 #  Para que se vea ANTES de despachar, no despues de crear la
                 #  segunda orden del mismo caso.
-                "orden_activa": _orden_activa_de(org, caso.id),
+                "orden_activa": orden_activa,
                 #  None = la orden existe pero NADIE la tiene todavia.
-                "orden_activa_tecnico": _quien_tiene(org, caso.id),
+                "orden_activa_tecnico": quien,
                 "sugerencia": None,
                 #  DE DONDE ES EL TRABAJO. Sin esto la orden nace sin zona, y
                 #  el reparto la deja en `sin_zona` para siempre: nunca llega

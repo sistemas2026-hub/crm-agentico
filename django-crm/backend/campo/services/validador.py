@@ -7,6 +7,14 @@ import re
 from typing import Any
 from django.core.exceptions import ValidationError
 
+from campo.services.coincidencia import (
+    MODO_POR_OMISION,
+    MODOS_PERMITIDOS,
+    REFERENCIAS_DIRECTAS,
+    ruta_valida,
+    verificar_coincidencias,
+)
+
 #: Qué se puede pedir como evidencia de un trabajo.
 TIPOS_DE_EVIDENCIA = {"foto", "documento", "firma"}
 
@@ -27,6 +35,13 @@ REGLAS_PERMITIDAS = {
     "max",
     "regex",
     "options",
+    # El dato escrito en campo tiene que ser el mismo con el que se despachó la
+    # orden. `coincide_con` nombra contra qué se compara y `comparacion` cómo se
+    # normalizan las dos puntas. Ver `services/coincidencia.py`: existen para que
+    # la foto de un contrato deje de ser la única prueba de lo que el contrato
+    # dice, sin leer la imagen -- que sería un tercero nuevo, cerrado por §5.
+    "coincide_con",
+    "comparacion",
 }
 
 
@@ -67,6 +82,33 @@ def validar_esquema_plantilla(esquema: dict) -> None:
                     f"Regla '{r}' en campo '{cid}' no reconocida. Permitidas: {list(REGLAS_PERMITIDAS)}"
                 )
 
+        # La referencia y el modo se validan ACÁ y no al comparar, porque una
+        # versión publicada es inmutable: publicar es la última oportunidad de
+        # rechazarlos. Una ruta inventada que llegara a producción dejaría la
+        # orden trabada en 'NO_SE_PUEDE_COMPARAR' para siempre, y nadie podría
+        # arreglar la plantilla sin crear una vN+1.
+        if "coincide_con" in reglas:
+            ruta = reglas["coincide_con"]
+            if not ruta_valida(ruta):
+                raise ValidationError(
+                    f"Campo '{cid}': 'coincide_con' nombra '{ruta}', que no es una "
+                    f"referencia resoluble. Válidas: "
+                    f"{sorted(REFERENCIAS_DIRECTAS)} o 'contexto.<clave>'."
+                )
+            modo = reglas.get("comparacion", MODO_POR_OMISION)
+            if modo not in MODOS_PERMITIDOS:
+                raise ValidationError(
+                    f"Campo '{cid}': 'comparacion' pide '{modo}', que no existe. "
+                    f"Permitidas: {sorted(MODOS_PERMITIDOS)}."
+                )
+        elif "comparacion" in reglas:
+            # Un modo sin referencia no compara nada. Callarlo dejaría una
+            # plantilla que parece verificar y no verifica.
+            raise ValidationError(
+                f"Campo '{cid}': declara 'comparacion' sin 'coincide_con'. "
+                f"Un modo de comparación sin referencia no compara nada."
+            )
+
     # Los pasos del protocolo, para poder atar una evidencia a uno de ellos.
     #
     # POR QUE UNA EVIDENCIA PUEDE DECLARAR SU PASO (05/10/2026)
@@ -87,15 +129,48 @@ def validar_esquema_plantilla(esquema: dict) -> None:
         p.get("id") for p in pasos if isinstance(p, dict) and p.get("id")
     }
     #  Los botones de un paso (26/11/2026): solo los que la app sabe dibujar.
-    #  Ver `plantillas.BOTONES_DE_PASO`.
+    #
+    #  LA LISTA ES `plantillas.BOTONES_DE_PASO`, NO UNA COPIA (02/12/2026).
+    #  Aca habia una escrita a mano; al sumar «censo» alla, esta quedo atras
+    #  y el editor rechazaba guardar la plantilla con el boton nuevo --en
+    #  produccion, con el usuario delante--. Importada perezosa: plantillas
+    #  importa este modulo.
+    from campo.plantillas import BOTONES_DE_PASO
+
     for p in pasos:
         botones = p.get("botones") if isinstance(p, dict) else None
         if botones is None:
             continue
-        if not isinstance(botones, list) or any(
-                b not in ("contrato", "reportar", "ip", "onu") for b in botones):
+        if not isinstance(botones, list) or any(b not in BOTONES_DE_PASO for b in botones):
             raise ValidationError(
                 f"El paso '{p.get('id')}' tiene botones que la aplicacion no conoce.")
+
+    #  «MOSTRAR SOLO SI…» (02/12/2026, ver `plantillas._poner_condiciones`).
+    #  La segunda puerta dice lo mismo que la primera: un boton marcado en el
+    #  paso, un dato de seleccion que existe y una respuesta que ese dato
+    #  ofrece. Si no, el boton quedaria escondido para siempre.
+    opciones_de = {
+        c.get("id"): list((c.get("reglas") or {}).get("options") or [])
+        for c in campos
+        if isinstance(c, dict) and c.get("tipo") == "seleccion"
+    }
+    for p in pasos:
+        condiciones = p.get("botones_si") if isinstance(p, dict) else None
+        if condiciones is None:
+            continue
+        if not isinstance(condiciones, dict):
+            raise ValidationError(f"El paso '{p.get('id')}' tiene condiciones que no se entienden.")
+        for boton, cond in condiciones.items():
+            if boton not in (p.get("botones") or []):
+                raise ValidationError(
+                    f"El paso '{p.get('id')}' condiciona '{boton}', que no lleva.")
+            if (not isinstance(cond, dict)
+                    or not isinstance(cond.get("campo"), str)
+                    or cond.get("campo") not in opciones_de
+                    or cond.get("valor") not in opciones_de[cond.get("campo")]):
+                raise ValidationError(
+                    f"El paso '{p.get('id')}' muestra '{boton}' segun un dato o una "
+                    f"respuesta que la plantilla no tiene.")
 
     ids_evidencias = set()
     for ev in evidencias:
@@ -166,6 +241,39 @@ def faltan_textos_de_otro(campos: list, valores: dict) -> dict:
     return errores
 
 
+def versiones_anteriores(version):
+    """Las versiones ANTERIORES publicadas del mismo tipo, de la más nueva a la
+    más vieja. Ver `rescatar_de_versiones_anteriores`."""
+    from campo.models import WorkTypeVersion
+
+    return (WorkTypeVersion.objects
+            .filter(work_type_id=version.work_type_id, version__lt=version.version)
+            .order_by("-version"))
+
+
+def rescatar_de_versiones_anteriores(version, valores: dict) -> dict:
+    """De `valores` (los que la versión de la orden rechazó), los que eran
+    válidos en una versión ANTERIOR del mismo tipo, ya limpios. Lo que no se
+    rescata conserva el error con que lo rechazó la versión de la orden.
+
+    POR QUÉ (04/12/2026, revisión independiente). Desde que una orden abierta
+    pasa sola a la versión nueva al publicar (PRD §8.65), el teléfono puede
+    tener sin subir una respuesta del formulario viejo: un «No aplica» que ya
+    no está, un dato que se quitó. Rechazarla rechazaba el LOTE entero, el
+    teléfono lo reintentaba para siempre y la orden no se podía completar. Lo
+    que no fue válido en NINGUNA versión se sigue rechazando.
+    """
+    pendientes = dict(valores)
+    aceptados: dict = {}
+    for anterior in versiones_anteriores(version):
+        if not pendientes:
+            break
+        limpios, errores = validar_campos_tecnicos(anterior.esquema or {}, pendientes)
+        aceptados.update(limpios)
+        pendientes = {k: pendientes[k] for k in errores}
+    return aceptados
+
+
 def validar_campos_tecnicos(esquema: dict, nuevos_valores: dict) -> tuple[dict, dict]:
     """
     Valida un conjunto de valores parciales o totales contra los campos del esquema.
@@ -213,12 +321,49 @@ def validar_campos_tecnicos(esquema: dict, nuevos_valores: dict) -> tuple[dict, 
     return valores_limpios, errores
 
 
-def verificar_checklist_completo(orden) -> list[dict]:
+def verificar_checklist_de_la_orden(orden) -> list[dict]:
+    """El checklist contra la versión de la orden, o contra una versión por la
+    que la orden PASÓ (04/12/2026).
+
+    TERMINADA SIN SEÑAL CON EL FORMULARIO VIEJO. Al publicar, una orden abierta
+    pasa a la versión nueva (PRD §8.65); el servidor no sabe que el técnico ya
+    la había terminado sin señal. Si la nueva agrega un dato obligatorio, el
+    «completar» que llega después se rechazaba con el técnico ya fuera de la
+    casa (revisión independiente; el usuario: «arreglalo»).
+
+    La app no deja finalizar si falta algo DEL FORMULARIO QUE TIENE. Entonces,
+    si lo guardado cumple una versión por la que la orden pasó (la bitácora
+    guarda cada `plantilla_actualizada` con su `de`), se terminó con esa: se
+    acepta. Si no cumple ninguna, se devuelve lo que falta en la vigente.
+    """
+    errores = verificar_checklist_completo(orden)
+    if not errores:
+        return []
+    from campo.models import EventoTrabajo, WorkTypeVersion
+
+    recorridas = {(e.datos or {}).get("de") for e in
+                  EventoTrabajo.objects.filter(orden=orden, tipo="plantilla_actualizada")}
+    recorridas.discard(None)
+    if not recorridas:
+        return errores
+    for v in (WorkTypeVersion.objects
+              .filter(work_type_id=orden.tipo_trabajo_version.work_type_id, version__in=recorridas)
+              .order_by("-version")):
+        if not verificar_checklist_completo(orden, esquema=v.esquema or {}):
+            return []
+    return errores
+
+
+def verificar_checklist_completo(orden, esquema: dict | None = None) -> list[dict]:
     """
     Comprueba que todos los campos requeridos y todas las evidencias obligatorias
     estén presentes y válidas antes de permitir completar_campo.
+
+    `esquema` (04/12/2026): para mirar contra otra versión que la de la orden.
+    Ver `verificar_checklist_de_la_orden`.
     """
-    esquema = orden.tipo_trabajo_version.esquema
+    if esquema is None:
+        esquema = orden.tipo_trabajo_version.esquema
     errores = []
 
     # 1. Verificar campos requeridos
@@ -240,6 +385,14 @@ def verificar_checklist_completo(orden) -> list[dict]:
                                               datos_actuales).items():
         errores.append({"codigo": "CAMPO_FALTANTE", "campo_id": cid,
                         "mensaje": mensaje})
+
+    # 1c. Lo escrito tiene que ser el dato con el que se despachó.
+    #
+    # Va en el checklist --y no solo en la escritura de cada campo-- porque la
+    # app guarda campo por campo y la orden puede completarse por otro camino:
+    # una regla que solo corriera al escribir se saltearía con un PATCH que
+    # nunca toque ese campo. Acá es donde '/completar/' pasa o no pasa.
+    errores.extend(verificar_coincidencias(esquema, datos_actuales, orden))
 
     # 2. Verificar evidencias requeridas
     #

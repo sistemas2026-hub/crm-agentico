@@ -188,6 +188,117 @@ def test_dos_conteos_abiertos_dan_409(admin_client, org_a, bodega):
     assert r.status_code == 409, r.content
 
 
+# --- La planilla entera (02/12/2026) ----------------------------------------
+
+@pytest.fixture
+def grapa(org_a, bodega):
+    m = MaterialCatalogo.objects.create(
+        org=org_a, codigo="GRAPA", nombre="Grapa", unidad="unidades"
+    )
+    inv.registrar_entrada(org=org_a, material=m, cantidad=500,
+                          ubicacion_destino=bodega)
+    return m
+
+
+def _abrir(admin_client, bodega):
+    r = admin_client.post(CONTEOS, {"ubicacion": str(bodega.id)}, format="json")
+    assert r.status_code == 201, r.content
+    return r.json()["id"]
+
+
+def test_la_planilla_se_guarda_de_una_vez_y_se_relee(admin_client, org_a,
+                                                    bodega, con_cien, grapa):
+    """Lo anotado en un borrador se puede volver a ver: antes la API decía
+    cuántas líneas había y no cuáles."""
+    cid = _abrir(admin_client, bodega)
+    r = admin_client.post(f"{CONTEOS}{cid}/anotar/", {"lineas": [
+        {"material": "CON-SC-APC", "cantidad": "98", "motivo": "dos rotos"},
+        {"material": "GRAPA", "cantidad": "500"},
+    ]}, format="json")
+    assert r.status_code == 201, r.content
+    assert r.json() == {"anotadas": 2, "quitadas": 0}
+
+    d = admin_client.get(f"{CONTEOS}{cid}/").json()
+    assert d["estado"] == "borrador"
+    assert d["ubicacion_id"] == str(bodega.id)
+    por_codigo = {l["material"]: l for l in d["lineas"]}
+    assert Decimal(por_codigo["CON-SC-APC"]["contado"]) == Decimal("98")
+    assert por_codigo["CON-SC-APC"]["motivo"] == "dos rotos"
+    # En borrador el sistema todavía no quedó congelado.
+    assert por_codigo["GRAPA"]["segun_sistema"] is None
+
+    # Una casilla que se vacía quita lo anotado de ese material.
+    r = admin_client.post(f"{CONTEOS}{cid}/anotar/", {"lineas": [
+        {"material": "GRAPA", "cantidad": ""},
+    ]}, format="json")
+    assert r.json() == {"anotadas": 0, "quitadas": 1}
+    d = admin_client.get(f"{CONTEOS}{cid}/").json()
+    assert [l["material"] for l in d["lineas"]] == ["CON-SC-APC"]
+
+    # Lo no anotado no se toca al cerrar.
+    admin_client.post(f"{CONTEOS}{cid}/cerrar/", {}, format="json")
+    assert inv.existencia(bodega, con_cien) == Decimal("98")
+    assert inv.existencia(bodega, grapa) == Decimal("500")
+
+    # Y lo cerrado se puede releer con lo que decía el sistema congelado.
+    d = admin_client.get(f"{CONTEOS}{cid}/").json()
+    assert d["estado"] == "cerrado"
+    linea = d["lineas"][0]
+    assert Decimal(linea["segun_sistema"]) == Decimal("100")
+    assert Decimal(linea["diferencia"]) == Decimal("-2")
+    assert linea["ajuste"] is not None
+
+    lista = admin_client.get(CONTEOS).json()["conteos"]
+    assert lista[0]["lineas"] == 1 and lista[0]["ajustes"] == 1
+    assert lista[0]["ubicacion_id"] == str(bodega.id)
+
+
+def test_una_cantidad_negativa_no_deja_la_planilla_a_medias(admin_client, org_a,
+                                                            bodega, con_cien,
+                                                            grapa):
+    cid = _abrir(admin_client, bodega)
+    r = admin_client.post(f"{CONTEOS}{cid}/anotar/", {"lineas": [
+        {"material": "CON-SC-APC", "cantidad": "98"},
+        {"material": "GRAPA", "cantidad": "-3"},
+    ]}, format="json")
+    assert r.status_code == 409, r.content
+    assert admin_client.get(f"{CONTEOS}{cid}/").json()["lineas"] == []
+
+    r = admin_client.post(f"{CONTEOS}{cid}/anotar/", {"lineas": [
+        {"material": "CON-SC-APC", "cantidad": "noventa"},
+    ]}, format="json")
+    assert r.status_code == 400, r.content
+
+
+def test_descartar_un_borrador_libera_la_ubicacion(admin_client, org_a, bodega,
+                                                   con_cien):
+    """El mensaje de abrir decía «cerralo o descartalo» y no había cómo."""
+    cid = _abrir(admin_client, bodega)
+    admin_client.post(f"{CONTEOS}{cid}/anotar/", {"lineas": [
+        {"material": "CON-SC-APC", "cantidad": "1"},
+    ]}, format="json")
+
+    r = admin_client.delete(f"{CONTEOS}{cid}/")
+    assert r.status_code == 204, r.content
+    assert admin_client.get(f"{CONTEOS}{cid}/").status_code == 404
+    # Descartar no escribió nada en el libro.
+    assert inv.existencia(bodega, con_cien) == Decimal("100")
+    # Y se puede abrir otro.
+    _abrir(admin_client, bodega)
+
+
+def test_un_conteo_cerrado_no_se_descarta(admin_client, org_a, bodega, con_cien):
+    cid = _abrir(admin_client, bodega)
+    admin_client.post(f"{CONTEOS}{cid}/anotar/", {"lineas": [
+        {"material": "CON-SC-APC", "cantidad": "90"},
+    ]}, format="json")
+    admin_client.post(f"{CONTEOS}{cid}/cerrar/", {}, format="json")
+
+    r = admin_client.delete(f"{CONTEOS}{cid}/")
+    assert r.status_code == 409, r.content
+    assert inv.existencia(bodega, con_cien) == Decimal("90")
+
+
 # ---------------------------------------------------------------------------
 # FASE 3
 # ---------------------------------------------------------------------------

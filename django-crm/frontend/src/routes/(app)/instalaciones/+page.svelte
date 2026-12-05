@@ -64,6 +64,11 @@
     fallida: 'Contrato del proveedor: no quedó listo.',
     por_revisar: 'Contrato del proveedor: no se sabe si quedó.'
   });
+  //  LA CÉDULA YA ESTABA EN EL PROVEEDOR (30/11/2026). El alta no pidió nada:
+  //  ya hay un cliente con esa cédula. No es «no se sabe»: es decidir si es el
+  //  mismo cliente u otro servicio de la misma persona.
+  /** @param {any} alta */
+  const cedulaRepetida = (alta) => alta?.codigo === 'cedula_existente';
   //  POR ACTIVAR (26/11/2026): cual tarjeta tiene abierto el «Devolver».
   let devolviendo = $state('');
   const MARCA = /** @type {Record<string, string>} */ ({ true: '✔', false: '✖', null: '?' });
@@ -252,8 +257,13 @@
             <p class="fallo">
               <AlertTriangle size={14} />
               <span>
-                <strong>No se sabe si la instalación quedó creada en el proveedor.</strong>
-                {c.alta.detalle ?? ''} Búscala en el proveedor y di qué encontraste.
+                {#if cedulaRepetida(c.alta)}
+                  <strong>Ya hay un cliente con esta cédula en el proveedor.</strong>
+                  {c.alta.detalle ?? ''}
+                {:else}
+                  <strong>No se sabe si la instalación quedó creada en el proveedor.</strong>
+                  {c.alta.detalle ?? ''} Búscala en el proveedor y di qué encontraste.
+                {/if}
               </span>
             </p>
             <form method="POST" action="?/resolverAlta" use:enhance={() => {
@@ -265,9 +275,11 @@
                      placeholder="N.º del cliente en el proveedor"
                      aria-label="Número del cliente en el proveedor" />
               <button type="submit" name="quedo" value="si" class="decidir"
-                      disabled={pidiendoAlta === c.id}>Sí quedó: es este número</button>
+                      disabled={pidiendoAlta === c.id}>{cedulaRepetida(c.alta)
+                        ? 'Es este cliente: es este número' : 'Sí quedó: es este número'}</button>
               <button type="submit" name="quedo" value="no" class="decidir"
-                      disabled={pidiendoAlta === c.id}>No quedó creado</button>
+                      disabled={pidiendoAlta === c.id}>{cedulaRepetida(c.alta)
+                        ? 'Es otro servicio: crearlo aparte' : 'No quedó creado'}</button>
             </form>
           </div>
         {:else}
@@ -370,7 +382,15 @@
               {#each r.puntos ?? [] as pt (pt.clave)}
                 <li class:mal={pt.ok === false} class:duda={pt.ok === null}>
                   <span class="marca" aria-hidden="true">{MARCA[String(pt.ok)]}</span>
-                  <span>{pt.texto}</span>
+                  <span>
+                    {pt.texto}
+                    <!-- UNA FOTO POR RENGLÓN (04/12/2026, el usuario: «análisis de foto por separado»). -->
+                    {#if (pt.detalles ?? []).length}
+                      <ul class="detalles">
+                        {#each pt.detalles as d, i (i)}<li><b>{d.titulo}</b> — {d.texto}</li>{/each}
+                      </ul>
+                    {/if}
+                  </span>
                 </li>
               {/each}
             </ul>
@@ -596,9 +616,14 @@
           <p class="fallo">
             <AlertTriangle size={14} />
             <span>
-              <strong>No se sabe si el cliente quedó creado en el proveedor</strong> (contrato {s.contrato.numero}).
-              {s.contrato.alta.detalle ?? ''}
-              Búscalo en el proveedor y di qué encontraste.
+              {#if cedulaRepetida(s.contrato.alta)}
+                <strong>Ya hay un cliente con esta cédula en el proveedor</strong> (contrato {s.contrato.numero}).
+                {s.contrato.alta.detalle ?? ''}
+              {:else}
+                <strong>No se sabe si el cliente quedó creado en el proveedor</strong> (contrato {s.contrato.numero}).
+                {s.contrato.alta.detalle ?? ''}
+                Búscalo en el proveedor y di qué encontraste.
+              {/if}
             </span>
           </p>
           <form method="POST" action="?/resolverAlta" use:enhance={() => {
@@ -611,9 +636,11 @@
                    placeholder="N.º del cliente en el proveedor"
                    aria-label="Número del cliente en el proveedor" />
             <button type="submit" name="quedo" value="si" class="decidir"
-                    disabled={pidiendoAlta === s.contrato.id}>Sí quedó: es este número</button>
+                    disabled={pidiendoAlta === s.contrato.id}>{cedulaRepetida(s.contrato.alta)
+                      ? 'Es este cliente: es este número' : 'Sí quedó: es este número'}</button>
             <button type="submit" name="quedo" value="no" class="decidir"
-                    disabled={pidiendoAlta === s.contrato.id}>No quedó creado</button>
+                    disabled={pidiendoAlta === s.contrato.id}>{cedulaRepetida(s.contrato.alta)
+                      ? 'Es otro servicio: crearlo aparte' : 'No quedó creado'}</button>
           </form>
         </div>
       {:else if s.contrato?.alta?.estado === 'fallida'}
@@ -849,6 +876,8 @@
   .puntos .marca { width: 1.1em; flex: none; font-weight: 700; color: var(--v2-moss); }
   .puntos li.mal .marca, .puntos li.mal { color: var(--v2-rust); }
   .puntos li.duda .marca { color: var(--v2-clay); }
+  .puntos .detalles { list-style: disc; margin: 4px 0 2px; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+  .puntos .detalles li { display: list-item; color: var(--v2-ink); }
   .fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
   .fotos figure { margin: 0; display: flex; flex-direction: column; gap: 3px; }
   .fotos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; border: 1px solid var(--v2-line); }

@@ -41,3 +41,36 @@ describe('la historia de un aparato', () => {
     expect(b.match(/href="\/ordenes\//g)?.length).toBe(1);
   });
 });
+
+describe('lo que se arregló el 04/12', () => {
+  it('la hora es la de Bogotá, no la UTC que manda el backend', async () => {
+    const enUtc = { ...APARATO, historia: [{ ...APARATO.historia[0], en: '2026-11-10T14:00:00Z' }] };
+    apiRequest.mockResolvedValue({ activos: [enUtc] });
+    const consulta = await leerSerie({ cookies: {} }, 'ZTEG123');
+    const b = render(BuscarAparato, { props: { consulta, serieConsultada: 'ZTEG123' } }).body;
+    expect(b).toMatch(/9:00/);
+    expect(b).not.toContain('2026-11-10 14:00');
+    expect(b).toContain('Despacho');
+  });
+
+  it('una serie que no está ofrece las parecidas como enlaces', async () => {
+    const e = Object.assign(new Error('No hay'), {
+      status: 404,
+      body: { parecidas: [{ serie: 'HWTC-AAA-4471', material: 'ONT inventada' }] }
+    });
+    apiRequest.mockRejectedValue(e);
+    const consulta = await leerSerie({ cookies: {} }, '4471');
+    expect(consulta.noExiste).toBe(true);
+    expect(consulta.error).toBe(false);
+    const b = render(BuscarAparato, { props: { consulta, serieConsultada: '4471' } }).body;
+    expect(b).toContain('href="?ver=serie&amp;serie=HWTC-AAA-4471"');
+    expect(b).toContain('ONT inventada');
+  });
+
+  it('el botón «Exportar acta» que nunca funcionó ya no está', async () => {
+    apiRequest.mockResolvedValue({ activos: [APARATO] });
+    const consulta = await leerSerie({ cookies: {} }, 'ZTEG123');
+    const b = render(BuscarAparato, { props: { consulta, serieConsultada: 'ZTEG123' } }).body;
+    expect(b).not.toContain('Exportar acta');
+  });
+});

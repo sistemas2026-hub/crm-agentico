@@ -58,6 +58,7 @@ reescribirla perdiendo lo que tenia.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -100,6 +101,15 @@ TIPOS_VALIDOS = {t[0] for t in TIPOS}
 #: validan igual (ver la cabecera). Estas son sus dos respuestas.
 OPCIONES_CHECKLIST = ["Hecho", "No aplica"]
 
+#: LAS VERIFICACIONES MÁS CLARAS  --  04/12/2026. El usuario, con la orden de
+#: instalación en la mano: quitar el «No aplica», «un solo botón de informado»,
+#: el equipo configurado como checklist que se marca solo al terminar, y el
+#: contrato que se marca solo. Ver SPEC/objetivos/pasos-de-instalacion-mas-claros.md.
+#: Con qué se puede marcar sola una verificación.
+SE_MARCA_CON = ("contrato",)
+#: Cuántos sub-ítems puede tener una lista para marcar.
+MIN_LISTA, MAX_LISTA = 2, 8
+
 #: Topes para que una plantilla siga siendo algo que se llena en una casa.
 MAX_CAMPOS = 40
 MAX_EVIDENCIAS = 20
@@ -121,7 +131,12 @@ MAX_FOTOS_POR_REPORTE = 5
 #: no el codigo: otra empresa los llamara distinto. Un paso sin botones no
 #: los muestra; una plantilla donde NINGUN paso los declara, los muestra al
 #: final de todos, como hasta hoy.
-BOTONES_DE_PASO = ("contrato", "reportar", "ip", "onu")
+#: `conexion` (04/12/2026): «Comprobar conexión». El usuario, en la
+#: instalación: «lo de probar conexión quitarlo». Si la plantilla reparte
+#: bloques por paso y no le da uno, no sale; si no reparte, sale donde siempre.
+BOTONES_DE_PASO = ("contrato", "reportar", "ip", "onu", "censo", "conexion")
+#  `censo` (02/12/2026): «La caja está llena», el censo de los precintos de la
+#  caja para ocupar el puerto de un cliente cancelado (campo/censo_de_caja.py).
 #  `onu` (26/11/2026): «Activar ONU» en la red, con el serial del paso.
 #  `ip` (26/11/2026): el usuario, «en el paso 4 debe salir la IP que asigno el
 #  sistema, y que deje copiar pero no modificar». No es un boton sino un
@@ -428,6 +443,52 @@ AL_PROVEEDOR = {"precinto_del_cliente": "texto", "marca_de_la_caja": "texto",
                 "caja_marcada": "seleccion"}
 
 
+#: CON QUE DATO SE COMPARA UNA FOTO  --  04/12/2026. El usuario: «que al
+#: montar la foto corrija o rectifique que esten bien escritos los datos» de
+#: la cedula, el recibo publico y el precinto. La app lee el texto de la foto
+#: en el telefono y avisa; aca solo se marca cual foto es cual. Por marca y no
+#: por titulo, como `solo_en_la_plataforma`. Ver SPEC/objetivos/cotejo-foto-datos.md.
+COTEJAR = ("documento", "direccion", "precinto")
+#: Las que van en UNA foto: la cedula tiene dos caras, el recibo y el precinto no.
+COTEJAR_UNA_VEZ = ("direccion", "precinto")
+
+
+def _verificacion(c: dict, salida: dict, reglas: dict, titulo: str) -> None:
+    """Las cuatro claves de una verificación (04/12/2026). Cada una se escribe
+    solo si se declara: sin ellas, la verificación es «Hecho / No aplica» como
+    siempre. El VALOR sigue siendo «Hecho»: `texto_del_boton` lo cambia la app."""
+    if bool(c.get("sin_no_aplica")):
+        salida["sin_no_aplica"] = True
+        reglas["options"] = ["Hecho"]
+    texto = _texto(c.get("texto_del_boton"), "el texto del botón", obligatorio=False, largo=40)
+    if texto:
+        salida["texto_del_boton"] = texto
+    lista_in = c.get("lista")
+    if lista_in:
+        if not isinstance(lista_in, list):
+            raise ErrorPlantilla("LISTA_INVALIDA", f"«{titulo}»: la lista no se entiende.")
+        lista = []
+        for x in lista_in:
+            x = _texto(x, "un ítem de la lista", obligatorio=False, largo=80)
+            if x and x not in lista:
+                lista.append(x)
+        if not MIN_LISTA <= len(lista) <= MAX_LISTA:
+            raise ErrorPlantilla("LISTA_INVALIDA",
+                                 f"«{titulo}»: la lista para marcar lleva de {MIN_LISTA} "
+                                 f"a {MAX_LISTA} ítems.")
+        salida["lista"] = lista
+    se_marca = str(c.get("se_marca_con") or "").strip()
+    if se_marca:
+        if se_marca not in SE_MARCA_CON:
+            raise ErrorPlantilla("VERIFICACION_INVALIDA",
+                                 f"«{titulo}»: no se sabe marcarla sola con «{se_marca}».")
+        if salida.get("lista"):
+            raise ErrorPlantilla("VERIFICACION_INVALIDA",
+                                 f"«{titulo}»: o se marca con una lista, o sola con el "
+                                 f"{se_marca}; las dos no.")
+        salida["se_marca_con"] = se_marca
+
+
 def _es_no(opcion) -> bool:
     """«No», sin importar mayusculas ni espacios: la respuesta que dice que la
     caja NO esta marcada."""
@@ -623,6 +684,7 @@ def componer(definicion: dict) -> dict:
             salida["tipo"] = "seleccion"
             salida["presentacion"] = CHECKLIST
             reglas["options"] = list(OPCIONES_CHECKLIST)
+            _verificacion(c, salida, reglas, titulo)
 
         salida["reglas"] = reglas
         ayuda = _texto(c.get("ayuda"), "la ayuda", obligatorio=False,
@@ -667,9 +729,27 @@ def componer(definicion: dict) -> dict:
         #  marcada: sin la clave, la foto viaja como siempre.
         if bool(e.get("solo_en_la_plataforma")):
             salida["solo_en_la_plataforma"] = True
+        #  CON QUE SE COMPARA (04/12/2026). Se escribe solo si esta marcada.
+        cotejar = str(e.get("cotejar") or "").strip()
+        if cotejar:
+            if cotejar not in COTEJAR:
+                raise ErrorPlantilla("COTEJAR_INVALIDO",
+                                     f"«{titulo}»: no se sabe comparar esta foto con «{cotejar}».")
+            if cotejar in COTEJAR_UNA_VEZ and any(x.get("cotejar") == cotejar
+                                                  for x in evidencias):
+                raise ErrorPlantilla("COTEJAR_REPETIDO",
+                                     f"«{titulo}»: otra foto ya se compara con ese dato.")
+            salida["cotejar"] = cotejar
         evidencias.append(salida)
+    #  El precinto se compara contra SU dato: sin el, no hay con que.
+    if (any(x.get("cotejar") == "precinto" for x in evidencias)
+            and "precinto_del_cliente" not in al_proveedor_vistos):
+        raise ErrorPlantilla("COTEJAR_SIN_PRECINTO",
+                             "Una foto se compara con el precinto, pero ningún dato es "
+                             "«precinto del cliente».")
 
     _poner_botones(definicion.get("botones_por_paso"), pasos)
+    _poner_condiciones(definicion.get("condiciones_de_botones"), pasos, campos)
     esquema = {"pasos": pasos, "campos": campos, "evidencias": evidencias}
 
     #  LAS FOTOS DE CADA REPORTE (15/10/2026). Van en `seguimiento.<momento>.
@@ -769,6 +849,94 @@ def _poner_botones(botones_por_paso, pasos: list[dict]) -> None:
             paso["botones"] = limpios
 
 
+#  «MOSTRAR SOLO SI…»  --  02/12/2026
+#
+#  El usuario, probando el censo de caja llena: «deberia salir apenas se
+#  presiona no en hay puerto disponible en la caja». Un boton de un paso puede
+#  depender de la respuesta a una seleccion: el censo solo tiene sentido
+#  cuando la caja NO tiene puerto. Que pregunta y que respuesta lo dice cada
+#  empresa en SU plantilla (CLAUDE.md §3.3), no el codigo.
+#
+#  Es SOLO PRESENTACION: esconde la tarjeta en la app, no autoriza ni prohibe
+#  nada en el servidor. El censo sigue validando lo suyo por su cuenta.
+#
+#  En la definicion el dato va por su TITULO --lo que quien edita ve--; en el
+#  esquema, por su ID, que es como la app guarda las respuestas y lo que
+#  sobrevive a un cambio de nombre.
+def _llano_opcion(texto) -> str:
+    return str(texto or "").strip().lower()
+
+
+def _poner_condiciones(condiciones, pasos: list[dict], campos: list[dict]) -> None:
+    """`{"<paso>": {"<boton>": {"campo": "<titulo>", "valor": "<opcion>"}}}`
+    -> `pasos[i].botones_si = {"<boton>": {"campo": "<id>", "valor": "<opcion>"}}`.
+
+    Todo lo que la app no podria cumplir se RECHAZA, con el mismo criterio
+    que `_poner_botones`: una condicion sobre un dato que no existe, o sobre
+    una respuesta que el dato no ofrece, esconderia el boton PARA SIEMPRE, y
+    quien edita creeria que aparece «cuando dicen No».
+    """
+    if not condiciones:
+        return
+    if not isinstance(condiciones, dict):
+        raise ErrorPlantilla("DEFINICION_INVALIDA",
+                             "Las condiciones de los botones no se entienden.")
+    por_titulo = {p["titulo"].lower(): p for p in pasos}
+    for titulo_paso, del_paso in condiciones.items():
+        paso = por_titulo.get(str(titulo_paso or "").strip().lower())
+        if paso is None:
+            raise ErrorPlantilla("PASO_INEXISTENTE",
+                                 f"El paso «{titulo_paso}» no existe en esta plantilla.")
+        if not isinstance(del_paso, dict):
+            raise ErrorPlantilla("DEFINICION_INVALIDA",
+                                 f"Las condiciones del paso «{titulo_paso}» no se entienden.")
+        salida = {}
+        for boton, cond in del_paso.items():
+            if boton not in (paso.get("botones") or []):
+                raise ErrorPlantilla(
+                    "CONDICION_SIN_BOTON",
+                    f"«{boton}» no esta marcado en el paso «{paso['titulo']}»: "
+                    f"no hay boton que mostrar u ocultar.")
+            if not isinstance(cond, dict):
+                raise ErrorPlantilla("DEFINICION_INVALIDA",
+                                     f"La condicion de «{boton}» no se entiende.")
+            titulo_campo = _llano_opcion(cond.get("campo"))
+            valor = _llano_opcion(cond.get("valor"))
+            if not titulo_campo or not valor:
+                raise ErrorPlantilla(
+                    "CONDICION_INCOMPLETA",
+                    f"La condicion de «{boton}» en «{paso['titulo']}» necesita "
+                    f"la pregunta y la respuesta.")
+            candidatos = [c for c in campos
+                          if _llano_opcion(c.get("titulo")) == titulo_campo]
+            if not candidatos:
+                raise ErrorPlantilla(
+                    "CONDICION_DATO_INEXISTENTE",
+                    f"La condicion de «{boton}» habla de «{cond.get('campo')}», "
+                    f"que no es un dato de esta plantilla.")
+            if len(candidatos) > 1:
+                raise ErrorPlantilla(
+                    "CONDICION_DATO_AMBIGUO",
+                    f"Hay dos datos que se llaman «{cond.get('campo')}»: "
+                    f"no se sabe cual mirar.")
+            campo = candidatos[0]
+            opciones = (campo.get("reglas") or {}).get("options") or []
+            if campo.get("tipo") != "seleccion" or not opciones:
+                raise ErrorPlantilla(
+                    "CONDICION_DATO_SIN_OPCIONES",
+                    f"«{campo['titulo']}» no es una pregunta con opciones: "
+                    f"un boton solo puede depender de una seleccion.")
+            exacta = next((o for o in opciones if _llano_opcion(o) == valor), None)
+            if exacta is None:
+                raise ErrorPlantilla(
+                    "CONDICION_VALOR_INEXISTENTE",
+                    f"«{campo['titulo']}» no tiene la respuesta «{cond.get('valor')}» "
+                    f"({', '.join(opciones)}).")
+            salida[boton] = {"campo": campo["id"], "valor": exacta}
+        if salida:
+            paso["botones_si"] = salida
+
+
 def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
     """El esquema de una version, como lo edita la pantalla.
 
@@ -848,6 +1016,11 @@ def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
             opciones = list(reglas.get("options") or c.get("opciones") or [])
             if c.get("presentacion") == CHECKLIST:
                 fila["tipo"] = CHECKLIST
+                #  Las claves de la verificación (04/12/2026): sin leerlas,
+                #  guardar desde el editor las borraría.
+                for k in ("sin_no_aplica", "texto_del_boton", "lista", "se_marca_con"):
+                    if c.get(k):
+                        fila[k] = c[k]
             else:
                 permite_otro = bool(c.get("permite_otro"))
                 fila.update(tipo=SELECCION, permite_otro=permite_otro,
@@ -878,6 +1051,8 @@ def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
                            #  guardado desde el editor la borraria, y la
                            #  cedula volveria a viajar al ticket.
                            "solo_en_la_plataforma": bool(e.get("solo_en_la_plataforma", False)),
+                           #  Igual: sin leerla, guardar desde el editor la borraria.
+                           "cotejar": str(e.get("cotejar") or ""),
                            "paso": titulos_paso.get(e.get("paso"), "")})
 
     #  Las fotos de cada reporte. Un momento sin declarar se muestra con la
@@ -891,14 +1066,28 @@ def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
         seguimiento = {}
     for raro in sorted(set(seguimiento) - set(MOMENTOS)):
         motivos.append(f"declara un reporte '{raro}' que no existe")
+    datos_de_reportes = {}
     for momento in MOMENTOS:
         declarado = seguimiento.get(momento) or {}
         if not isinstance(declarado, dict):
             motivos.append(f"el reporte de {momento} no se entiende")
             continue
-        if declarado.get("campos"):
-            motivos.append(f"el reporte de {momento} pide datos propios, "
-                           "que el editor no maneja")
+        #  LOS DATOS PROPIOS DE UN REPORTE YA NO TRABAN EL EDITOR (03/12/2026).
+        #  Antes eran motivo de «no se edita acá», y eso dejo a la plantilla de
+        #  instalacion de Rapilink sin poder recibir el «Mostrar solo si…»: su
+        #  bloqueo tiene «Por que no se puede seguir» en botones, que puso
+        #  `motivos_del_bloqueo`. El editor no los edita: los CONSERVA, y no
+        #  porque el navegador los devuelva sino porque `publicar` los copia
+        #  de la version vigente (`_conservar_datos_de_reportes`). Aca solo se
+        #  listan, para que quien edita sepa que estan.
+        campos_propios = declarado.get("campos")
+        if campos_propios:
+            if not isinstance(campos_propios, list):
+                motivos.append(f"los datos del reporte de {momento} no se entienden")
+            else:
+                datos_de_reportes[momento] = [
+                    str(c.get("titulo") or c.get("id") or "")
+                    for c in campos_propios if isinstance(c, dict)]
         lista = declarado.get("evidencias")
         if not isinstance(lista, list):
             lista = MINIMO_EVIDENCIAS.get(momento, [])
@@ -916,9 +1105,165 @@ def leer_definicion(esquema: dict) -> tuple[dict | None, list[str]]:
                if isinstance(p, dict) and p.get("botones")}
     if botones:
         definicion["botones_por_paso"] = botones
+    #  «Mostrar solo si…» vuelve por donde entro, con el TITULO del dato: sin
+    #  esto, abrir la plantilla y guardarla la borraria (el mismo cuidado que
+    #  la camara y el rango bueno, arriba).
+    titulo_de_campo = {c.get("id"): (c.get("titulo") or c.get("etiqueta") or "")
+                       for c in esquema.get("campos") or [] if isinstance(c, dict)}
+    condiciones = {}
+    for p in esquema.get("pasos") or []:
+        if not isinstance(p, dict) or not isinstance(p.get("botones_si"), dict):
+            continue
+        del_paso = {b: {"campo": titulo_de_campo.get(c.get("campo"), ""),
+                        "valor": c.get("valor", "")}
+                    for b, c in p["botones_si"].items() if isinstance(c, dict)}
+        if del_paso:
+            condiciones[p.get("titulo", "")] = del_paso
+    if condiciones:
+        definicion["condiciones_de_botones"] = condiciones
     if esquema.get("duracion_estimada_minutos"):
         definicion["duracion_estimada_minutos"] = esquema["duracion_estimada_minutos"]
+    if datos_de_reportes:
+        definicion["datos_de_reportes"] = datos_de_reportes
+
+    #  ABRIR Y GUARDAR SIN TOCAR NADA NO PUEDE CAMBIAR NADA  --  03/12/2026.
+    #
+    #  Las razones de arriba son las que ALGUIEN ANOTO. Lo que nadie anoto
+    #  --una clave de mas en un paso, un paso sin datos, un orden distinto--
+    #  se perdia al publicar sin aviso: es D7 (CLAUDE.md §13). Este control no
+    #  depende de haberlo previsto: rearma la plantilla con el editor y la
+    #  compara con la publicada, leida como la leen la app y el validador. Si
+    #  difieren, no se ofrece editar, y se dice DONDE.
+    #
+    #  Una plantilla vacia no se compara: es la que usa `definicion_de_base`
+    #  para sacar las fotos por defecto, y `componer` la rechaza por vacia.
+    if esquema.get("campos") or esquema.get("evidencias"):
+        try:
+            rearmada = _conservar_datos_de_reportes(componer(definicion), esquema)
+        except ErrorPlantilla as e:
+            return None, [f"el editor no la puede volver a armar: {e.mensaje}"]
+        diferencias = _diferencias(_para_comparar(esquema), _para_comparar(rearmada))
+        if diferencias:
+            return None, ["abrir y guardar sin tocar nada cambiaria: "
+                          + "; ".join(diferencias)]
     return definicion, []
+
+
+def _conservar_datos_de_reportes(nuevo: dict, previo: dict | None) -> dict:
+    """Copia a `nuevo` los datos propios de cada reporte que tenia `previo`.
+
+    El editor no los maneja ni los recibe: viajan de version en version por
+    aca, del lado del servidor. Asi el navegador no puede escribir el
+    formulario de un reporte, que hasta hoy solo cambiaba un comando.
+    """
+    seguimiento_previo = (previo or {}).get("seguimiento")
+    if not isinstance(seguimiento_previo, dict):
+        return nuevo
+    for momento, declarado in seguimiento_previo.items():
+        if not isinstance(declarado, dict):
+            continue
+        campos = declarado.get("campos")
+        if not campos:
+            continue
+        seguimiento = nuevo.setdefault("seguimiento", {})
+        seguimiento.setdefault(momento, {})["campos"] = copy.deepcopy(campos)
+    return nuevo
+
+
+def _para_comparar(esquema: dict) -> dict:
+    """El esquema como lo LEEN la app y el validador, sin lo que da igual.
+
+    Da igual: el id de un paso (cada dato lo nombra por titulo al leerlo),
+    `obligatorio` repetido en `reglas.required` (el validador toma
+    cualquiera de los dos), las `opciones` repetidas en `reglas.options`
+    (`permitir_otro` escribe las dos), el tipo «foto» sin escribir, y las
+    fotos de un reporte sin declarar, que valen las de por defecto.
+    """
+    from campo.services.seguimiento_campo import MINIMO_EVIDENCIAS, MOMENTOS
+    e = copy.deepcopy(esquema if isinstance(esquema, dict) else {})
+    titulo_de = {p.get("id"): str(p.get("titulo") or "").strip().lower()
+                 for p in e.get("pasos") or [] if isinstance(p, dict)}
+    pasos = []
+    for p in e.get("pasos") or []:
+        if isinstance(p, dict):
+            p = dict(p)
+            p.pop("id", None)
+            #  `botones_si` nombra al dato por id, y el id de un dato SI se
+            #  conserva; queda tal cual.
+        pasos.append(p)
+    e["pasos"] = pasos
+    #  Sin la clave es lo mismo que la lista vacia: nadie distingue.
+    e["campos"] = e.get("campos") or []
+    e["evidencias"] = e.get("evidencias") or []
+    for c in e.get("campos") or []:
+        if not isinstance(c, dict):
+            continue
+        if "paso" in c:
+            c["paso"] = titulo_de.get(c["paso"], c["paso"])
+        reglas = c.setdefault("reglas", {}) if isinstance(c.get("reglas", {}), dict) else {}
+        obligatorio = bool(c.pop("obligatorio", False))
+        reglas["required"] = bool(reglas.get("required")) or obligatorio
+        if "opciones" in c and "options" in reglas and c["opciones"] == reglas["options"]:
+            c.pop("opciones")
+    for ev in e.get("evidencias") or []:
+        if not isinstance(ev, dict):
+            continue
+        if "paso" in ev:
+            ev["paso"] = titulo_de.get(ev["paso"], ev["paso"])
+        ev.setdefault("tipo", "foto")
+        ev["obligatorio"] = bool(ev.get("obligatorio", False))
+    seguimiento = e.get("seguimiento") if isinstance(e.get("seguimiento"), dict) else {}
+    normal = {}
+    for momento in MOMENTOS:
+        declarado = dict(seguimiento.get(momento) or {})
+        if not isinstance(declarado.get("evidencias"), list):
+            declarado["evidencias"] = list(MINIMO_EVIDENCIAS.get(momento, []))
+        if not declarado.get("campos"):
+            declarado.pop("campos", None)
+        normal[momento] = declarado
+    for raro in set(seguimiento) - set(MOMENTOS):
+        normal[raro] = seguimiento[raro]
+    e["seguimiento"] = normal
+    return e
+
+
+def _diferencias(antes, despues, ruta: str = "", tope: int = 3) -> list[str]:
+    """Donde difieren dos esquemas, en palabras: «campos › «Serial» › escaneable».
+
+    Hasta `tope`: alcanza para saber que arreglar, y la lista entra en el
+    cuadro de la pantalla.
+    """
+    salida: list[str] = []
+
+    def nombre(x, i):
+        if isinstance(x, dict) and (x.get("titulo") or x.get("id")):
+            return f"«{x.get('titulo') or x.get('id')}»"
+        return str(i + 1)
+
+    def recorrer(a, b, r):
+        if len(salida) >= tope or a == b:
+            return
+        if isinstance(a, dict) and isinstance(b, dict):
+            for k in sorted(set(a) | set(b), key=str):
+                if k not in b:
+                    salida.append(f"{r}{k} (se perderia)")
+                elif k not in a:
+                    salida.append(f"{r}{k} (aparece)")
+                else:
+                    recorrer(a[k], b[k], f"{r}{k} › ")
+                if len(salida) >= tope:
+                    return
+        elif isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                salida.append(f"{r.rstrip(' ›')} (eran {len(a)}, quedarian {len(b)})")
+                return
+            for i, (x, y) in enumerate(zip(a, b)):
+                recorrer(x, y, f"{r}{nombre(x, i)} › ")
+        else:
+            salida.append(r.rstrip(" ›") or "la plantilla")
+
+    recorrer(antes, despues, ruta)
+    return salida
 
 
 def definicion_de_base(base: dict) -> dict:
@@ -1239,7 +1584,15 @@ def publicar(tipo: WorkType, definicion: dict, *, nombre: str | None = None,
             tipo.save(update_fields=campos)
 
         actual = ultima_publicada(tipo)
-        if actual is not None and actual.schema_hash == _hash(esquema):
+        #  Los datos propios de cada reporte pasan de la version vigente a la
+        #  nueva: el editor no los recibe, asi que no los puede borrar.
+        esquema = _conservar_datos_de_reportes(esquema, actual.esquema if actual else None)
+        #  «Igual» tambien cuando solo cambia lo que da igual (el id de un
+        #  paso de una plantilla armada a mano): abrirla y guardarla sin tocar
+        #  nada no saca una version nueva.
+        if actual is not None and (
+                actual.schema_hash == _hash(esquema)
+                or _para_comparar(actual.esquema) == _para_comparar(esquema)):
             return actual, False
 
         siguiente = (tipo.versions.order_by("-version")

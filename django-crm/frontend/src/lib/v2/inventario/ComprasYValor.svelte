@@ -23,6 +23,8 @@
    * marca como pendiente.
    */
   import { enhance } from '$app/forms';
+  //  Una sola forma de mostrar cantidades para todo Inventario (02/12/2026).
+  import { cantidad } from './cantidad.js';
 
   /** @type {{ proveedores: any[], valorizacion: any, materiales: any[], internas: any[], ubicacionElegida: string, form: any }} */
   let { proveedores, valorizacion, materiales, internas, ubicacionElegida, form } = $props();
@@ -131,7 +133,7 @@
 
       <form method="POST" action="?/compra" use:enhance>
         <!-- Cabecera de la operación -->
-        <div class="px-space-lg pb-space-lg grid grid-cols-1 md:grid-cols-4 gap-space-md">
+        <div class="px-space-lg pb-space-lg grid grid-cols-1 sm:grid-cols-2 gap-space-md">
           <div class="flex flex-col gap-space-xs">
             <label for="co-destino" class="font-table-header text-table-header text-on-surface-variant uppercase tracking-wider">
               Bodega de destino <span class="text-error">*</span>
@@ -219,7 +221,7 @@
                     <select
                       name="material"
                       bind:value={linea.material}
-                      class="w-full h-9 px-2.5 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer"
+                      class="w-full min-w-[220px] h-9 px-2.5 bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer"
                     >
                       <option value="">Elegí un material…</option>
                       {#each materiales as mm (mm.id)}
@@ -399,6 +401,16 @@
           No se pudo leer la valorización. No se muestra un cero porque no sabemos si es
           cero.
         </p>
+      {:else if !(valorizacion.materiales ?? []).length && (valorizacion.sin_costo_conocido ?? []).length}
+        <!-- NINGÚN MATERIAL TIENE COSTO (02/12/2026): la pantalla decía «0 COP»,
+             que se lee como «no vale nada». No es que valga cero: no se sabe. -->
+        <p class="font-headline-sm text-headline-sm text-on-surface">Sin costos cargados</p>
+        <p class="font-body-sm text-body-sm text-secondary">
+          Ninguno de los {valorizacion.sin_costo_conocido.length} materiales de esta ubicación
+          tiene costo. El costo sale de las compras registradas con su precio unitario (el
+          formulario de la izquierda): con la primera compra de cada material, esto empieza a
+          sumar.
+        </p>
       {:else}
         <p class="font-headline-lg text-headline-lg text-on-surface tabular-nums" style="font-size:1.7rem;">
           {totalLegible(valorizacion.total)}
@@ -427,7 +439,7 @@
               {#each valorizacion.sin_costo_conocido ?? [] as m (m.material_id)}
                 <li class="font-body-sm text-body-sm text-on-surface">
                   <span class="font-label-code text-label-code">{m.codigo}</span>
-                  {m.nombre} · {m.existencia} {m.unidad}
+                  {m.nombre} · {cantidad(m.existencia, m.clase)} {m.unidad}
                 </li>
               {/each}
             </ul>
@@ -452,7 +464,7 @@
                       {m.codigo}
                     </td>
                     <td class="py-2.5 px-space-md text-right font-label-numeric text-body-sm tabular-nums text-secondary">
-                      {m.existencia}
+                      {cantidad(m.existencia, m.clase)}
                     </td>
                     <td class="py-2.5 px-space-md text-right font-label-numeric text-body-sm tabular-nums text-secondary">
                       {m.costo_unitario}

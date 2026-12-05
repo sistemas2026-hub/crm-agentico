@@ -10,8 +10,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const guardarMensajeAutomatico = vi.fn();
 const leerMensajesAutomaticos = vi.fn();
 const guardarEsperaEncuesta = vi.fn();
+const guardarLimitesSuspension = vi.fn();
 vi.mock('$lib/server/v2/canal-whatsapp.js', () => ({
   guardarEsperaEncuesta: (...a) => guardarEsperaEncuesta(...a),
+  guardarLimitesSuspension: (...a) => guardarLimitesSuspension(...a),
   guardarMensajeAutomatico: (...a) => guardarMensajeAutomatico(...a),
   leerMensajesAutomaticos: (...a) => leerMensajesAutomaticos(...a)
 }));
@@ -80,6 +82,52 @@ describe('Mensajes automáticos', () => {
     expect(guardarEsperaEncuesta).toHaveBeenCalledTimes(1);
     const y = /** @type {any} */ (await actions.espera(evento({ espera_minutos: '5' }, 'USER')));
     expect(y.status).toBe(403);
+  });
+
+  describe('horario y frecuencia del recordatorio a suspendidos (01/12/2026)', () => {
+    const BIEN = {
+      semana_desde: '7', semana_hasta: '19', sabado: 'on', sabado_desde: '8', sabado_hasta: '15',
+      festivos: 'on', cada_dias: '7', maximo_avisos: '3', max_dias_en_mora: '90', maximo_por_dia: '200'
+    };
+    beforeEach(() => {
+      guardarLimitesSuspension.mockReset();
+      guardarLimitesSuspension.mockResolvedValue({});
+    });
+
+    it('viaja todo como números, con el sábado y los festivos', async () => {
+      const r = /** @type {any} */ (await actions.suspension(evento(BIEN)));
+      expect(guardarLimitesSuspension.mock.calls[0][2]).toEqual({
+        horario_semana: { desde: 7, hasta: 19 }, horario_sabado: { desde: 8, hasta: 15 },
+        festivos_pais: 'CO', cada_dias: 7, maximo_avisos: 3, max_dias_en_mora: 90, maximo_por_dia: 200
+      });
+      expect(r).toEqual({ limites: 'suspension', limites_guardados: true });
+    });
+
+    it('sin la casilla del sábado no se manda el sábado; sin la de festivos, sin país', async () => {
+      const { sabado, festivos, ...resto } = BIEN;
+      await actions.suspension(evento(resto));
+      const v = guardarLimitesSuspension.mock.calls[0][2];
+      expect(v.horario_sabado).toBeNull();
+      expect(v.festivos_pais).toBe('');
+    });
+
+    it('menos de 7 días, un horario al revés o un tope vacío no llegan al motor', async () => {
+      for (const cambio of [{ cada_dias: '3' }, { cada_dias: '' }, { semana_desde: '19', semana_hasta: '7' },
+        { semana_hasta: '25' }, { sabado_desde: 'ocho' }, { maximo_por_dia: '0' }, { maximo_avisos: '1.5' }]) {
+        const r = /** @type {any} */ (await actions.suspension(evento({ ...BIEN, ...cambio })));
+        expect(r.status).toBe(400);
+        expect(r.data.limites).toBe('suspension');
+      }
+      expect(guardarLimitesSuspension).not.toHaveBeenCalled();
+    });
+
+    it('solo un administrador; el motivo del motor vuelve a este bloque', async () => {
+      const y = /** @type {any} */ (await actions.suspension(evento(BIEN, 'USER')));
+      expect(y.status).toBe(403);
+      guardarLimitesSuspension.mockRejectedValue(new Error('aviso_de_suspension.cada_dias: ...'));
+      const r = /** @type {any} */ (await actions.suspension(evento(BIEN)));
+      expect(r.data).toEqual({ limites: 'suspension', error: 'aviso_de_suspension.cada_dias: ...' });
+    });
   });
 
   it('un lugar sin dato no se manda al motor', async () => {

@@ -783,6 +783,8 @@ La exportación conserva los comentarios del YAML — son notas de verificación
 
 Cosas sabidas que faltan. Cada una dice por qué importa, que es lo que no se deduce del código.
 
+**Migración del ledger del motor `202612011200_cuando_se_resumio.sql` (01/12/2026, PRD §8.53) — antes o después del deploy, da igual.** Agrega a `asistente.conversations` cuándo y quién preparó el resumen (`resumen_en`, `resumen_por`, `resumen_origen`). El motor pregunta si las columnas existen: sin la migración, el botón «Hacer / Actualizar el resumen» de la bandeja anda igual y la franja dice «Sin registro de cuándo se preparó». Con ella, dice la hora y quién. Se aplica como las demás: `py -3.13 cli/migrar_asistente.py --estado` y `--aplicar` (ver «Credencial de migraciones»). No hace falta reiniciar el motor: lo nota solo en menos de un minuto.
+
 **ANTES del próximo deploy del backend: la empresa ya no es una variable, y el buzón de solicitudes lo carga cada empresa (30-31/10/2026, PRD §8.17 Ola 1).** El backend Django sacaba la empresa de `MOTOR_TENANT` (y la ingesta de documentos, de `ASISTENTE_TENANT`): una por instalación, así que con dos empresas a una le servía los datos de la otra. Ahora la saca de la **organización** de cada objeto, preguntándosela al motor (`/tenant-de-organizacion/<id>`, el mismo camino que el frontend usa desde octubre). Sin eso **no sale nada**, y el síntoma no señala la causa:
 
 | Qué | Si falta |

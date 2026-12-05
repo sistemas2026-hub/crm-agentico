@@ -537,3 +537,48 @@ def test_z_el_resumen_de_otra_empresa_devuelve_cero(org_a, org_b, version, tecni
     r = salud.resumen_de_org(org_b)
     assert r["por_orden"] == {}
     assert sum(r["conteo"].values()) == 0
+
+
+def test_zz_la_precarga_dice_lo_mismo_que_leer_de_a_una(org_a, version, tecnico,
+                                                        django_user_model):
+    """30/11/2026: Programacion calcula la salud de todas las ordenes del dia
+    con `precargar` (cinco consultas para todas) en vez de seis por orden. Lo
+    unico que vale de eso es que el veredicto no cambie."""
+    _config(org_a, reportar=30, contacto=15)
+    ahora = timezone.now()
+    otro = Profile.objects.create(
+        user=django_user_model.objects.create_user(email="otro.salud@test.com",
+                                                   password="testpass123"),
+        org=org_a, role="USER", is_active=True)
+
+    al_dia = _orden(org_a, version, tecnico[1], numero=7201)
+    _evento(al_dia, tecnico[1], "avance_campo", hace_minutos=5)
+    vencida = _orden(org_a, version, tecnico[1], numero=7202)
+    _evento(vencida, tecnico[1], "avance_campo", hace_minutos=50)
+    _evento(vencida, tecnico[1], "avance_campo", hace_minutos=40)
+    pausada = _orden(org_a, version, tecnico[1], numero=7203)
+    serv_bloqueos.bloquear(pausada, profile=tecnico[1],
+                           respuestas={"motivo": "sin acceso"}, requiere_noc=True)
+    sin_contacto = _orden(org_a, version, otro, numero=7204)
+    sin_nada = OrdenTrabajo.objects.create(
+        org=org_a, numero=7205, tipo_trabajo_version=version,
+        cliente_nombre="Sin asignar", cliente_direccion="Calle 1",
+        estado_operativo=OrdenTrabajo.EN_SITIO, revision=1)
+    terminada = _orden(org_a, version, tecnico[1], numero=7206,
+                       estado=OrdenTrabajo.CERRADA)
+    _contacto(tecnico[1], org_a, hace_minutos=1)
+
+    ordenes = list(OrdenTrabajo.objects.filter(
+        id__in=[o.id for o in (al_dia, vencida, pausada, sin_contacto, sin_nada,
+                               terminada)]).prefetch_related("asignaciones"))
+    config = salud.configuracion_de(org_a)
+    precarga = salud.precargar(ordenes, ahora=ahora)
+    tipos = set()
+    for o in ordenes:
+        de_a_una = salud.calcular(o, ahora=ahora, config=config)
+        con_precarga = salud.calcular(o, ahora=ahora, config=config, precarga=precarga)
+        assert con_precarga == de_a_una, o.numero
+        tipos.add(de_a_una["tipo"])
+    #  Que la comparacion haya pasado por cada camino, y no por uno solo.
+    assert {salud.AL_DIA, salud.VENCIDO, salud.PAUSADO_NOC, salud.SIN_CONTACTO,
+            salud.NO_APLICA} <= tipos, tipos

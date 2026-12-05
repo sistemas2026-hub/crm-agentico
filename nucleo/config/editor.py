@@ -710,6 +710,10 @@ _BANDERAS_DE_SISTEMA = ("invocable_por_servicio", "responde_ticket_operativo",
                         #  por su ruta, y el esquema les PROHIBE ser
                         #  invocables por un servicio.
                         "crea_cliente", "busca_cliente_por_ip", "lee_tarea",
+                        #  La del censo de caja (02/12/2026), por lo mismo.
+                        #  Y la del PON (03/12/2026, revision de PII): su
+                        #  respuesta cruda trae nombre, direccion y contraseña.
+                        "busca_cliente_por_precinto", "lee_pon_de_onu",
                         #  Las de autorizar una ONU (26/11/2026), por lo mismo.
                         "busca_onu_sin_autorizar", "autoriza_onu", "lee_onu",
                         "lista_zonas_de_red", "lista_perfiles_de_velocidad",
@@ -1928,6 +1932,58 @@ def guardar_capacidad_declarada(tenant: str, valores: dict) -> TenantConfig:
 
 def guardar_espera_encuesta(tenant: str, minutos: int) -> TenantConfig:
     return _editar(tenant, lambda doc: _mutar_espera_encuesta(doc, minutos))
+
+
+#: Lo que la pantalla de Mensajes automaticos deja cambiar del recordatorio a
+#: suspendidos (01/12/2026). NO estan 'estados' (el vocabulario del ISP: no
+#: es una preferencia) ni 'lote' (es cuidado del motor, no de la empresa).
+LIMITES_SUSPENSION = ("horario_semana", "horario_sabado", "festivos_pais", "cada_dias",
+                      "maximo_avisos", "max_dias_en_mora", "maximo_por_dia")
+
+
+def _mutar_limites_suspension(doc: dict, valores: dict) -> None:
+    """Solo las claves de LIMITES_SUSPENSION; el resto de la seccion queda
+    como estaba. Los rangos (cada_dias >= 7, horas, pais conocido) los valida
+    AvisoDeSuspension. 'horario_sabado' en None = no se manda el sabado."""
+    fuera = sorted(set(valores) - set(LIMITES_SUSPENSION))
+    if fuera:
+        raise ErrorEdicion("no se pueden cambiar desde aca: " + ", ".join(fuera))
+    seccion = dict(doc.get("aviso_de_suspension") or {})
+    seccion.update(valores)
+    doc["aviso_de_suspension"] = seccion
+
+
+def guardar_limites_suspension(tenant: str, valores: dict) -> TenantConfig:
+    return _editar(tenant, lambda doc: _mutar_limites_suspension(doc, valores))
+
+
+#: Lo que la pantalla del censo de caja puede cambiar (02/12/2026).
+CENSO_DE_CAJA = ("estados_que_liberan", "cajas_sin_dato", "estados_con_onu",
+                 "umbral_de_direccion")
+
+
+def _mutar_censo_de_caja(doc: dict, valores: dict) -> None:
+    """Las listas del censo y el umbral de direccion (03/12/2026). Que no haya
+    repetidos y que el umbral vaya de 0 a 1 lo valida CensoDeCaja; lo que no
+    es del tipo no llega al esquema."""
+    fuera = sorted(set(valores) - set(CENSO_DE_CAJA))
+    if fuera:
+        raise ErrorEdicion("no se pueden cambiar desde aca: " + ", ".join(fuera))
+    for k, v in valores.items():
+        if k == "umbral_de_direccion":
+            #  `bool` es un `int` en Python: sin excluirlo, «True» seria 1.
+            if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
+                raise ErrorEdicion(f"'{k}' va como un numero de 0 a 1, o vacio.")
+            continue
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise ErrorEdicion(f"'{k}' va como una lista de textos.")
+    seccion = dict(doc.get("censo_de_caja") or {})
+    seccion.update(valores)
+    doc["censo_de_caja"] = seccion
+
+
+def guardar_censo_de_caja(tenant: str, valores: dict) -> TenantConfig:
+    return _editar(tenant, lambda doc: _mutar_censo_de_caja(doc, valores))
 
 
 def _mutar_uso_de_plantilla(doc: dict, nombre: str, en_uso: bool) -> None:

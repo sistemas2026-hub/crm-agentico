@@ -144,6 +144,15 @@ export const ENTREGA_TEXTO = {
   enviado: 'Enviado',
   entregado: 'Entregado',
   leido: 'Leído',
+  // 20/11/2026. El motor escribe este estado cuando el envío a Meta quedó
+  // INCIERTO (`db.py::registrar_entrega`, resultado «incierto»): pudo salir y
+  // pudo no salir. Faltaba acá, así que el tooltip mostraba la cadena cruda
+  // «desconocido» y la palomita caía en el `{:else}` de la plantilla, que
+  // dibuja el DOBLE TILDE de «Entregado».
+  //
+  // NO dice «falló» a propósito: eso ofrecería reintentar, y el cliente podría
+  // recibir el mensaje dos veces. Ver `messages/palomita-de-entrega.js`.
+  desconocido: 'No sabemos si le llegó',
   // D24: la IA la calculó, pero una persona tomó el control antes de que
   // saliera. No se envió y no se ofrece reintentar: ya atiende una persona.
   descartado: 'No enviada: una persona tomó el control'

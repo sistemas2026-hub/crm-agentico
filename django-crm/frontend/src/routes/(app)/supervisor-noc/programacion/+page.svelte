@@ -64,6 +64,7 @@
   import { replaceState } from '$app/navigation';
   import { untrack } from 'svelte';
   import { avisar } from '$lib/supervisor/ui/avisos.svelte.js';
+  import { diaVisto, recordarDia } from '$lib/supervisor/dia-visto.js';
 
   /** @type {{ data: any, form: any }} */
   let { data, form } = $props();
@@ -111,26 +112,63 @@
   //  Cuando la pantalla verifico las ubicaciones por ultima vez, con exito.
   //  Lo lee el mapa para decirlo abajo. Ver el comentario en 'refrescar'.
   let verificadoEn = $state(/** @type {number | null} */ (null));
-  const publicado = $derived(vivo && vivoDe === data.dia ? vivo : data.publicado);
+
+  //  LO DEL DÍA LLEGA DESPUÉS, Y MIENTRAS TANTO SE VE LO ÚLTIMO (01/12/2026).
+  //  `data.loDelDia` es una promesa: lo publicado y el material del día. Al
+  //  entrar se muestra al instante lo último que se vio de ese día —con la
+  //  hora en que se leyó— y cuando llega lo fresco lo reemplaza. Ver
+  //  `$lib/supervisor/dia-visto.js`.
+  /** @type {import('$lib/supervisor/dia-visto.js').LoDelDia | null} */
+  let recibido = $state(null);
+  //  Hay una lectura en camino: la pantalla lo dice junto a «En vivo».
+  let actualizando = $state(false);
+  const publicado = $derived(vivo && vivoDe === data.dia ? vivo : (recibido?.publicado ?? null));
   const cuentas = $derived(publicado?.cuentas ?? {});
 
   //  Un load nuevo (otro día, o después de aprobar o devolver) trae lo más
   //  fresco: lo vivo de antes ya no manda.
   $effect(() => {
-    data.publicado;
-    vivo = null;
-    //  El load también verificó (24/11/2026): trajo las posiciones recién
-    //  leídas. Sin esto el mapa decía «Verificando ubicaciones…» los primeros
-    //  15 s, con las ubicaciones ya en pantalla.
-    if (data.publicado && data.vista === 'hoy') verificadoEn = Date.now();
+    const enCamino = data.loDelDia;
+    const dia = data.dia;
+    let vigente = true;
+    untrack(() => {
+      const previo = enCamino ? diaVisto(dia) : null;
+      recibido = previo;
+      vivo = null;
+      //  La hora que se dice es la de la lectura que se está mostrando, no
+      //  la de ahora: lo de antes es de antes.
+      verificadoEn = previo ? previo.cuando : null;
+      actualizando = Boolean(enCamino);
+    });
+    enCamino?.then((/** @type {any} */ d) => {
+      if (!vigente) return;
+      recibido = d;
+      vivo = null;
+      actualizando = false;
+      //  El load también verificó (24/11/2026): trajo las posiciones recién
+      //  leídas. Sin esto el mapa decía «Verificando ubicaciones…» los
+      //  primeros 15 s, con las ubicaciones ya en pantalla.
+      if (d?.publicado) {
+        verificadoEn = Date.now();
+        recordarDia(dia, d);
+      }
+    });
+    return () => {
+      vigente = false;
+    };
   });
 
   $effect(() => {
     if (!data.puedeVer || data.vista !== 'hoy') return;
     const dia = data.dia;
     let parado = false;
+    //  UNO A LA VEZ (01/12/2026): si la lectura tarda más que el intervalo,
+    //  no se apila otra encima. Antes cada 15 s salía una nueva aunque la
+    //  anterior no hubiera vuelto, y las que esperaban frenaban a las demás.
+    let enCamino = false;
     async function refrescar() {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible' || enCamino) return;
+      enCamino = true;
       try {
         const r = await fetch(`/supervisor-noc/programacion/vivo?dia=${encodeURIComponent(dia)}`);
         if (!r.ok) return;
@@ -138,6 +176,9 @@
         if (!parado && d?.publicado) {
           vivo = d.publicado;
           vivoDe = dia;
+          //  Lo vivo también es lo último que se vio: si se cambia de pestaña
+          //  y se vuelve, se muestra esto y no lo del load de hace rato.
+          if (recibido?.publicado) recordarDia(dia, { ...recibido, publicado: d.publicado });
           //  CUANDO SE VERIFICO DE VERDAD (05/11/2026). Se anota aca --con la
           //  respuesta ya en la mano-- y no al disparar la consulta: un
           //  `fetch` que falla o devuelve 500 no verifico nada, y marcarlo
@@ -146,6 +187,8 @@
         }
       } catch {
         //  Sin red: queda lo último que se vio.
+      } finally {
+        enCamino = false;
       }
     }
     //  CADA 15 s, y solo con la pestana visible (ver la guarda de arriba).
@@ -174,7 +217,7 @@
 
   //  EL MATERIAL DEL DÍA (28/10/2026): la propuesta, por jornada, para
   //  dibujarla dentro de la tarjeta de cada cuadrilla.
-  const material = $derived(data.material);
+  const material = $derived(recibido?.material ?? null);
   const materialPor = $derived(
     new Map((material?.cuadrillas ?? []).map((/** @type {any} */ m) => [m.jornada, m]))
   );
@@ -204,7 +247,7 @@
   //  `null`, y la franja NO muestra la ficha. Un 0 ahi diria «estan todos
   //  completos», que es justo lo que no se sabe.
   const kitsIncompletos = $derived(
-    data.errorMaterial || !material ? null : (material?.cuentas?.con_faltantes ?? 0)
+    recibido?.errorMaterial || !material ? null : (material?.cuentas?.con_faltantes ?? 0)
   );
 
   /** @param {Event} e */
@@ -240,6 +283,9 @@
               <span class="snoc-insignia snoc-insignia-ok" title="Se actualiza sola cada 15 s">
                 En vivo · {new Date(verificadoEn).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
               </span>
+            {/if}
+            {#if data.vista === 'hoy' && actualizando && publicado}
+              <span class="snoc-body-sm snoc-secundario" aria-live="polite">Actualizando…</span>
             {/if}
           </div>
         {/if}
@@ -345,13 +391,19 @@
                      la lista del proveedor la tabla NO se muestra (y entonces el guardado
                      no la toca): una tabla vacía en pantalla borraría la guardada. -->
                 <span class="snoc-label">Ancho de banda de cada plan en SmartOLT</span>
-                {#if data.perfiles?.disponible && !data.perfiles?.error}
+                <!-- LLEGA DESPUÉS (01/12/2026): la pantalla ya no espera a SmartOLT
+                     para pintarse. Mientras tanto la tabla no está en el formulario,
+                     así que guardar no la toca, igual que cuando no se pudo leer. -->
+                {#await data.perfiles}
+                  <span class="snoc-body-sm snoc-secundario">Leyendo los perfiles de SmartOLT…</span>
+                {:then perfiles}
+                {#if perfiles?.disponible && !perfiles?.error}
                   <input type="hidden" name="perfiles_en_el_formulario" value="1" />
                   <span class="snoc-body-sm">
                     Al activar la ONU se le pone el perfil de bajada y el de subida del plan del contrato.
                     Lo «sugerido» es el perfil más chico que alcanza la velocidad del plan en WispHub.
                   </span>
-                  <TablaDeAnchoDeBanda perfiles={data.perfiles} />
+                  <TablaDeAnchoDeBanda {perfiles} />
                   <span class="snoc-body-sm snoc-secundario">
                     Con la tabla guardada, un plan sin perfil no se activa: quedaría con el perfil por defecto.
                     Sin ninguna fila, la ONU se activa sin perfil, como hasta ahora.
@@ -364,7 +416,7 @@
                     <button class="snoc-btn" type="submit">Guardar</button>
                     {#if form?.de === 'contrato'}<span class="snoc-body-sm" class:snoc-error-txt={!!form?.error}>{form?.hecho ?? form?.error}</span>{/if}
                   </div>
-                {:else if data.perfiles?.disponible === false}
+                {:else if perfiles?.disponible === false}
                   <span class="snoc-body-sm snoc-secundario">
                     Tu empresa todavía no tiene conectada la lista de perfiles de velocidad de SmartOLT.
                   </span>
@@ -373,18 +425,25 @@
                     No se pudieron leer los perfiles de SmartOLT. La tabla no se muestra y lo guardado no cambia al guardar.
                   </span>
                 {/if}
+                {/await}
                 <!-- EL TÉCNICO EN LA FICHA DE WISPHUB (28/11/2026). El usuario: «esta parte
                      que registre el técnico, ¿se puede poner?». La oficina elige una vez qué
                      usuario de WispHub es cada técnico. Igual que la tabla de arriba: sin la
                      lista del proveedor no se muestra, y entonces el guardado no la toca. -->
                 <span class="snoc-label">El técnico en la ficha de WispHub</span>
-                {#if data.tecnicos?.disponible && !data.tecnicos?.error}
+                <!-- LLEGA DESPUÉS, como la de arriba (CLAUDE.md §3.4): la pantalla no espera
+                     al proveedor para pintarse, y mientras tanto la tabla no está en el
+                     formulario, así que guardar no la toca. -->
+                {#await data.tecnicos}
+                  <span class="snoc-body-sm snoc-secundario">Leyendo los usuarios de WispHub…</span>
+                {:then tecnicos}
+                {#if tecnicos?.disponible && !tecnicos?.error}
                   <input type="hidden" name="tecnicos_en_el_formulario" value="1" />
                   <span class="snoc-body-sm">
                     Al completar la ficha del cliente activado, queda como técnico el usuario de WispHub
                     del técnico que hizo la instalación. Lo «sugerido» es el usuario con el mismo nombre.
                   </span>
-                  <TablaDeTecnicos filas={data.tecnicos.filas} personal={data.tecnicos.personal ?? []} />
+                  <TablaDeTecnicos filas={tecnicos.filas} personal={tecnicos.personal ?? []} />
                   <span class="snoc-body-sm snoc-secundario">
                     Un técnico sin usuario elegido no cambia nada: su ficha queda como hasta ahora.
                   </span>
@@ -392,7 +451,7 @@
                     <button class="snoc-btn" type="submit">Guardar</button>
                     {#if form?.de === 'contrato'}<span class="snoc-body-sm" class:snoc-error-txt={!!form?.error}>{form?.hecho ?? form?.error}</span>{/if}
                   </div>
-                {:else if data.tecnicos?.disponible === false}
+                {:else if tecnicos?.disponible === false}
                   <span class="snoc-body-sm snoc-secundario">
                     Tu empresa todavía no tiene conectada la lista de usuarios de WispHub.
                   </span>
@@ -401,6 +460,7 @@
                     No se pudo leer la lista de usuarios de WispHub. La tabla no se muestra y lo guardado no cambia al guardar.
                   </span>
                 {/if}
+                {/await}
                 <label class="snoc-body-sm snoc-pila-xs">
                   NIT de la empresa
                   <input class="snoc-campo" name="nit" maxlength="80" value={data.contrato.nit ?? ''} />
@@ -845,7 +905,7 @@
         <section class="snoc-panel" style="gap:var(--snoc-sm);" aria-labelledby="pg-cuadrillas">
           <h2 class="snoc-h2" id="pg-cuadrillas">Las cuadrillas del día</h2>
 
-          {#if data.error}
+          {#if recibido?.error}
             <p class="snoc-aviso snoc-error-txt">
               No se pudo leer lo publicado. No es que no haya nada: no se sabe.
             </p>
@@ -862,7 +922,7 @@
                  Fase 1: propone. Nada de esto mueve material todavía. -->
             <div class="snoc-pila-xs" style="border-top:1px solid var(--snoc-outline-variant); padding-top:var(--snoc-sm);">
               <span class="snoc-label">{tituloDelMaterial(material?.cuadrillas ?? [])}</span>
-              {#if data.errorMaterial}
+              {#if recibido?.errorMaterial}
                 <p class="snoc-body-sm snoc-error-txt">
                   No se pudo calcular el material. No es que no haga falta: no se sabe.
                 </p>
@@ -989,6 +1049,10 @@
 
             <!-- PLEGADAS Y POR MOTIVO (30/10/2026): «que se puedan contraer». -->
             <EsperanCuadrilla esperan={publicado.esperan} />
+          {:else if actualizando}
+            <!-- Primera vez en este día (o después de recargar): no hay nada
+                 de antes que mostrar mientras llega. -->
+            <p class="snoc-body-sm snoc-secundario" aria-live="polite">Leyendo lo publicado del día…</p>
           {/if}
         </section>
         {/if}

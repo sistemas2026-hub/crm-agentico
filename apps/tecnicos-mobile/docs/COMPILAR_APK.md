@@ -107,8 +107,16 @@ git checkout -- linux macos windows
 ## 3. Compilar
 
 ```
-flutter build apk --release --dart-define=BACKEND_URL=https://agent-api.rapilinksas.co
+flutter build apk --release --dart-define=BACKEND_URL=https://agent-api.dexteragente.com
 ```
+
+**El dominio cambió (medido el 01/12/2026, al compilar la 1.0.36).**
+`agent-api.rapilinksas.co` ya no tiene ruta: contesta `404 page not found`,
+que es el de Traefik, en `/`, en `/admin/` y en `/api/campo/trabajos/`. El
+servidor es `agent-api.dexteragente.com` (`/admin/` → 302, y
+`/api/campo/trabajos/` → 403 «Organization context is required», el de
+Django). Antes de compilar, comprobarlo con esos mismos dos `curl`: compilar
+contra un dominio muerto deja sin servidor a toda instalación limpia.
 
 Tarda entre 5 y 9 minutos según la máquina. Sale en
 `build/app/outputs/flutter-apk/app-release.apk`, de unos 75 MB.
@@ -127,7 +135,7 @@ docker run --rm -v "<ruta>/apps/tecnicos-mobile:/app" -w /app \
   -v "campo_gradle_home:/root/.gradle" \
   -v "campo_build:/app/build" \
   dexter/flutter-apk:3.47.8 \
-  flutter build apk --release --dart-define=BACKEND_URL=https://agent-api.rapilinksas.co
+  flutter build apk --release --dart-define=BACKEND_URL=https://agent-api.dexteragente.com
 ```
 
 Ojo con esa variante: `build/` es un **volumen**, así que el archivo recién

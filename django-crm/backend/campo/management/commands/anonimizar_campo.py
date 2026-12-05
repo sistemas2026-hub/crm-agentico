@@ -74,6 +74,10 @@ class Command(BaseCommand):
             evidencias = self._limpiar_metadatos_evidencias()
             personas = self._anonimizar_personas()
             posiciones = self._borrar_posiciones()
+            #  EL CENSO DE CAJA guarda el nombre de cada cliente del precinto,
+            #  activos de otra caja incluidos (revisor de PII, 03/12/2026).
+            from campo.censo_de_caja import LineaDeCenso
+            LineaDeCenso.objects.exclude(nombres=[]).update(nombres=[])
 
         self.stdout.write(self.style.SUCCESS(
             f"[OK] {ordenes} órdenes, {evidencias} evidencias, {personas} "

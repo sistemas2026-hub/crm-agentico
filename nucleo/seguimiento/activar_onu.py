@@ -43,6 +43,7 @@ alcanza su velocidad (`sugerir_perfil`): lo decidio el usuario ese dia.
 from __future__ import annotations
 
 import re
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
@@ -279,6 +280,29 @@ def _llano(texto) -> str:
     return " ".join(str(texto or "").split()).casefold()
 
 
+#: LA LISTA DE PERFILES DE LA PANTALLA SE GUARDA UNOS MINUTOS (01/12/2026).
+#: El usuario: «le doy a Programacion y demora en cargar; paso a otra pestaña
+#: y vuelvo, y demora otra vez». Cada visita le pedia a SmartOLT, en vivo, una
+#: lista que casi nunca cambia. Solo para la PANTALLA: activar una ONU sigue
+#: leyendo en vivo. Solo se guarda lo que se leyo bien: un fallo se vuelve a
+#: intentar en la visita siguiente. Por empresa y por proceso del motor.
+PERFILES_VIGENTES_S = 600
+_perfiles_guardados: dict[str, tuple[float, dict]] = {}
+_perfiles_candado = threading.Lock()
+
+
+def _perfiles_de_la_pantalla(h, config, tenant: str) -> dict:
+    ahora = time.monotonic()
+    with _perfiles_candado:
+        guardado = _perfiles_guardados.get(tenant)
+    if guardado and ahora - guardado[0] < PERFILES_VIGENTES_S:
+        return guardado[1]
+    perfiles = _leer_perfiles(h, config, tenant)
+    with _perfiles_candado:
+        _perfiles_guardados[tenant] = (time.monotonic(), perfiles)
+    return perfiles
+
+
 def perfiles_para_los_planes(config, tenant: str) -> dict:
     """Para la pantalla de la empresa: los perfiles del proveedor y, por cada
     plan que vende, su velocidad y el perfil sugerido. SOLO LEE."""
@@ -288,7 +312,7 @@ def perfiles_para_los_planes(config, tenant: str) -> dict:
             or h["autorizar"].parametros_de_onu.perfiles is None):
         return {"disponible": False, "error": "", "perfiles": vacio, "planes": []}
     try:
-        perfiles = _leer_perfiles(h, config, tenant)
+        perfiles = _perfiles_de_la_pantalla(h, config, tenant)
     except _NoSePudoLeer as e:
         registrar("activar_onu", "no se pudieron leer los perfiles de velocidad", error=e)
         return {"disponible": True, "error": "no se pudieron leer los perfiles del proveedor",

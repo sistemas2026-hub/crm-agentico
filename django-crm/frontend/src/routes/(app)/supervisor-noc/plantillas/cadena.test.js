@@ -79,17 +79,53 @@ describe('publicar', () => {
     expect(r.hecho).toMatch(/sigue la misma versión/);
   });
 
-  it('dice que las órdenes abiertas NO cambian', async () => {
-    apiRequest.mockResolvedValue({ cambio: true, version: 2, ordenes_vivas: 4 });
+  //  04/12/2026: las que nadie empezó pasan solas; se dice cuántas, y cuántas
+  //  quedan atrás porque ya tenían algo escrito.
+  it('dice cuántas órdenes abiertas pasaron y cuántas quedan en la anterior', async () => {
+    apiRequest.mockResolvedValue({ cambio: true, version: 2, ordenes_vivas: 7,
+      ordenes_movidas: 4, ordenes_en_otra_version: 3 });
     const r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
     expect(r.hecho).toContain('versión 2');
-    expect(r.hecho).toContain('4 órdenes abiertas siguen con la versión anterior');
+    expect(r.hecho).toContain('4 órdenes abiertas pasaron a la nueva');
+    expect(r.hecho).toContain('3 siguen con la anterior porque el técnico ya las terminó');
+  });
+
+  it('nombra las respuestas que la versión nueva no acepta, por orden', async () => {
+    apiRequest.mockResolvedValue({ cambio: true, version: 3, ordenes_movidas: 5,
+      ordenes_en_otra_version: 0,
+      respuestas_borradas: [{ numero: 575, datos: ['Contrato creado y firmado'] },
+        { numero: 568, datos: ['Revisado', 'Otro'] }] });
+    const r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
+    expect(r.hecho).toContain('En 2 órdenes se borró una respuesta que la nueva versión no acepta');
+    expect(r.hecho).toContain('#575 (Contrato creado y firmado)');
+    expect(r.hecho).toContain('#568 (Revisado, Otro)');
+  });
+
+  it('una sola, en singular; y sin ninguna, no se nombran', async () => {
+    apiRequest.mockResolvedValue({ cambio: true, version: 2, ordenes_movidas: 1,
+      ordenes_en_otra_version: 0 });
+    let r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
+    expect(r.hecho).toContain('1 orden abierta pasó a la nueva');
+    expect(r.hecho).not.toContain('siguen');
+    expect(r.hecho).not.toContain('se borró');
+    apiRequest.mockResolvedValue({ cambio: true, version: 2, ordenes_movidas: 0,
+      ordenes_en_otra_version: 0 });
+    r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
+    expect(r.hecho).not.toMatch(/pas(ó|aron)/);
   });
 
   it('sin cambios lo dice, en vez de anunciar una versión que no existe', async () => {
     apiRequest.mockResolvedValue({ cambio: false, version: 1 });
     const r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
     expect(r.hecho).toMatch(/No había cambios/);
+  });
+
+  it('sin cambios, igual dice si pasaron órdenes que habían quedado atrás (04/12/2026)', async () => {
+    apiRequest.mockResolvedValue({ cambio: false, version: 10, ordenes_movidas: 2,
+      ordenes_en_otra_version: 0, respuestas_borradas: [] });
+    const r = await actions.publicar(peticion({ id: 'abc', definicion: '{"campos":[]}' }));
+    expect(r.hecho).toMatch(/No había cambios/);
+    expect(r.hecho).toContain('2 órdenes abiertas pasaron a la versión 10');
   });
 
   it('el error llega como FRASE, no como el código', async () => {

@@ -11,7 +11,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('campo', '0068_ancho_de_banda_del_plan'),
+        ('campo', '0075_linea_de_censo_nombres'),
     ]
 
     operations = [

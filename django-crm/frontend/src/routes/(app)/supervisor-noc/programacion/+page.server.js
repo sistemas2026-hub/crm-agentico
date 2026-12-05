@@ -101,27 +101,46 @@ export async function load({ url, cookies, locals, fetch }) {
   //  proveedor: leen lo guardado.
   //  Y EL ANCHO DE BANDA DE CADA PLAN (27/11/2026): del motor, que lee la
   //  lista de perfiles del proveedor de la red (una lectura, sin clientes).
+  //
+  //  LA PANTALLA YA NO LO ESPERA (01/12/2026). El usuario: «le doy a
+  //  Programación y demora en cargar; paso a otra pestaña, vuelvo, y demora
+  //  otra vez». Era la única lectura que salía a un sistema externo
+  //  (SmartOLT), y todo lo demás la esperaba para pintarse. Sale ya, en
+  //  paralelo, y viaja como PROMESA: la tabla aparece cuando llegue.
+  const perfilesEnCamino = leerPerfiles(locals, fetch).catch(() => null);
   //  Y EL PERSONAL DEL PROVEEDOR (28/11/2026): qué usuario es cada técnico en
-  //  la ficha del cliente. Del motor, una lectura (solo id y nombre).
-  const [dp, mat, conf, seg, marca, contrato, rangos, perfiles, personal] = await Promise.all([
+  //  la ficha del cliente. Del motor, que se lo pregunta al proveedor (solo id
+  //  y nombre). Igual que los perfiles: sale ya y llega DESPUÉS (§3.4).
+  const personalEnCamino = leerPersonal(locals, fetch).catch(() => null);
+  //
+  //  Y LO DEL DÍA TAMPOCO SE ESPERA (01/12/2026). Medido en producción con
+  //  SmartOLT ya fuera del camino: la pantalla seguía en 6–7 s, y lo que
+  //  tardaba era lo publicado y el material del día, que son las dos lecturas
+  //  pesadas. Viajan juntas como UNA promesa: la pantalla se pinta con la
+  //  configuración, muestra al instante lo último que vio de ese día (ver
+  //  `$lib/supervisor/dia-visto.js`) y lo reemplaza cuando llega lo fresco.
+  //  Las dos juntas porque la pantalla las dibuja juntas (el material va
+  //  dentro de la tarjeta de cada cuadrilla): una sin la otra no se puede
+  //  mostrar, y dos promesas serían dos esperas con el mismo final.
+  const loDelDia = Promise.all([
     leerDiaPublicado({ cookies }, dia),
-    leerMaterialDelDia({ cookies }, dia),
+    leerMaterialDelDia({ cookies }, dia)
+  ]).then(([dp, mat]) => ({
+    publicado: dp.publicado, error: dp.error, material: mat.material, errorMaterial: mat.error
+  })).catch(() => ({ publicado: null, error: true, material: null, errorMaterial: true }));
+  const [conf, seg, marca, contrato, rangos] = await Promise.all([
     leerConfiguracionDeMaterial({ cookies }),
     leerConfiguracionDeSeguimiento({ cookies }),
     leerMarcaDeAgua({ cookies }),
     leerContrato({ cookies }),
-    leerRangos(locals, fetch),
-    leerPerfiles(locals, fetch),
-    leerPersonal(locals, fetch)
+    leerRangos(locals, fetch)
   ]);
   return {
     puedeVer: true,
     dia,
     hoy,
-    publicado: dp.publicado,
-    error: dp.error,
-    material: mat.material,
-    errorMaterial: mat.error,
+    //  Llega DESPUÉS: `{ publicado, error, material, errorMaterial }`.
+    loDelDia,
     configuracion: conf.configuracion,
     //  Lo que el Supervisor hace solo (30/10/2026): recordar y cerrar.
     seguimiento: seg.configuracion,
@@ -133,18 +152,20 @@ export async function load({ url, cookies, locals, fetch }) {
     //  no contestó, y la pantalla lo dice.
     rangos,
     //  `null` = el motor no contestó, y la pantalla lo dice sin mostrar la
-    //  tabla (un guardado sin la tabla no la toca).
-    perfiles: perfiles && {
+    //  tabla (un guardado sin la tabla no la toca). Llega DESPUÉS: mientras
+    //  tanto la tabla no está, y guardar no la toca (mismo motivo).
+    perfiles: perfilesEnCamino.then((perfiles) => perfiles && {
       ...perfiles,
       filas: filasDePerfiles(perfiles, contrato.configuracion?.perfiles_de_velocidad)
-    },
+    }),
     //  El técnico en la ficha del proveedor (28/11/2026). `null` = el motor no
-    //  contestó: la pantalla lo dice y no muestra la tabla.
-    tecnicos: personal && {
+    //  contestó: la pantalla lo dice y no muestra la tabla. Llega DESPUÉS, y
+    //  mientras tanto guardar no la toca (la tabla no está en el formulario).
+    tecnicos: personalEnCamino.then((personal) => personal && {
       ...personal,
       filas: filasDeTecnicos(contrato.configuracion?.tecnicos_de_campo ?? [],
         contrato.configuracion?.tecnicos_en_el_proveedor ?? [], personal.personal ?? [])
-    },
+    }),
     vista: 'hoy', rango: 'hoy', cerradas: null, errorCerradas: false
   };
 }

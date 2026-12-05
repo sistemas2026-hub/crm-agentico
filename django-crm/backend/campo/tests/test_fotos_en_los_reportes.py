@@ -214,10 +214,18 @@ def test_d_el_editor_compone_y_lee_las_fotos_de_cada_reporte():
 
 
 def test_d2_lo_que_el_editor_no_maneja_se_dice():
+    #  Desde el 03/12/2026 los datos propios de un reporte NO traban: se
+    #  listan y `publicar` los conserva (test_plantillas_editables::test_r*).
+    #  Lo que si traba es que no se entiendan.
+    definicion, motivos = P.leer_definicion(
+        {"campos": [{"id": "a", "titulo": "A", "tipo": "texto", "reglas": {}}],
+         "seguimiento": {"avance": {"campos": [{"id": "x", "titulo": "X"}]}}})
+    assert motivos == []
+    assert definicion["datos_de_reportes"] == {"avance": ["X"]}
     _, motivos = P.leer_definicion(
         {"campos": [{"id": "a", "titulo": "A", "tipo": "texto", "reglas": {}}],
-         "seguimiento": {"avance": {"campos": [{"id": "x"}]}}})
-    assert any("datos propios" in m for m in motivos)
+         "seguimiento": {"avance": {"campos": "x"}}})
+    assert any("no se entienden" in m for m in motivos)
 
     base = P.definicion_de_base(P.CATALOGO_BASE[0])
     base["fotos_de_reportes"] = {"avance": [{"titulo": f"F{i}"} for i in range(6)]}

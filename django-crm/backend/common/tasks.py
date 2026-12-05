@@ -641,3 +641,12 @@ def purgar_retencion_asistente():
             "Purga del asistente: %s archivos (>%s dias), %s conversaciones (>%s dias)",
             datos.get("media_borrada"), datos.get("retencion_multimedia_dias"),
             datos.get("conversaciones_borradas"), datos.get("retencion_conversaciones_dias"))
+
+
+@shared_task(name="common.tasks.recordar_pago_a_suspendidos")
+def recordar_pago_a_suspendidos():
+    """Un lote del recordatorio de pago a los suspendidos por empresa
+    (01/12/2026). Decide el motor; ver common/recordatorio_a_suspendidos.py."""
+    from common.recordatorio_a_suspendidos import avisar_a_todas
+
+    return avisar_a_todas()

@@ -261,6 +261,27 @@ class FuenteDeEjecucionFalsa implements FuenteDeEjecucion {
     );
   }
 
+  /// El titular del contrato elegido en el paso (04/12/2026), por orden.
+  final Map<String, bool> titularOtraPersona = <String, bool>{};
+
+  @override
+  Future<bool> titularEsOtraPersona({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  }) async =>
+      titularOtraPersona[ordenId] ?? false;
+
+  @override
+  Future<void> guardarTitularDelContrato({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required bool otraPersona,
+  }) async {
+    titularOtraPersona[ordenId] = otraPersona;
+  }
+
   @override
   Future<void> guardarCampo({
     required String orgId,
@@ -271,6 +292,20 @@ class FuenteDeEjecucionFalsa implements FuenteDeEjecucion {
   }) async {
     guardados.add(<String, dynamic>{'clave': clave, 'valor': valor});
     valores[clave] = valor;
+  }
+
+  /// Lo guardado JUNTO, de a un envío: así una prueba ve que viajó entero.
+  final List<Map<String, dynamic>> guardadosJuntos = <Map<String, dynamic>>[];
+
+  @override
+  Future<void> guardarCampos({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+    required Map<String, dynamic> valores,
+  }) async {
+    guardadosJuntos.add(Map<String, dynamic>.from(valores));
+    this.valores.addAll(valores);
   }
 
   @override

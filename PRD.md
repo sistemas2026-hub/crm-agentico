@@ -2323,7 +2323,611 @@ Los saltos de línea se siguen mandando: no estorban, y el texto se lee bien en 
 
 Las 71 órdenes abiertas pasaron a la v8 con `repuntar_plantilla`; ninguna estaba empezada. Es dato de la empresa, no código: no hay commit.
 
-### 8.53 DECISIÓN — El técnico de la ficha del cliente en el proveedor: la oficina elige una vez qué usuario es cada técnico (28/11/2026)
+### 8.53 DECISIÓN — El resumen de una conversación se hace o se actualiza con un botón, y queda dicho cuándo y quién (01/12/2026)
+
+**El origen.** El usuario, con una conversación de agosto abierta en la bandeja: *«este no me parece un resumen que sea entendido»*. No lo era. La franja «Por qué llegó acá» mostraba **«Hola»** como lo que quería el cliente, los nombres internos de las herramientas («ping cliente», «consultar mi servicio») y el último mensaje del asistente entero. Esa conversación no tenía resumen: el evaluador escribe `resumen` y `siguiente_paso` al escalar recién desde el 06/09/2026, y la pantalla, cuando falta, junta piezas para no dejar la franja vacía. Después pidió dos cosas más: que el mismo botón sirva para **actualizar** un resumen que ya existe, y *«que se guarde registro de cuándo fue la última que se preparó resumen»*.
+
+**Qué se decidió.**
+
+1. **Un botón en la franja**: «Hacer el resumen» si no hay, «Actualizar el resumen» si ya hay. La IA lee el chat (los últimos 60 mensajes, por la misma regla del historial del modelo: sin notas internas) y los nombres de las herramientas con su resultado, y escribe los **mismos dos campos** que escribe el evaluador al escalar. Una conversación vieja queda igual que una nueva (`nucleo/seguimiento/resumen.py::redactar_para_el_equipo`, ruta `POST /conversaciones/<id>/resumen`).
+2. **El texto lo escribe el modelo, nunca el pedido**, y lo firma quien tocó el botón, con el autor de la sesión.
+3. **El anterior no se pierde**: queda como nota interna firmada, **en la misma transacción** que el nuevo. O quedan los dos o ninguno. Si sale el mismo texto, no deja nota.
+4. **No se pisa un cambio**: entre leer y escribir pasa la llamada al modelo. Si mientras tanto la conversación escaló o alguien más tocó el botón, contesta 409 y lo dice.
+5. **Cuándo y quién** (`supabase/202612011200_cuando_se_resumio.sql`): `resumen_en`, `resumen_por` y `resumen_origen` (`persona`, `escalada`, `inactividad`). Se sellan en los **tres** caminos que escriben el resumen, y en la escalada y el cierre solo cuando el texto cambia. La franja dice «Preparado hace 2 h por Ana» o «Lo escribió la IA al pasar el caso», y **avisa si el cliente escribió después**. Lo anterior al 01/12 dice «Sin registro de cuándo se preparó»: no se inventa una hora.
+6. **Se puede aplicar después del deploy**: el motor pregunta si las columnas existen (recuerda el «no» un minuto). Sin la migración el botón anda igual, sin la hora.
+7. **La pantalla**: el rótulo pasa de «Qué quiere» a «Resumen»; «Le prometimos» se corta en dos renglones con «ver más»; con resumen en palabras, la lista de herramientas baja al final. El botón se ve también con la franja recogida.
+8. **Cuenta en el gasto del día**: cada toque es una llamada que se paga, y abre su propio acumulador porque no corre dentro de un turno.
+
+**Lo que encontró la auditoría independiente antes de integrar, y quedó corregido.**
+
+| Hallazgo | Qué se hizo |
+|---|---|
+| En una conversación **sin escalar**, el botón escribía el «próximo paso», y el barrido de inactividad de la IA saltea las que lo tienen: quedaba abierta para siempre | El próximo paso se guarda solo si la conversación escaló |
+| Al cerrar por inactividad se reusa el resumen que haya; si el cliente siguió escribiendo después, el modelo recibía un resumen viejo al volver el cliente. **Ya le pasaba al de la escalada** | Con la hora se sabe: si hubo mensajes después, se redacta de nuevo, y el anterior queda de respaldo |
+| La instrucción pedía lecturas de sistemas («el equipo respondía»), que la regla de `resumen.py` prohíbe por el incidente del 18/08 | La instrucción pide qué se hizo, no qué marcaba |
+| La prueba de la ruta seguía en verde si se releía el resumen **después** de que contesta el modelo | Prueba nueva: la conversación escala mientras el modelo escribe, con un compare-and-set real. La mutación muere |
+| Con la franja recogida, el botón no se veía, y el pie dentro del `<dl>` era HTML inválido | Fuera de la lista y visible recogida |
+
+Y el revisor de PII: sin bloqueantes. El camino manda al modelo **menos** que el evaluador (el chat y los nombres de herramientas, sin sus respuestas) y no abre ningún tercero ni log nuevo.
+
+**Límites que quedan, a propósito.**
+
+- **El texto del resumen no pasa por la redacción por patrón** antes de guardarse, igual que el del evaluador y el del cierre. Si el modelo copia una cédula pese a la instrucción, queda en el resumen y vuelve al modelo cuando el cliente regresa. Cerrarlo es aplicar `redaccion.py` en los tres caminos a la vez, y eso borraría también un teléfono que el cliente dio a propósito. Es una decisión de producto, no de este bloque.
+- Si la conversación vuelve a escalar, la escalada reemplaza el resumen de la persona **sin** dejar nota (el sello sí lo dice).
+- Un sondeo del detalle que ya iba en camino puede mostrar el resumen viejo unos segundos después de tocar el botón.
+- Que el resumen de la IA sea **bueno** no lo mide ninguna prueba: se mide mirándolo en conversaciones reales.
+
+**VERIFICADO (01/12/2026):**
+  - `tests/test_resumen_a_pedido.py` (sin base): la función, la ruta y el compare-and-set real con la conversación escalando mientras el modelo escribe. Mutación «releer después del modelo»: muere;
+  - `tests/test_resumen_a_pedido_base.py` contra PostgreSQL real (pgvector 17, base armada por el ledger): 31/31. Mutación «el próximo paso se escribe aunque no haya escalado»: muere;
+  - frontend: 83/83 en los directorios tocados (la franja, el texto de quién y cuándo, el proxy);
+  - `test_nucleo_sin_tenants` y `test_timeouts_modelo`: en verde.
+
+**NO VERIFICADO:** tres mutaciones de la base (vigencia, nota con el mismo texto, el «solo si no cambió») y las diez del frontend: Docker se colgó a mitad de la tanda y el armado no terminó, así que no midieron nada — no cuentan como muertas. Tampoco: la franja en un navegador, que la migración esté aplicada en producción, y la calidad del resumen en conversaciones reales.
+
+### 8.54 DECISIÓN — El resumen dice qué poner, exacto, y la franja deja de listar lo que hizo la IA (01/12/2026)
+
+**El origen.** El mismo día del §8.53, con el resumen de un cambio de clave delante: *«en el resumen, qué hizo la IA no debe ir ahí porque ya se tiene ese registro en Proceso, y el resumen debe indicar qué poner: por ejemplo, si es cambio de contraseña, indicar cuál es el cambio para que no tenga que buscar entre el chat»*. El «Qué falta» decía «Aplicar el cambio de clave WiFi registrado»: quien lo aplica tenía que ir al chat a buscar la clave.
+
+**Qué se decidió.**
+
+1. **«Qué falta» lleva el valor nuevo exacto, entre comillas.** Por dos caminos:
+   - **Al escalar por un pedido tomado** (`escalar_al_completar`), el próximo paso empieza por el pedido que armó el **código** de la herramienta (`resumen_desde`), por ejemplo `Cambiar la clave a "MiCasa2026$"`. Ese texto ya existía y ya iba al ticket del proveedor; el evaluador lo parafraseaba y perdía el valor (`resumen.paso_con_el_pedido`). No es el relleno que prohíbe `tests/test_relevo_escalada.py` §3: es lo que hay que aplicar.
+   - **Con el botón**, el modelo copia el valor del chat. Como una letra cambiada es una clave que no anda, **el código comprueba cada valor entre comillas contra el chat**, y si no está tal cual lo reemplaza por «(ver el chat: no se pudo copiar exacto)». Un hueco que manda al chat es mejor que un valor que parece exacto y no lo es. El tope de caracteres no corta un valor por la mitad (`solo_valores_del_chat`, `_recortar`).
+2. **Se copia solo el valor nuevo.** La instrucción sigue prohibiendo documento, dirección y la clave actual.
+3. **La franja deja de listar «Qué hizo la IA».** Es la misma traza que muestra la pestaña Proceso, paso por paso; en la franja eran cinco renglones con nombres internos encima de lo que hay que hacer.
+
+**Y un error del §8.53 que se desplegó y se corrige acá.** La franja contaba la cita del primer mensaje como si fuera un resumen: una conversación sin resumen decía «Actualizar el resumen» y «Sin registro de cuándo se preparó». No fue un error de diseño: una rotura a propósito para probar las pruebas (la mutación F1) se aplicó sobre el worktree, Docker se colgó en el medio, la tarea se detuvo sin restaurar el archivo, y entró en el commit. La prueba que la detecta existía y estaba en verde porque corrió antes. Desde hoy las mutaciones se hacen sobre una copia, nunca sobre el árbol que se commitea.
+
+**Límites que quedan.**
+
+- Que el modelo no copie la clave **actual** depende de la instrucción. El código comprueba que el valor esté en el chat, no cuál de los dos es; la clave actual también está en el chat.
+- La clave nueva queda escrita en `escalada_siguiente_paso`, que leen la bandeja, el encabezado del caso y la app de técnicos. Es el destino correcto para quien la aplica, y el mismo texto ya iba al ticket del proveedor.
+- **Revisor de PII, 01/12/2026: sin bloqueantes.** El destino nuevo real es la **orden de trabajo y el teléfono del técnico**: `escalada_siguiente_paso` se congela en la orden (`campo/services/despacho.py`) y la app la guarda en su base local. Antes la clave llegaba ahí solo a veces; ahora llega siempre que un cambio de WiFi termina en una orden, **y sigue guardada después de aplicada**. Si eso no se acepta, el cambio es borrar `dexter.siguiente_paso` de la orden al cerrarla; es una decisión de producto, no de este bloque. La clave actual no puede llegar por el camino del código: el pedido se arma solo con los valores nuevos (`wifi.py::procesar`).
+- En la app del técnico, el filtro de documentos de `despacho.py` (`\b\d{4,12}\b`) puede mostrar como «(documento)» una clave con un tramo de 4 a 12 dígitos. La bandeja la muestra entera.
+- El pedido se antepone solo si es de un renglón y de hasta 150 caracteres: la validación de un comprobante de pago arma uno de varios renglones que ya va entero al resumen.
+
+**VERIFICADO (01/12/2026):**
+  - `tests/test_resumen_a_pedido.py`: 44/44, con el bloque 1b (valor copiado bien queda; con una letra cambiada, o con comillas “” y «», se reemplaza; el tope no deja media clave; el pedido al escalar va primero, no se repite, y uno de varios renglones no entra). Seis mutaciones, hechas sobre una COPIA del repo: las seis mueren;
+  - `test_relevo_escalada`, `test_escalada_forzada`, `test_nucleo_sin_tenants`, `test_timeouts_modelo`, `test_registro_sin_pii`: en verde;
+  - frontend: 60/60 en la franja y el proxy. La mutación F1 —la que se desplegó— aplicada sobre una copia de `src`: la detectan tres pruebas;
+  - `vite build` de producción: compila.
+
+**NO VERIFICADO:** que el modelo copie bien el valor en conversaciones reales (la comprobación en código solo garantiza que lo que queda está en el chat), y la franja en un navegador.
+
+### 8.55 DECISIÓN — Lo adicional de TV se calcula solo, el técnico lo confirma o lo corrige con su motivo, y va con su etiqueta (01/12/2026)
+
+**El origen.** El usuario: *«cómo se hace para que calcule automático los gastos adicionales como puntos de TV y metraje extra de cable coaxial»*. Hasta hoy la tarjeta de puntos de TV calculaba **material** (conectores, spliter, cable) y la plata la escribía el técnico a mano en un campo `dinero` de la plantilla. Decidió tres cosas: *«el sistema le muestra al técnico y él confirma si es correcto, y en caso de que no sea correcto se pide el correcto con su explicación»*; *«los adicionales se suman pero llevan su etiqueta diferente: valor instalación y adicional»*; y *«tiene que quedar configurable desde la plataforma»*.
+
+**Qué se decidió.**
+
+1. **La tarifa es de la empresa, por tipo de trabajo**, en el mismo editor de «Puntos de TV» de Plantillas (CLAUDE.md §3.3): etiqueta (de fábrica «Adicional»), puntos incluidos, precio por punto adicional, metros de cable incluidos y precio por metro adicional (`PuntosDeTv`, migración 0070). Con los dos precios en 0 no se cobra nada, y así nace todo tipo de trabajo existente. «20.000» se entiende como veinte mil.
+2. **La cuenta**: `max(0, puntos − incluidos) × precio por punto + max(0, metros de cable de la empresa − incluidos) × precio por metro`. La hace la app sin señal (`cobroDeTv`), y es la misma de `puntos_de_tv.calcular`: los dos lados se prueban con los mismos casos. El precio por metro exige el cable elegido, porque sin él la app no pregunta metros.
+3. **El técnico ve el desglose y confirma.** Si dice «No es correcto», escribe el valor que cobró y por qué. **El servidor exige esa regla**: un valor distinto del calculado sin una explicación de al menos 5 letras se rechaza (`validar_cobro`). En $0 no se pregunta nada.
+4. **Viaja en los datos de la orden con claves `_tv_*`**: puntos, metros, calculado, cobrado y explicación. No pueden chocar con un dato de la plantilla, porque esos ids empiezan siempre con una letra. Se guardan **juntas**, en una sola transacción local (`guardarCampos`), porque el servidor las exige en un solo envío.
+5. **En Dinero salen como un concepto aparte, con su etiqueta**, sumado al «Valor de la instalación». Si el técnico cambió lo calculado, debajo dice cuánto era y su motivo. Aparece también en una orden cuya plantilla no tiene ningún campo de dinero. La revisión del cierre lo suma con su etiqueta.
+6. **A WispHub sigue yendo solo el valor de la instalación.** Viaja al crear la instalación, al confirmar el contrato y antes de que se instalen los puntos, y el proveedor ignora el costo si se escribe después (medido con la OT-22, `test_contrato_del_proveedor::test_a6`). Mandarle la suma exigiría verificar en vivo otro camino de su API. Queda abierto como pregunta al usuario.
+
+**Revisor de PII, 01/12/2026: sin bloqueantes. Se corrigieron un IMPORTANTE y un MENOR.**
+- **IMPORTANTE:** la explicación llegaba al modelo por el cotejo del reporte contra el ticket (`cotejo_del_reporte.cotejar` manda todo `orden.datos`, y `nucleo/canales/cotejo.py` no la redacta). Ahora las `_tv_*` no entran al cotejo: no responden a «¿lo que hizo atiende al ticket?» y el material de TV ya va como consumo.
+- **MENOR:** la revisión del cierre copiaba la explicación a su texto, que se guarda en la foto de Cerradas, en un evento y en la terminal de `por_que_no_cerro`. Ahora dice «el técnico cambió lo calculado: el motivo está en Dinero».
+- **Queda abierto (previo a este bloque):** el cotejo manda sin redactar **todo** el texto libre de la plantilla («Qué encontró», etc.). Aplicar `redactar()` en `nucleo/canales/cotejo.py` lo cerraría para todos; toca `nucleo/` y es otro bloque.
+
+**VERIFICADO (01/12/2026):**
+  - backend contra PostgreSQL real: `test_cobro_de_tv` 33/33 (la tarifa y sus rechazos, la cuenta, la regla de la explicación por función y por HTTP, Dinero con dos etiquetas y la nota, la revisión del cierre, el cotejo sin `_tv_*`). Junto con `test_puntos_de_tv`, `test_dinero_de_los_tecnicos`, `test_revision_del_cierre` y las tres del cotejo: 136 en verde. `makemigrations --check`: sin cambios pendientes;
+  - siete mutaciones sobre COPIAS montadas encima del archivo, sin tocar el worktree, y las siete mueren: la regla de la explicación apagada (5 rojos), Dinero sin lo adicional (3), la vista sin separar el cobro (1), la tarifa sin punto de miles (3), el cotejo con las `_tv_*` (1); y en la app, saltar la confirmación y saltar la explicación;
+  - app: `puntos_de_tv_test.dart` 25/25 (la cuenta con los mismos casos que el servidor, confirmar, corregir con motivo, cambiar los puntos borra lo confirmado, $0 no pregunta, sin tarifa no pregunta);
+  - web: 33/33 (el ejemplo del editor da $62.500 igual que la app y el servidor, el formulario manda la tarifa, Dinero).
+
+**NO VERIFICADO:** la pantalla en un teléfono real y en un navegador, y la sincronización de las `_tv_*` contra el servidor real desde la app (la cola es la misma de todos los datos de la orden, probada con la fuente falsa).
+
+**Y LOS METROS, POR TRAMOS (01/12/2026, el mismo día, ya desplegado lo anterior).** Al ver la pantalla, el usuario preguntó por *«reglas de que después de tantos metros de cable coaxial se cobra tanto por metro adicional»*. Eso ya era la regla simple. Le ofrecí tramos y contestó: *«sí, agrégalo por tramos»*.
+- La tarifa de metros pasa a ser una lista `tramos_de_metros = [{desde, precio}]`, de hasta 5. Cada tramo rige **desde** su metro **hasta** donde empieza el siguiente, y antes del primero es lo incluido. Con «desde 30 a $1.500» y «desde 50 a $2.000», 60 m son 20 × 1.500 + 10 × 2.000 = **$50.000**. Un solo tramo es la regla simple.
+- La migración 0071 copia la regla simple de la 0070 como un tramo, para la que ya tuviera precio. Las dos columnas viejas se conservan y se escriben con el primer tramo, pero no se leen: borrarlas haría caer el código viejo durante el despliegue.
+- La app muestra una fila por tramo con metros cobrados («20 m de cable (desde 30 m)»). El editor tiene «+ Agregar tramo» y el ejemplo recorre todos los tramos.
+- **VERIFICADO:** las mismas cinco cuentas por tramos (60, 45, 50 y 30 m, y 3 puntos con 60 m) dan igual en el servidor (`test_b2`), la app y el editor web. Hay pruebas de tramos desordenados, repetidos, más de 5, sin cable, y de la migración. En total: servidor 104, app 31 y web 35 en verde, `makemigrations --check` limpio y `vite build` compila. Hice que cada tramo cobrara todos los metros sin su tope, sobre una copia, en el servidor y en la app: las pruebas lo detectan en los dos.
+
+### 8.56 DECISIÓN — El dinero de los técnicos se ve por día, y los días anteriores quedan en un registro (02/12/2026)
+
+**El origen.** Con el cobro de TV ya desplegado, el usuario: *«en la parte de dinero del técnico debe ser separado por día y debe quedar guardado el registro de días anteriores»*. La pantalla Dinero mostraba lo pendiente de cada técnico todo junto, y de lo ya recibido solo las últimas 20 entregas. Lo cobrado y lo entregado nunca se borraban, pero un día ya entregado dejaba de verse.
+
+**Qué se decidió.**
+
+1. **El día de un cobro es el día en que el técnico estuvo en la casa, en la zona de la EMPRESA** (`common.org_time.resolve_timezone_name`, la misma que decide el «hoy» del resto del sistema). Sale de cuándo terminó en campo y, si no consta, de cuándo se cerró, se empezó, estaba programada o se creó. **Nunca de `updated_at`**: cualquier edición posterior movería el cobro de día.
+2. **Lo que se debe va separado por día, el más viejo primero**, con la suma de cada día y un botón «Recibir este día» cuando hay más de uno. «Recibí todo» sigue. Recibir un día usa la misma ruta y la misma regla: se recibe la cifra que se ve, y si cambió no se recibe nada.
+3. **El registro por día** (`GET /api/campo/dinero/historial/`, solo gestión) muestra cada día y cada técnico, con lo cobrado, lo entregado y lo que falta, **también los días ya entregados enteros**. Sin fechas son los últimos 30 días; se elige un rango de hasta 92. Sin ese tope, «desde 2020» recorrería todas las órdenes con dinero en cada carga.
+4. **No se guarda nada nuevo, y es a propósito.** Lo cobrado ya vive en cada orden, y cada entrega es una fila que no se edita ni se borra (`EntregaDeDinero`). Un resumen guardado aparte podría quedar distinto de esas dos cosas; calculado, no puede. Si el técnico corrige una cifra después, el día lo muestra: cobrado nuevo contra entregado viejo.
+
+**VERIFICADO (02/12/2026):**
+- backend contra PostgreSQL real: `test_dinero_por_dia` (el día de la empresa contra UTC con la misma orden; de dónde sale el día y que una edición no lo mueve; separado por día con su suma; recibir un día deja los otros; un día entregado sigue en el registro; el rango, sus topes y por HTTP solo gestión). Junto con `test_dinero_de_los_tecnicos` y `test_cobro_de_tv`: 78 en verde;
+- web: la carga pide el registro con el rango de la dirección, y si el registro falla lo dice sin tapar lo que se debe; el nombre del día no se corre por la zona del navegador.
+
+**NO VERIFICADO:** la pantalla en un navegador.
+
+### 8.57 DECISIÓN — El censo de una caja llena: el código dice qué puerto es de un cliente cancelado (02/12/2026)
+
+**El origen.** El usuario: *«en el proceso de instalación, en algunos casos se realiza un censo en caso de que la caja a la que se conectará el cliente esté llena; toca validar los precintos de esa caja y confirmar que entre esos precintos haya un usuario cancelado, y ocupar ese puerto para la instalación»*. En WispHub, «Usuario Antena» (`usuario_cpe`) es el precinto y «Password Antena» (`password_cpe`) es la caja. Aprobó las cuatro recomendaciones: solo «Cancelado» libera y es configurable; Dexter no escribe en la ficha del cancelado; un precinto sin cliente no libera; sin señal se anota y se consulta al volver.
+
+**Medido antes de construir (02/12/2026, solo lecturas sobre los 7.750 clientes, `verificador-de-api`; detalle en la skill de WispHub).**
+- `usuario_cpe` **filtra de verdad y compara exacto**: un valor imposible da 0, «94» no trae «9429». No hay ningún filtro por caja.
+- El listado **no devuelve** `usuario_cpe`, pero sí `estado` y `password_cpe`.
+- El 21 % de los clientes no tiene precinto, y entre los cancelados el **54 %**: muchos cancelados no van a aparecer, y esos puertos los decide la oficina.
+- El **44 %** no tiene la caja cargada.
+- **194 precintos** están repetidos, 59 de ellos entre clientes que no están cancelados.
+- 249 precintos empiezan con cero: «0123» y «123» son distintos.
+
+**Qué se decidió.**
+1. **La regla vive en el código del motor** (`nucleo/seguimiento/censo_de_caja.py`), no en el modelo. Por cada precinto:
+   - sin cliente → revisar;
+   - todos sus clientes en un estado que libera → libre, salvo que alguno tenga **otra caja cargada** → revisar;
+   - ninguno → ocupado;
+   - unos sí y otros no → revisar;
+   - una respuesta que no es la de un precinto (más filas o un `count` distinto) → no se pudo.
+
+   **Una caja vacía no contradice**, por el 44 % medido: el precinto físico en esa caja ya es la prueba. «CAJA NO MARCADA» cuenta como vacía.
+2. **Configurable por empresa, sin valor por defecto**: `censo_de_caja.estados_que_liberan` y `cajas_sin_dato`. Si la lista está vacía, ningún puerto se libera. Se editan en Supervisor NOC → Censos de caja, a través de Django, que deduce la empresa del usuario (sin sumar una aparición más a la deuda D5). La herramienta `buscar_cliente_por_precinto` se encuentra por su marca, es de solo lectura y el esquema le prohíbe ser invocable por un servicio o estar en el catálogo del modelo, como la de IP.
+3. **El teléfono ve el veredicto y un motivo de texto fijo**; nunca el cliente. De la ficha, el motor saca solo el id y el estado, y la caja ni eso: solo si coincidió, porque en otro proveedor ese campo puede ser una contraseña.
+4. **El técnico usa UN puerto libre por orden**. Esa línea queda «por limpiar» y se avisa a gestión. **La ficha del cancelado la limpia una persona a mano**: escribir en la ficha de otro cliente la reemplaza entera en WispHub. Lo por limpiar se busca en todos los censos, no solo en los últimos.
+5. **La empresa decide en qué paso aparece**: es un botón de paso más de la plantilla (`censo`), como `onu` e `ip`.
+
+**Límites que quedan.**
+- Sin señal no hay veredicto. Lo anotado sigue en pantalla mientras esté abierta: **si se cierra la app sin señal, se pierde** (no se guarda en la cola local).
+- No se comprueba en SmartOLT si la ONU del cancelado sigue en línea. Es una mejora propuesta y no está construida.
+- No se guarda foto de la caja.
+
+**Auditorías del 02/12/2026, antes de integrar.**
+- **`auditor-de-frontera`: sin bloqueantes. Se corrigieron sus cuatro hallazgos IMPORTANTES:**
+  - **Un estado que se normaliza a vacío** («-», «?», un texto sin letras latinas) **liberaba toda fila sin estado** (medido con una sonda). Ahora el esquema los rechaza, y la regla nunca libera un estado vacío aunque se cuele.
+  - **Dos técnicos de la misma orden podían ocupar dos puertos a la vez.** Ahora la orden se bloquea antes de comprobar.
+  - **Se aceptaba el «libre» de un censo viejo.** Ahora solo vale el último censo listo de la orden, y de menos de 4 horas.
+  - **La configuración la escribían supervisor y operaciones, y sin autor.** Ahora la escribe **solo ADMIN**, como el otro lugar de Django que escribe la config (`solicitudes/gestion.py`), y la versión lleva quién la cambió.
+- **También se cerró:**
+  - con una configuración degradada (el motor sin base cae al YAML de la imagen), el censo no corre: el YAML trae `[Cancelado]` y lo reencendería;
+  - un campo de caja que **falta** en la fila ya no cuenta como caja vacía: da `no_se_pudo`;
+  - la herramienta tiene que ser GET;
+  - hay pruebas de una línea real de otra orden y de un rol del modelo que la pida.
+- **`revisor-de-pii`: sin bloqueantes ni importantes.**
+  - Del cliente solo salen el id y el estado, y solo hacia la oficina; al teléfono, el veredicto y un texto fijo.
+  - Los logs nuevos registran el tipo, sin valores.
+  - **MENOR, documentado y no cerrado:** comparar la caja deja salir un dato (si coincidió). En otro proveedor ese campo puede ser una contraseña: ahí `campo_caja` va vacío (comentario en el esquema).
+  - **MENOR, anotados:** un técnico de una orden puede preguntar por cualquier precinto (queda el rastro); y el anonimizador de copias locales no toca `campo_linea_de_censo`.
+
+**VERIFICADO (02/12/2026):**
+- **motor:** `tests/test_censo_de_caja.py` en verde, sin red. Cubre:
+  - los cinco veredictos;
+  - la caja normalizada pero completa;
+  - el cero adelante;
+  - el filtro ignorado y el proveedor caído;
+  - que no salen cédula, nombre, contraseña ni caja;
+  - que falla cerrado sin estados ni herramienta;
+  - el esquema contra invocable, escritura, POST y un rol del modelo;
+  - un estado vacío que no libera y la caja ausente.
+
+  Junto con `test_nucleo_sin_tenants`, `test_editor_config` y `test_registro_sin_pii`, en verde.
+- **backend contra PostgreSQL real:** `campo/tests/test_censo_de_caja.py` 23/23, junto con puntos de TV y las ocho suites de plantillas: 182 en verde. `makemigrations --check` sin cambios pendientes.
+- **mutaciones sobre copias, las ocho mueren:**
+  - mezcla activo + cancelado que sale libre;
+  - sin comparar la caja;
+  - un veredicto desconocido aceptado;
+  - usar un puerto que no es libre;
+  - aceptar un censo que no es el último;
+  - quitar «solo ADMIN»;
+  - más las dos del motor ya contadas.
+- **web:** `censos/page-server.test.js` y el menú, 20/20.
+- **app:** `censo_de_caja_test.dart` 5/5. Cubre: anotar, consultar y mostrar; usar un puerto y no ofrecer otro; sin señal no se borra lo anotado; sin caja o sin precinto no consulta; apagado contra «no se pudo saber».
+
+**NO VERIFICADO:**
+- la cadena completa contra WispHub de verdad: el filtro está medido, pero un censo de punta a punta no se corrió;
+- la pantalla en un teléfono y en un navegador;
+
+**EN PRODUCCIÓN (02/12/2026):** deploy `6d5b20a7` a las 13:35 de Bogotá, verificado en los archivos publicados. La configuración se cargó después con `cli/activar_censo_de_caja.py rapilink --aplicar`, que la deja en la **versión 361**: agrega solo la herramienta y la sección, por `editor._editar`, y antes hace un simulacro. `diferencias_config.py` ya no muestra ninguna de las dos. El primer intento lo frenó la guarda de alineación: otra sesión había subido 3 commits después del deploy. Se trajeron (eran de inventario y de la fuente de íconos, sin tocar el motor ni la configuración) y recién ahí se aplicó. La app que trae el censo es la **1.0.37**.
+
+**Y un error que se desplegó y se corrige acá (02/12/2026).** Al marcar «Censo de caja llena» en la plantilla, guardar dio «El paso 'paso_1' tiene botones que la aplicacion no conoce». La causa: `campo/services/validador.py` tenía **su propia copia** de la lista de botones, escrita a mano. Se agregó `censo` a `plantillas.BOTONES_DE_PASO` y no a esa copia. Las pruebas del censo nunca guardaban una plantilla con el botón, así que no lo vieron. Ahora el validador importa la lista, y `test_plantillas_editables::test_z3b` pasa cada botón que ofrece el editor por las dos puertas. Con el validador viejo, esa prueba falla justo en `censo`.
+
+### 8.58 DECISIÓN — Un botón de un paso puede salir «solo si» el técnico eligió una respuesta (02/12/2026)
+
+**El error que lo originó.** El usuario probó el censo de caja llena (§8.57) en una instalación y no le apareció: el botón estaba marcado en otro paso. Y aclaró cómo lo quería: «debería salir apenas se presiona no en hay puerto disponible en la caja». Hasta acá un botón salía SIEMPRE en su paso, sin depender de ninguna respuesta.
+
+**Qué se decidió.**
+- En el editor de Plantillas, cada botón marcado en un paso tiene un «Mostrar solo si…»: se elige una pregunta de opciones y una de sus respuestas (por ejemplo «¿Hay puerto disponible en la caja?» = «No»). Sin elegir nada, sale siempre, como antes.
+- Es configuración de cada empresa en SU plantilla (CLAUDE.md §3.3): sirve para cualquier botón (`contrato`, `reportar`, `ip`, `onu`, `censo`), no solo para el censo.
+- **Es solo presentación.** Esconde la tarjeta en la app; el servidor no la usa para autorizar nada. El censo valida lo suyo por su cuenta (§8.57).
+
+**Cómo vive.**
+- Definición del editor: `condiciones_de_botones: {"<paso>": {"<botón>": {"campo": "<título del dato>", "valor": "<opción>"}}}`. Por título, que es lo que ve quien edita.
+- Esquema publicado: `pasos[i].botones_si = {"<botón>": {"campo": "<id del dato>", "valor": "<opción exacta>"}}`. Por id, que es como la app guarda las respuestas y lo que sobrevive a un cambio de nombre. `leer_definicion` lo devuelve por título, así abrir y guardar no lo borra.
+- Se RECHAZA, en `componer` y otra vez en `validador.py` (las dos puertas dicen lo mismo): un botón que no está marcado en ese paso, un dato que no existe, un dato que no es de opciones, una respuesta que el dato no ofrece y dos datos con el mismo nombre. Cualquiera de esas escondería el botón para siempre, y quien edita creería que aparece «cuando dicen No».
+- En la app, una condición que no se entiende esconde el botón; nunca lo deja a la vista siempre.
+
+**VERIFICADO (02/12/2026):**
+- **backend contra PostgreSQL real:** las suites de plantillas, validador y esquema, 229 en verde (`test_plantillas_editables` z5 a z7 son las nuevas).
+- **web:** `plantillas/condiciones.test.js` y las otras dos suites del editor, 27/27.
+- **app:** `instalacion_en_la_ejecucion_test.dart` y `censo_de_caja_test.dart`, 20/20: el botón aparece al tocar «No» y se va al tocar «Sí».
+- **mutaciones sobre copias:** mueren tres de cuatro (la app que ignora la condición; `componer` y el validador que aceptan una respuesta inexistente). **Sobrevive una:** quitar el `setState` nuevo de `_onFieldChanged`. Ese `setState` solo adelanta el redibujo a antes de escribir en SQLite, porque `_triggerSavedBanner` ya redibuja la pantalla. La prueba no distingue ese orden.
+
+**NO VERIFICADO:** la pantalla en un teléfono y el editor en un navegador. La app que lo trae es la **1.0.38**.
+
+### 8.59 DECISIÓN — Una plantilla armada a mano se puede editar si guardarla no le cambia nada (03/12/2026)
+
+**El error que lo originó.** El usuario quiso ponerle el «Mostrar solo si…» (§8.58) a su plantilla de instalación. No pudo: era la única que Despacho elige para «Instalacion Nueva» y figuraba como **«Armada a mano: no se edita acá»**. El único motivo era «el reporte de bloqueo pide datos propios». Esos datos los había puesto `motivos_del_bloqueo`: «Por qué no se puede seguir», en botones.
+
+Probó primero en otra plantilla que sí se edita. Esa no tiene asuntos, así que no la usa ninguna orden automática. Ahí aparece el costo real de trabar: quien edita termina editando la plantilla equivocada.
+
+**Qué se decidió.**
+- **Los datos propios de un reporte ya no traban el editor.**
+  - El editor no los edita: los muestra («Pide: …. Se conserva al guardar») y los conserva.
+  - Los copia el **servidor**, de la versión vigente a la nueva (`_conservar_datos_de_reportes`, dentro de `publicar`). Si el navegador los manda, se ignoran. Así ningún camino nuevo puede escribir el formulario de un reporte: hasta hoy solo lo cambiaba un comando.
+- **El control que no depende de haber previsto el caso.** `leer_definicion` ahora rearma la plantilla con el editor y la compara con la publicada. Si abrirla y guardarla sin tocar nada cambiaría algo, la plantilla no se ofrece para editar, y el motivo dice dónde está la diferencia. Ejemplos: «pasos › «Puerto y acceso» › descripcion (se perdería)», o un paso sin datos que desaparecería. Antes, lo que nadie había anotado como motivo se perdía al publicar sin ningún aviso: era D7 (CLAUDE.md §13) en las plantillas.
+- **Se compara como lo leen la app y el validador**, sin lo que da igual:
+  - el id de un paso;
+  - `obligatorio` repetido en `reglas.required`;
+  - `opciones` repetidas en `reglas.options` (las deja `permitir_otro`);
+  - una foto sin `tipo`;
+  - las fotos de un reporte sin declarar.
+
+  Por eso abrir y guardar una plantilla armada a mano tampoco saca una versión nueva si no se tocó nada.
+
+**VERIFICADO (03/12/2026), backend contra PostgreSQL real:**
+- `test_plantillas_editables` r1 a r6:
+  - el bloqueo de `motivos_del_bloqueo` se conserva tal cual al poner el censo «solo si»;
+  - guardar sin tocar no crea versión;
+  - el navegador no puede inyectar datos de un reporte;
+  - tres pérdidas que nadie previó traban y se nombran;
+  - las 7 plantillas del catálogo pasan su propio control, también con el bloqueo encima.
+- `test_fotos_en_los_reportes::test_d2` se cambió: afirmaba la regla vieja.
+
+**NO VERIFICADO:** que la plantilla real de Rapilink pase el control. Su esquema vive solo en producción. Si no lo pasa, «Ver» muestra la diferencia exacta, en vez del motivo de antes.
+
+### 8.60 DECISIÓN — Una caja sin marca se censa con una casilla, y el «otra caja» sigue yendo a la oficina (03/12/2026)
+
+**El error que lo originó.** El usuario probó el censo en una caja sin marca. Tuvo que escribir «sin marca» en un campo obligatorio, y un precinto de cliente cancelado salió «registrado en otra caja: lo revisa la oficina». Lo leyó como una falla: «si pongo sin marca puede buscar por caja sin marca y fallar».
+
+**Qué se decidió.** La decisión la tomó el usuario (03/12/2026), entre dos opciones:
+- **Elegida:** con la caja sin marca, si la ficha del cancelado dice otra caja, **lo revisa la oficina**.
+- **Descartada:** que saliera libre. Sin marca, nada confirma que ese puerto sea de esta caja. Y un precinto mal leído (7004 por 7064) liberaría el puerto de un cliente activo.
+
+Si la ficha no tiene caja, o dice que no la sabe (`cajas_sin_dato`), el precinto sale libre como siempre.
+
+**Cómo vive.**
+- **El motor no cambia:** ya hacía exactamente eso.
+- **La app (1.0.39)** suma la casilla «La caja no tiene marca». Con la casilla marcada, el campo Caja se apaga y viaja «Sin marca» (`cajaSinMarca`).
+- **El servidor** reconoce ese texto (`CAJA_SIN_MARCA`, también escrito a mano, como en la 1.0.38). Al técnico le explica por qué el precinto va a la oficina: «La caja no tiene marca y ese cliente cancelado figura en una caja: lo revisa la oficina».
+
+**VERIFICADO (03/12/2026):**
+- `test_censo_de_caja` F1–F2 contra PostgreSQL real: 26/26, y mueren las 2 mutaciones del motivo.
+- `censo_de_caja_test.dart`: la casilla apaga la caja, y lo escrito antes de marcarla no viaja.
+
+**NO VERIFICADO:** la casilla en el teléfono.
+
+### 8.61 DECISIÓN — «Usar este puerto» contesta que ya hay puerto (03/12/2026)
+
+**El pedido.** El usuario: «al momento de presionar usar puerto debería cambiar automático el hay puerto no a sí».
+
+**Qué se decidió.**
+- El censo sale por la condición de su botón (§8.58), por ejemplo «¿Hay puerto disponible?» = «No». Cuando el servidor **confirma** «Usar este puerto», la app contesta esa misma pregunta con la **otra** opción. Si falla, no toca nada.
+- Funciona solo si la pregunta tiene **exactamente dos** opciones. Con tres o más no hay una «otra» que se pueda elegir sin adivinar, y no se toca nada. No hace falta configuración: la pregunta es la que la empresa eligió como condición del botón.
+- La respuesta se guarda como cualquier otra (SQLite primero, después la cola). Con «Sí», la tarjeta del censo deja de mostrarse en el paso. El censo y el puerto usado siguen registrados del lado del servidor.
+
+**VERIFICADO (03/12/2026), app 1.0.40:**
+- `respuestaAlConseguirPuerto`, 5 casos.
+- En la pantalla de la orden: tocar «No», abrir el censo y usar el puerto guarda `puerto = Sí`, y la tarjeta se va.
+- Si «Usar» falla, el formulario no se entera.
+- Mueren las 2 mutaciones: el cableado en la pantalla y la guarda del error.
+- La prueba de la pantalla encontró un fallo que la unitaria no veía: `firstWhere(orElse: () => null)` revienta con una lista tipada.
+
+**NO VERIFICADO:** en el teléfono.
+
+### 8.62 DECISIÓN — El censo suma el PON de la caja y la dirección como evidencia, sin cambiar ningún veredicto (03/12/2026)
+
+**El pedido.** El usuario: «que la IA compare si las direcciones tienen alguna similitud, y […] que consulte los clientes activos y suspendidos, los busque en SmartOLT encontrando similitud en el tablero y puerto, que también sirve para validar en caso de no encontrar precinto y se quieran registrar». Para un precinto que no aparece: «que la oficina lo registre en la ficha del cliente».
+
+**Qué se decidió.** Diseño y plan en `SPEC/objetivos/censo-con-smartolt.md` y `.plan.md`, aprobados por el usuario. Enfoque A: evidencia dentro de la misma consulta y sin lista de candidatos.
+
+Decisiones del usuario:
+- Las direcciones se comparan **entre los clientes de la caja**.
+- SmartOLT se consulta **solo para activos y suspendidos**, porque un cancelado ya no tiene ONU.
+- **Ningún veredicto cambia.**
+
+**Cómo vive.**
+- **PON de la caja.** El motor (`nucleo/seguimiento/censo_de_caja.py`) lee en SmartOLT la ONU de cada activo o suspendido. Usa una herramienta propia, `leer_pon_de_onu`, que se encuentra por marca, no es de ningún agente y tiene el reintento hexadecimal.
+  - El PON de la caja es el de la **mayoría estricta**, con al menos 2 clientes.
+  - Cada precinto queda `coincide`, `otro_pon` o `sin_dato`.
+  - Un dato que falta nunca se lee como sospechoso.
+  - Como mucho **24 consultas** por censo.
+- **Dirección.** La compara el código (`nucleo/seguimiento/direcciones.py`): normalización de abreviaturas y Jaccard.
+  - Entran todos los clientes, cancelados incluidos.
+  - El **aviso sale apagado**, porque `umbral_de_direccion` no tiene valor por defecto. La similitud se guarda igual, y `medir_direcciones_del_censo` muestra su reparto para elegir el umbral.
+- **Lo que ven.**
+  - El técnico ve el PON de la caja y un aviso por precinto.
+  - La oficina ve además, en un precinto sin cliente, «Búscalo en OLT… · tarjeta… · puerto…».
+  - La configuración (estados con ONU y umbral) se edita en la pantalla de censos.
+- **Privacidad.** Ninguna dirección, nombre ni serial sale del motor: ni en la respuesta, ni en el log, ni en la base.
+
+**VERIFICADO (03/12/2026):**
+- Pruebas:
+  - motor: `test_censo_de_caja` (secciones 10 a 12) y `test_direcciones`;
+  - backend contra PostgreSQL real: 120 en verde;
+  - app 1.0.41 y vitest de censos, 8/8.
+- Mutaciones sobre copias, mueren las 4:
+  - que la señal cambie un veredicto;
+  - quitar el tope;
+  - leer «sin dato» como «otro PON»;
+  - marcar con el umbral apagado.
+- `revisor-de-pii`: sin fugas. Sus dos defensas se agregaron:
+  - la herramienta no se ofrece en `/agentes`;
+  - una guarda del log que muere si se loguea el serial.
+- `verificador-de-api`, en vivo con la ONU de prueba: `olt_id`, `olt_name`, `board` y `port` existen y llegan como texto. La tarjeta puede ser «0»: se corrigió el caso en que llega como número. `odb_name` existe pero puede venir vacío.
+
+**Lo que cambió la auditoría independiente.** Todas las pruebas falseaban el ejecutor entero, así que no veían ni el tiempo, ni el reintento, ni los precintos con varias filas. Arreglos, cada uno con una prueba que se probó revirtiendo el arreglo en una copia:
+- **SmartOLT colgado** podía hacer salir el censo entero como «no se pudo»: 24 consultas de 15 s contra 150 s de espera. Ahora hay un **presupuesto de 40 s**, 5 s por petición y corte después de 3 fallos seguidos.
+- **El tope cuenta peticiones, no llamadas.** Con el reintento hexadecimal, una llamada son dos.
+- **La mayoría cuenta precintos, no ONUs.** Un precinto mal leído con 4 clientes de otra caja imponía su PON y marcaba a los buenos.
+- **Las filas de un mismo precinto no comparan su dirección entre sí.** Un cliente recontratado en la misma casa se parecía a sí mismo, con 1,0, y ensuciaba la medición del umbral.
+- **«Búscalo en…» se arma desde el dato.** Antes se armaba cortando texto, y perdía tarjeta y puerto si el nombre de la OLT tenía paréntesis.
+
+**NO VERIFICADO:**
+- Que la fila de WispHub `?usuario_cpe=` traiga `sn_onu` y `direccion`. No hubo clave de WispHub en el entorno de prueba: 403. `sn_onu` tiene antecedente medido en el listado; `direccion` no. Si no vinieran, las dos señales salen `sin_dato` y los veredictos no cambian.
+- La pantalla en el teléfono y en el navegador.
+- Que la config de producción tenga la herramienta y los campos nuevos: **no se aplica sola** (CLAUDE.md §8).
+
+**Después, en producción (03/12/2026, por la tarde).** Lo que quedaba pendiente arriba ya se midió:
+- **La config está cargada.** Entró con `cli/activar_pon_del_censo.py --aplicar` (v388). `diferencias_config` ya no la marca. El humo dio 9/10 dos veces; el que cae es el fallo ya conocido del 19/10, el del prospecto al que se le verifica identidad, que no toca este catálogo.
+- **WispHub trae `sn_onu` y `direccion`, comprobado por el efecto.**
+  - Un censo real de 8 precintos en una caja sin marca dio el PON de la caja: «OLT-RAPILINKSAS_X7 · tarjeta 1 · puerto 11 (CTO 46)». El precinto puesto a propósito de otro puerto salió `otro_pon`, y el cancelado fue a la oficina.
+  - `medir_direcciones_del_censo` contó 8 líneas con dirección, y ninguna de ellas usada. Hay **muy pocas para elegir un umbral**: sigue apagado.
+- **Un hueco que solo se vio en la pantalla real.** La lectura de la configuración (`$lib/server/v2/censos.js`) copiaba solo 4 campos. Con todo cargado, la pantalla mostraba vacío «Estados con ONU», y **«Guardar» mandaba ese vacío y apagaba el PON**. Las pruebas probaban el guardado y no la lectura. Se arregló en `39c98034` con una prueba de lectura.
+- **Pedidos del usuario frente a esa pantalla:**
+  - **En cuál puerto figura.** «Otro puerto» no decía cuál. El motor manda `pon_donde_figura`: el primer PON del precinto que no es el de la caja, que es topología, igual que el de la caja. La base lo guarda (`LineaDeCenso.pon_donde_figura`), y la oficina lee «Figura en OLT… · tarjeta… · puerto… (caja)». El técnico no lo ve: su aviso ya le dice que revise la lectura.
+  - **Los censos de una orden van juntos.** Seis «Consultar» de la OT-575 eran seis filas iguales. Ahora va arriba el último y, adentro, los anteriores. Se guardan enteros, porque una ficha por limpiar puede venir de uno de ellos. Cada censo sigue siendo un registro aparte, y es a propósito: «Usar este puerto» apunta a la línea de UN censo.
+  - **La columna «Cliente».** El usuario pidió «otra columna que aparezca el nombre del cliente». **Esto cambió a propósito una regla escrita en una prueba**: el nombre no salía del motor. Ahora sale, pero solo en `nombres` y solo si la empresa declara `campo_nombre`. Va hacia la plataforma y de ahí a la pantalla de la oficina, que pide rol de gestión. Nunca al teléfono, al log ni al modelo.
+    - El `revisor-de-pii` no encontró fugas. Marcó dos cosas, y las dos se arreglaron:
+      - `anonimizar_campo` no borraba esos nombres de una copia local;
+      - `campo_nombre` mal puesto mostraría una credencial. Ahora el esquema rechaza nombres de campo de clave, documento o token, y un valor que no es texto sale vacío.
+    - **El token del motor está activo en producción** (medido el 03/12/2026, porque ahora `/interno/*` devuelve nombres):
+      - **Por fuera:** `motor.dexteragente.com` publica solo `/canales/whatsapp`. Esa ruta contesta 403 sin `verify_token`, y `/interno/censo/configuracion` da el 404 de Traefik.
+      - **Por dentro:** en el contenedor del motor, `MOTOR_SERVICE_TOKEN` está PUESTA, y un pedido sin `X-Servicio-Token` a `/interno/censo/configuracion` da **401**.
+      - No se probó un recorrido de ruta (`..%2F`) contra el dominio público: el entorno de la sesión lo bloqueó. Aunque pasara, chocaría con el 401.
+
+### 8.63 DECISIÓN — La foto coteja lo escrito: cédula, recibo y precinto, leídos en el teléfono (04/12/2026)
+
+**El pedido.** El usuario: «cómo hacemos para que al momento de montar la foto corrija o rectifique que estén bien escritos los datos» … «y igual con el precinto» … «me refiero a cédula, recibo público y precinto». El serial de la ONU queda fuera: ya se lee con el lector de códigos, y el usuario dijo que para eso «está bien».
+
+**Qué se decidió.** El diseño y el plan están en `SPEC/objetivos/cotejo-foto-datos.md` y `.plan.md`, aprobados por el usuario.
+
+Decisiones del usuario:
+- **Enfoque A:** el texto se lee **en el teléfono**, sin red y sin mandar la imagen a nadie.
+- **Con el recibo se coteja la dirección.**
+- **A nombre de otra persona**, la cédula fotografiada es la del titular nuevo.
+
+**Cómo vive.**
+- **La plantilla.** Cada foto puede llevar `cotejar` (`documento` | `direccion` | `precinto`). La valida `campo/plantillas.py`, como `solo_en_la_plataforma`, y no se reconoce por el título. Reglas:
+  - `direccion` y `precinto` van una sola vez;
+  - `precinto` exige un dato `precinto_del_cliente`.
+  - Se edita en Plantillas con el selector «Comparar con».
+- **La lectura.** `google_mlkit_text_recognition` 1.0.3, con el modelo latino **incluido** en la app (`com.google.mlkit:text-recognition`): lee sin señal.
+  - El texto leído vive solo en memoria. No va a la base local, ni a la sincronización, ni a ningún log.
+  - Una foto sin la marca no se lee.
+- **La comparación.** Es código, no modelo (`lib/core/cotejo/cotejo_de_foto.dart`):
+  - **Números:** se juntan los dígitos que la foto trae partidos («1.098.765.432»). La foto propone un número solo si hay **una** candidata a ≤2 dígitos en el documento, o a ≤1 en el precinto, donde el cero de adelante cuenta.
+  - **Nombre:** se busca palabra por palabra, sin tildes ni eñes.
+  - **Dirección:** se usan las abreviaturas de `nucleo/seguimiento/direcciones.py`, y al menos la mitad de las palabras tiene que estar en el recibo.
+  - Ante la duda se responde «no se pudo leer», nunca un aviso dudoso.
+- **Lo que ve el técnico.** Debajo del documento, del nombre y de la dirección en el contrato, y debajo del precinto en el formulario:
+  - «La cédula dice …», con [Usar el de la foto] y [Dejar el mío];
+  - «Coincide con …»;
+  - o, en gris, «No se pudo leer la foto: revísalo a mano».
+  - Si el documento lo corrigió la foto, en lugar de empujar a «A nombre de otra persona» dice «Corregido con la foto de la cédula».
+  - **Nunca corrige solo y nunca frena la confirmación ni el cierre.**
+- **No se coteja:** NIT, pasaporte, un número con letras, ni una foto que no esté en este teléfono.
+
+**VERIFICADO (04/12/2026):**
+- Backend: la marca se escribe, se lee y sobrevive a guardar sin tocar. 118 pruebas de plantillas en verde.
+- El esquema viaja entero al teléfono (`serializers.get_schema`).
+- Editor: compila sin avisos; vitest de plantillas 27/27.
+- App: 12 pruebas de comparación, 5 de lectura (con un lector falso), 9 del contrato y 5 del precinto, todas vistas fallar primero.
+- Suite completa de la app: 3 rojos e2e intermitentes, que no causó este cambio:
+  - `e2e_003` pasa solo;
+  - `e2e_002` falla 1 de 3 veces **igual** sin este cambio (medido 3+3 sobre la base).
+- Un aviso vacío rompía «A NOMBRE DE OTRA PERSONA», porque `DexterBloque` separa cada hijo. Se corrigió con elementos opcionales.
+- La primera compilación de release falló en R8 (`Missing class …chinese/japanese/korean/devanagari`): el plugin los declara `compileOnly`. Se arregló con `android/app/proguard-rules.pro`.
+- **APK 1.0.42: 109,9 MB, contra 78,8 MB de la 1.0.41 (+31 MB).** Es el modelo latino incluido, con su librería nativa por cada arquitectura.
+
+**NO VERIFICADO:**
+- La lectura **en un teléfono real**, con una cédula, un recibo y un precinto de verdad: cuántas fotos no se leen y cuántos avisos son falsos. Las constantes (≤2 dígitos, ≤1, la mitad de la dirección) se afinan con ese uso.
+- Que la plantilla de producción tenga las marcas: no se ponen solas. Las marca una persona en Plantillas, y las órdenes abiertas toman la versión nueva con `repuntar_plantilla`.
+
+**Lo que cambiaron las dos revisiones finales (04/12/2026).**
+- La de la 1.0.42 encontró, todo medido:
+  - que la foto proponía pedazos del número («1098765» de «1.098.765.432»);
+  - que una I u O mal leída hacía proponer quitar un dígito bueno;
+  - que la dirección coincidía con casi cualquier recibo.
+  Se arregló en `995db135`:
+  - un número con puntos de miles es uno solo;
+  - una I o una O pegadas a dígitos son 1 y 0;
+  - la dirección se busca en una línea del recibo, con la vía y su número seguidos, y el umbral sube a 0,75;
+  - mientras se escribe, el estado es `incompleto` y no se avisa.
+- La de la 1.0.43 encontró, también medido:
+  - que la «o» de «No.0514» se leía como cero y proponía «00514»;
+  - que `incompleto` callaba para siempre al número que termina con un dígito de menos;
+  - y falsos avisos de dirección: «Calle 45 B» contra «CL 45B», «Diagonal» contra «DIAG».
+  Se arregló en `4c36a399`:
+  - solo una O o I **suelta** cuenta como dígito;
+  - `incompleto` aplica si faltan 2 o más caracteres, así que el aviso sale un carácter antes de terminar;
+  - letra y número pegados se separan;
+  - se suman «diag» y «transv».
+
+### 8.64 DECISIÓN — Las verificaciones de la plantilla se ven como el técnico las usa (04/12/2026)
+
+**El pedido.** El usuario, con la orden de instalación en el teléfono:
+- «lo de probar conexión quitarlo»;
+- «el equipo configurado que sea un checklist que tenga 1. wan configurada 2. wifi configurado 3. acceso remoto activo 4. clave de acceso cambiada, y que al final de marcar el checklist se auto presione listo o hecho»;
+- «un solo botón de informado, quitar el no aplica»;
+- «en contrato quitar el no aplica y el hecho se marque automático al llenar el contrato»;
+- y que «Falta» diga cuál dato falta, con la ayuda y los botones más claros.
+
+**Qué se decidió.** El diseño y el plan están en `SPEC/objetivos/pasos-de-instalacion-mas-claros.md` y `.plan.md`, aprobados. Todo es configuración de la plantilla (CLAUDE.md §3.3).
+
+**Cómo vive.**
+- **Una verificación puede declarar:**
+  - `sin_no_aplica`;
+  - `texto_del_boton`: la pantalla muestra «Informado», pero el valor guardado sigue siendo «Hecho»;
+  - `lista`: de 2 a 8 sub-ítems. Al marcarlos todos queda «Hecho», y una vez hecha queda fija;
+  - `se_marca_con: contrato`: sin botones. La ejecución la pone en «Hecho» si la orden tiene contrato no anulado, al abrir la orden y al volver del contrato.
+- **«Comprobar conexión»** es un bloque por paso (`conexion`). Si la plantilla reparte bloques por paso y no le asigna uno, no sale.
+- **«Falta: …»** nombra cada dato y cada foto. Si son más de 3: «y N más».
+- **La ayuda de cada dato** va debajo de su título.
+- **Botones:** el no elegido lleva borde; el elegido va lleno y con ✓.
+
+**Decisiones de la implementación.**
+- **Una lista ya «Hecho» no se desmarca.** El validador del servidor rechaza un valor vacío en una verificación obligatoria, y una verificación nunca se pudo des-hacer.
+- **Lo marcado a medias no se guarda.** Se pierde al salir de la pantalla o al cambiar de paso.
+
+**VERIFICADO (04/12/2026):**
+- Backend: 105 a 120 pruebas de plantillas en verde, con ida y vuelta de las cuatro claves.
+- Editor: compila sin avisos; vitest de plantillas en verde.
+- App: verificaciones, contrato que marca solo, conexión por paso, «Falta» por nombre y salir olvida el texto leído, todo visto fallar primero.
+- El revisor midió además:
+  - una orden sin `se_marca_con` hace 0 llamadas al contrato;
+  - la conexión declarada en el último paso sale una sola vez.
+- Suite completa de la app:
+  - los rojos son los e2e intermitentes ya medidos;
+  - el `e2e_jornada_completa 1` fallaba por una base de prueba vieja en `.dart_tool/sqflite_common_ffi/databases`: en un worktree limpio pasa con el mismo commit, y borrada esa base, también.
+
+**NO VERIFICADO / PENDIENTE:**
+- **Qué otras plantillas de producción reparten bloques por paso.** Esas pierden «Comprobar conexión» con la 1.0.43 si no se les asigna `conexion`. Se mira con una consulta de solo lectura antes de repartir la APK; la 1.0.42 ignora el bloque nuevo.
+- **Pendientes menores:**
+  - «Falta» lista primero datos de otros pasos;
+  - `se_marca_con` sin `sin_no_aplica` deja «No aplica» aceptable en el servidor;
+  - si no hay señal al volver del contrato, el dato sigue «Pendiente» hasta reabrir la orden.
+
+### 8.65 DECISIÓN — Al guardar una plantilla, las órdenes que nadie empezó pasan solas a la versión nueva (04/12/2026)
+
+**El pedido.** El usuario: «¿cómo se hace para que las actualizaciones que se hagan abarquen todas las órdenes actuales y nuevas?». Eligió la opción 1 de 2. La 2, mover también las empezadas cuando todo lo que ya respondieron siga siendo válido, queda como paso siguiente, con su propia revisión.
+
+**Cómo vive.** «Guardar» en Plantillas publica la versión y llama `repuntar_plantilla.al_publicar(tipo)`. Usa la misma regla y el mismo bucle con bloqueo que el comando:
+- solo `asignada`, sin `datos` y sin evidencias;
+- se relee bajo `select_for_update` y se vuelve a preguntar;
+- `update()` sin tocar `revision`.
+
+La respuesta trae `ordenes_movidas` y `ordenes_en_otra_version`, y el aviso dice: «N órdenes abiertas que nadie había empezado pasaron a la nueva. M siguen con la anterior porque ya tenían algo escrito.» El comando sigue existiendo para simular y leer el diff.
+
+**Por qué no las empezadas.** Lo escrito se validó contra su versión. Por ejemplo, un «No aplica» en una verificación que ahora no lo tiene sería inválido en la nueva.
+
+**VERIFICADO:**
+- Una orden sin empezar pasa y una con datos se queda (`test_c_` de `test_plantillas_editables`).
+- El comando sigue igual (`test_repuntar_plantilla`): 118 en verde.
+- El aviso, en vitest: 28/28. Las dos pruebas nuevas fallan con el código anterior.
+
+**AMPLIADO EL MISMO DÍA: todas las que el técnico no terminó.** El usuario no aceptó que la empezada quedara atrás: «lo correcto sería que al actualizar algo en plantilla se aplique en todas las órdenes que la tengan cargada, sin hacer comando ni creando más órdenes nuevas». Aprobó la propuesta. La ficha es `SPEC/objetivos/plantilla-llega-a-todas-las-ordenes.md`.
+- **Qué órdenes pasan:** las de estado asignada, en camino, en sitio, bloqueada o corrección requerida, empezadas o no.
+- **Lo respondido** se valida con `validar_campos_tecnicos` contra la versión nueva. Lo que no pasa se quita y el aviso lo nombra: «En 1 orden se borró una respuesta que la nueva versión no acepta: #575 (Contrato creado y firmado)».
+- **La respuesta a un dato que ya no existe se conserva.**
+- **No cambian:** las completadas en campo, las cerradas y las canceladas.
+- **No se toca:** `revision`.
+- **El comando `repuntar_plantilla` sigue siendo el conservador:** mueve solo lo que nadie empezó.
+- **Verificado:** se probó con una orden en sitio con respuesta válida, una con un «No aplica» que la nueva versión no acepta, una completada y una sin empezar: 126 en verde. Vitest del aviso: 29/29, con las pruebas nuevas vistas fallar primero.
+
+**Lo que cambió la revisión independiente, antes del push.** Su veredicto fue «no se puede desplegar tal como está», todo medido. **Esto afectaba también a la opción 1 ya desplegada y al comando de noviembre:** una orden «sin empezar» para el servidor puede tener respuestas sin subir en el teléfono.
+- **C1: el lote entero se rechazaba.** Si el teléfono tenía sin subir una respuesta que la versión nueva ya no acepta, el servidor rechazaba **todo el lote** de esa orden. El teléfono reintentaba para siempre, sin decir por qué, y el «completar» nunca salía.
+  - **Arreglo:** `GuardarDatosTrabajoView` acepta lo que era válido en una **versión anterior** del mismo tipo (`validador.rescatar_de_versiones_anteriores`). Lo que no fue válido nunca se sigue rechazando.
+- **C2: lo mismo con una foto** de un requisito quitado.
+  - **Arreglo:** el registro acepta un requisito de una versión anterior. El cierre exige solo los de la vigente.
+- **I1: completar sin señal con el formulario viejo.** Una orden terminada así figura «en sitio» en el servidor, se mueve, y su «completar» se rechazaba por un obligatorio nuevo. El usuario: «arreglalo».
+  - **Arreglo:** `verificar_checklist_de_la_orden` acepta lo que cumple una versión **por la que la orden pasó** (el `de` de cada `plantilla_actualizada` de la bitácora). La app no deja finalizar si falta algo del formulario que tiene: si cumple la de antes, se hizo con esa. Lo usan «completar» y la revisión del cierre.
+- **I2: lo borrado no dejaba rastro.**
+  - **Arreglo:** cada orden movida deja en su bitácora un evento `plantilla_actualizada` con `de`, `a` y lo `quitadas` **con su valor**.
+- **I3: un fallo a mitad dejaba órdenes sin mover para siempre.** Reintentar decía «No había cambios».
+  - **Arreglo:** guardar mueve **siempre**. Es idempotente.
+- **Menores, pendientes:**
+  - el aviso no tiene tope si son cientos de órdenes;
+  - el editor no advierte **antes** de guardar que se van a borrar respuestas;
+  - una orden devuelta para corregir, cuyo requisito devuelto se quitó, deja de exigirlo.
+- **Verificado:** `test_cambio_de_version_no_traba` (C1, C2 e I1, con sus controles: lo que nunca fue válido sigue rechazado, y una orden que no cambió de versión sigue exigiendo el obligatorio). `test_c_` y `test_c2_` de `test_plantillas_editables` cubren I2 e I3. Todas vistas fallar primero.
+
+### 8.66 DECISIÓN — El titular del contrato se elige antes de la foto de la cédula, y el contrato sale con lo que esa foto dice (04/12/2026)
+
+**El pedido.** El usuario: «en la app poner el botón de a nombre de otra persona afuera, antes de poner la cédula, porque si es a nombre de otra persona se monta la cédula y lee los datos y genera el precontrato con esos nuevos datos montados en las fotos». Aprobó el diseño. La ficha es `SPEC/objetivos/titular-desde-la-cedula.md`.
+
+**Cómo vive.**
+- **La tarjeta «Titular del contrato»** sale en el paso de la foto marcada `cotejar: documento`, arriba de esa foto. Si la plantilla no marca ninguna, sale en el paso del botón del contrato. En una orden sin contrato no sale. Tiene dos opciones: «Quien pidió el servicio» (con el nombre del cliente) y «Otra persona».
+- **La elección se recuerda por orden en el teléfono:** tabla `local_titular_del_contrato`, base local v33. Se borra con el cierre de sesión como las demás tablas de `(org_id, profile_id)`.
+- **El contrato abre en «otra persona»** si no había contrato. Nombre, apellido y documento se leen de la foto de la cédula (`lib/core/cotejo/datos_de_la_cedula.dart`) y van **solo a los campos vacíos**, con la fila «Leído de la cédula: revisalo». Es una propuesta, no un dato confirmado.
+- **Se lee en el teléfono, sin modelo y sin terceros:** es el mismo texto que ya lee el cotejo de §8.63.
+
+**Lo que cambió la revisión independiente.** Cuatro Important, cada uno con su prueba vista fallar primero:
+- **El verde se confirmaba solo.** Lo leído, comparado contra la misma foto, siempre decía «Coincide con la cédula» y tapaba el «revisalo». Ahora ese aviso no sale mientras el campo diga lo que se leyó. Si el técnico lo cambia, la foto lo vuelve a cotejar.
+- **Un OCR desordenado ponía un nombre como apellido.** Con los dos valores antes de los dos rótulos, «CARLOS ANDRES» salía como apellido. Ahora, si las líneas no vienen en el orden exacto de la cédula (amarilla: valor arriba del rótulo; digital: abajo, con el rótulo en inglés en la misma línea o en la siguiente), los dos quedan vacíos. **Un nombre en el campo equivocado es peor que un campo vacío.**
+- **El número se tragaba un número suelto:** de `NUMERO 72.111.222 12` salía `7211122212`. Ahora solo se aceptan espacios entre grupos de tres dígitos.
+- **«Antes de la cédula» no estaba medido.** La tarjeta salía en el paso del botón, aunque la foto estuviera en otro. Ahora va en el paso de la foto. Además, si se elige «Otra persona» con la foto ya tomada, la tarjeta pide rehacerla: esa foto puede ser la de quien pidió el servicio.
+
+**Menores, pendientes:**
+- Si la escritura de la elección falla, no se avisa. Al volver a abrir la orden aparece «Quien pidió».
+- Con el contrato ya hecho, la tarjeta se puede tocar pero no tiene efecto, y no muestra el titular real.
+- Una foto tomada con el contrato abierto no se relee hasta volver a abrirlo.
+- No hay prueba que actualice una base local v32 real a v33. Solo está probada con la fuente falsa.
+
+**VERIFICADO:**
+- `datos_de_la_cedula_test` 12/12, `contrato_screen_test` 32/32, `instalacion_en_la_ejecucion_test` 21/21.
+- Suite completa de la app: 463 de 466. Los tres rojos son de e2e: e2e_jornada pasa sola dos veces; e2e_002 falla 1 de 3 también en la base `4abbf286` y en esta rama, después de borrar su base de prueba vieja.
+- Una mutación sobre una copia montada, sin tocar el worktree, apagó el aviso de rehacer la foto, y su prueba murió.
+- `flutter analyze`: solo la advertencia previa de `respuestas!`.
+
+**LAS AUTORIZACIONES DE LA PERSONA NUEVA, EN UNA LEYENDA AL FIRMAR (04/12/2026).**
+- **Qué pidió el usuario, al probar la 1.0.44:** «quitar los botones de autorización y consulta de datos».
+- **Por qué no se quitaron sin más:**
+  - El servidor rechaza el contrato a nombre de otra persona sin el habeas data.
+  - El PDF es el consentimiento de esa persona (Ley 1581).
+- **Opciones que se le dieron:**
+  - leyenda con las dos autorizaciones;
+  - leyenda solo con el habeas data;
+  - quitarlas del todo, que exigía cambiar el servidor y dejaba el PDF sin autorización.
+- **Qué eligió:** la leyenda con las dos.
+- **Qué hace ahora la app:**
+  - En lugar de las casillas, arriba de la firma dice «Al firmar, esta persona:» y lista los textos que manda el servidor, con el nombre de la empresa.
+  - Envía las dos autorizaciones como aceptadas.
+- **Consecuencia:** las centrales de riesgo pasan de opcionales a incluidas en la firma.
+- **El servidor no cambia.** El PDF sigue diciendo «aceptadas por el suscriptor al firmar».
+- **Verificado:**
+  - `contrato_screen_test`: 32/32. La prueba se cambió a la conducta nueva (sin casillas, la leyenda, se firma sin tocar nada, las dos en `true`) y se vio fallar antes del cambio.
+  - Con `instalacion_en_la_ejecucion_test`, 53 en verde.
+  - `flutter analyze`: sin avisos.
+
+**PROBADO EN CAMPO CON LA 1.0.44, Y LO QUE CAMBIÓ (04/12/2026).** Del contrato, la app solo llenó el documento. Nombre y apellido salieron vacíos.
+
+*Causas medidas en las fotos reales:*
+- La cédula digital rotula «Apellidos» y «Nombres» solo en español, con el valor debajo. La regla esperaba «/ Surnames» y la leía como amarilla.
+- El reverso trae la franja de máquina (`APELLIDOS<<NOMBRES`), que nadie leía.
+- En el recibo, rótulos y valores van en dos columnas, y el lector devuelve bloques, no renglones.
+
+*Qué cambió:*
+- **Renglones por posición** (`lib/core/cotejo/renglones.dart`). Se gira al sentido de lectura de la **mayoría** (por largo, ±15°). Lo que va en otro sentido, como la marca de agua de la cámara o un texto vertical al margen, sale aparte. Dos piezas a la misma altura se unen con dos espacios, para que el cotejo no pegue números vecinos. Si las esquinas no son coherentes, se usa el texto del lector como antes.
+- **La cédula:** valor debajo cuando el rótulo va con minúsculas. Si el frente no se lee, sirve de respaldo la franja del reverso. Las marcas que el español no usa sobre una letra («DIAŹ») vuelven a la letra.
+- **El recibo propone su dirección:** «El recibo dice: …» y «Usar la del recibo». Vale la «Dirección» que sigue al nombre del cliente, sin «electrónica» ni «de cobro», hasta la columna de al lado. Usada, dice «Tomada del recibo: revísala» y no se da por confirmada con la misma foto.
+- **«Quien pidió el servicio» nombraba al cliente de paso de la orden**, el de los tickets de prueba. Ahora el nombre sale del borrador del contrato, que viene de la solicitud. Sin señal, va sin nombre.
+- **Con la firma en WispHub**, la leyenda dice «Al confirmar el contrato, esta persona:».
+
+*La revisión independiente encontró:*
+- **Critical:** la marca de agua derecha sobre la cédula atravesada torcía el giro y volvía a dejar los nombres vacíos.
+- **Important:**
+  - números vecinos pegados;
+  - la dirección de la empresa tomada como la del cliente;
+  - «al firmar» con la firma en WispHub.
+
+Cada uno tiene su prueba, vista fallar primero.
+
+*Sin verificar:* la convención de esquinas de ML Kit en una foto girada. No se puede correr ML Kit fuera del teléfono. Las pruebas arman las esquinas en el sentido de lectura. Si en el equipo vinieran de otra forma, a 90° la guarda devuelve el texto de siempre. A 180° los nombres quedan vacíos, que es el lado seguro.
+
+*Menores, pendientes:*
+- En la franja de máquina, un `<` leído como `K` pasa como letra.
+- Cambiar la foto del recibo no limpia «Tomada del recibo».
+- Una línea sin esquinas se pierde del texto armado.
+
+*Verificado:*
+- `renglones`, `datos_de_la_cedula`, `datos_del_recibo` y `contrato_screen`: 64 en verde.
+- `instalacion_en_la_ejecucion` y `ejecucion_pantalla`: 70.
+- Suite completa: solo los e2e de varianza conocida. e2e_003 y e2e_jornada pasan solas; e2e_002 falla 1 de cada 2 o 3 también en la base.
+
+### 8.67 DECISIÓN — El técnico de la ficha del cliente en el proveedor: la oficina elige una vez qué usuario es cada técnico (28/11/2026)
 
 **Qué pidió el usuario.** Mostró la ficha de un cliente recién instalado en WispHub, con «Técnico: admin@rapilink-sas» (la cuenta de la API), y preguntó: «esta parte que registre el técnico, ¿se puede poner?». Eligió el diseño: «sí, hazlo así, con la oficina eligiendo».
 
@@ -2341,8 +2945,9 @@ El detalle quedó en la skill `wisphub-api`.
    - Hay una fila por técnico de campo: las personas de campo activas con cuenta, más los líderes de cuadrilla.
    - La lista de usuarios la da el motor, solo con id y nombre.
    - Se marca como «sugerido» el usuario con el mismo nombre, pero no se elige solo.
-   - Se guarda en `ConfiguracionDeContrato.tecnicos_en_el_proveedor` (migración 0069).
+   - Se guarda en `ConfiguracionDeContrato.tecnicos_en_el_proveedor` (migración 0076; se escribió como 0069 y se renumeró al mezclar con las 0069–0075 que llegaron el 05/12/2026).
    - Si el motor no puede leer la lista, la tabla no se muestra y el guardado no la toca, igual que la del ancho de banda.
+   - La pantalla no espera esa lista para pintarse: llega después, con plazo de 15 s (CLAUDE.md §3.4).
 2. **Al completar la ficha del cliente activado** viaja el usuario del **técnico principal** de la orden (`tecnico_en_el_proveedor.usuario_del_tecnico`). Va en el mismo `PUT` que el costo, el serial, el precinto y la caja, como `{"id": N}` (`ParametrosDeCompletar.por_referencia`). Un técnico sin usuario elegido no viaja, y su ficha queda como hasta hoy.
 3. **El motor comprueba el usuario contra la lista del proveedor antes de escribir.** Como WispHub descarta en silencio un id que no existe, sin esa lectura la ficha quedaría sin técnico y el pedido se reintentaría hasta rendirse.
    - Si el usuario ya no está, o la empresa no conectó la lista, se completa lo demás. Vuelve el aviso «Sin el técnico: …», que queda en `completar_detalle`.

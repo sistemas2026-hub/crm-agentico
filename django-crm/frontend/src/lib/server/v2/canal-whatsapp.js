@@ -282,6 +282,28 @@ export async function guardarEsperaEncuesta(locals, fetch, minutos) {
 }
 
 /**
+ * Horario y frecuencia del recordatorio a suspendidos (01/12/2026). El motor
+ * valida los rangos (cada_dias no baja de 7: Ley 2300) y devuelve el motivo.
+ * @param {{ horario_semana: {desde: number, hasta: number},
+ *   horario_sabado: {desde: number, hasta: number} | null, festivos_pais: string,
+ *   cada_dias: number, maximo_avisos: number, max_dias_en_mora: number,
+ *   maximo_por_dia: number }} valores
+ */
+export async function guardarLimitesSuspension(locals, fetch, valores) {
+  const cfg = await destinoDelAsistente(locals, fetch);
+  if (!cfg) throw new Error('Asistente no configurado (falta PRIVATE_ASISTENTE_URL/TENANT).');
+  const resp = await fetch(`${cfg.baseUrl}/mensajes-automaticos/suspension/limites`, {
+    method: 'PUT',
+    headers: headersMotor({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ tenant: cfg.tenant, ...valores }),
+    signal: AbortSignal.timeout(20000)
+  });
+  const datos = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(datos.error || 'No se pudo guardar.');
+  return datos;
+}
+
+/**
  * Activa o desactiva una plantilla para esta empresa (28/10/2026). En Meta no
  * cambia nada. Devuelve qué momentos encendidos de Mensajes automáticos la
  * usan: esos dejan de salir mientras esté desactivada.

@@ -131,6 +131,121 @@ def sin_empezar(orden) -> bool:
     return not orden.evidencias.exists()
 
 
+def mover_las_que_nadie_empezo(ordenes, vigente) -> int:
+    """Pasa cada orden a `vigente` si SIGUE sin empezar. Devuelve cuántas.
+
+    SE RELEE BAJO BLOQUEO Y SE VUELVE A PREGUNTAR. Entre el listado y el
+    cambio un técnico pudo abrir la orden y escribir: la condición que
+    autoriza el cambio tiene que valer EN EL MOMENTO de escribirlo, no cuando
+    se armó la lista.
+    """
+    from django.db import transaction
+    from django.utils import timezone
+
+    from campo.models import OrdenTrabajo
+
+    movidas = 0
+    for orden in ordenes:
+        with transaction.atomic():
+            fila = OrdenTrabajo.objects.select_for_update().get(pk=orden.pk)
+            if fila.tipo_trabajo_version_id == vigente.id or not sin_empezar(fila):
+                continue
+            #  `update()` y no `save()`: no toca `revision` ni dispara los
+            #  hooks del modelo. `updated_at` va explícito porque `update()`
+            #  saltea `auto_now`, y la app lo necesita para saber que esta
+            #  orden cambió.
+            (OrdenTrabajo.objects.filter(pk=fila.pk)
+             .update(tipo_trabajo_version=vigente, updated_at=timezone.now()))
+            movidas += 1
+    return movidas
+
+
+#: LAS ABIERTAS QUE EL TÉCNICO TODAVÍA NO TERMINÓ (04/12/2026). Son las que
+#: pasan solas a la versión nueva al guardar. Una completada en campo (o
+#: cerrada, o cancelada) se revisa con el formulario con que se hizo.
+NO_TERMINADAS = ("asignada", "en_camino", "en_sitio", "bloqueada", "correccion_requerida")
+
+
+def _respuestas_que_no_valen(esquema: dict, datos: dict) -> tuple[dict, list[str]]:
+    """`(datos_que_quedan, títulos_borrados)` contra `esquema`.
+
+    Una respuesta a un dato que SIGUE en la versión nueva se valida con el
+    mismo validador del servidor; si no pasa (un «No aplica» que ya no está,
+    una opción que se quitó), se quita y se nombra. La respuesta a un dato que
+    YA NO EXISTE se conserva tal cual: no se muestra ni se valida, y borrarla
+    sería perder lo escrito por nada.
+    """
+    from campo.services.validador import SUFIJO_OTRO, validar_campos_tecnicos
+
+    titulos = {c["id"]: (c.get("titulo") or c["id"])
+               for c in (esquema or {}).get("campos") or []
+               if isinstance(c, dict) and c.get("id")}
+    quedan, borrados = dict(datos or {}), []
+    for clave, valor in list(quedan.items()):
+        base = clave[:-len(SUFIJO_OTRO)] if clave.endswith(SUFIJO_OTRO) else clave
+        if base not in titulos or valor in (None, ""):
+            continue
+        _, errores = validar_campos_tecnicos(esquema, {clave: valor})
+        if errores:
+            quedan.pop(clave)
+            if clave in titulos:
+                borrados.append(titulos[clave])
+    return quedan, borrados
+
+
+def al_publicar(tipo) -> tuple[int, list[dict]]:
+    """AL GUARDAR UNA VERSIÓN NUEVA, todas las órdenes abiertas que el técnico
+    no terminó pasan a ella (04/12/2026, el usuario: «que al actualizar algo
+    en plantilla se aplique en todas las órdenes que la tengan cargada»).
+
+    Devuelve `(movidas, [{numero, datos: [títulos borrados]}])`. Lo respondido
+    se conserva si sigue valiendo; lo que la versión nueva no acepta se quita
+    y se nombra, para que el técnico lo responda otra vez.
+
+    SE TOMA CADA ORDEN BAJO BLOQUEO y se vuelve a mirar el estado: entre la
+    lista y el cambio el técnico pudo terminarla. `revision` no se toca (igual
+    que el comando): una escritura vieja del teléfono sobre un dato que cambió
+    la rechaza el validador, como cualquier valor inválido.
+    """
+    from django.db import transaction
+    from django.utils import timezone
+
+    from campo import plantillas as P
+    from campo.models import EventoTrabajo, OrdenTrabajo
+
+    vigente = P.ultima_publicada(tipo)
+    if vigente is None:
+        return 0, []
+    ids = list(OrdenTrabajo.objects
+               .filter(org=tipo.org, tipo_trabajo_version__work_type=tipo,
+                       estado_operativo__in=NO_TERMINADAS)
+               .exclude(tipo_trabajo_version=vigente)
+               .order_by("numero").values_list("pk", flat=True))
+    movidas, borradas = 0, []
+    for pk in ids:
+        with transaction.atomic():
+            fila = OrdenTrabajo.objects.select_for_update().get(pk=pk)
+            if (fila.tipo_trabajo_version_id == vigente.id
+                    or fila.estado_operativo not in NO_TERMINADAS):
+                continue
+            datos, borrados = _respuestas_que_no_valen(vigente.esquema, fila.datos)
+            de = fila.tipo_trabajo_version.version
+            (OrdenTrabajo.objects.filter(pk=fila.pk)
+             .update(tipo_trabajo_version=vigente, datos=datos, updated_at=timezone.now()))
+            #  EN LA BITÁCORA DE LA ORDEN (revisión, 04/12/2026): de qué versión
+            #  a cuál, y lo quitado CON SU VALOR. Sin esto se perdía sin rastro:
+            #  el aviso solo lo veía, una vez, quien publicó.
+            EventoTrabajo.objects.create(
+                org=fila.org, orden=fila, tipo="plantilla_actualizada",
+                datos={"de": de, "a": vigente.version,
+                       "quitadas": {k: v for k, v in (fila.datos or {}).items()
+                                    if k not in datos}})
+            movidas += 1
+            if borrados:
+                borradas.append({"numero": fila.numero, "datos": borrados})
+    return movidas, borradas
+
+
 class Command(BaseCommand):
     help = ("Mueve a la plantilla vigente las ordenes que nadie empezo. "
             "Simula por defecto.")
@@ -144,11 +259,8 @@ class Command(BaseCommand):
                             help="Sin esto solo simula y no escribe nada.")
 
     def handle(self, *args, **o):
-        from django.db import transaction
-        from django.utils import timezone
-
         from campo import plantillas as P
-        from campo.models import OrdenTrabajo, WorkType
+        from campo.models import WorkType
         from common.models import Org
 
         org = (Org.objects.filter(name__iexact=o["org"]).first()
@@ -197,28 +309,9 @@ class Command(BaseCommand):
                     self.stdout.write(f"      {linea}")
 
                 if o["aplicar"]:
-                    #  SE RELEE BAJO BLOQUEO Y SE VUELVE A PREGUNTAR. Entre
-                    #  el listado y esta linea un tecnico pudo abrir la orden
-                    #  y escribir: la condicion que autoriza el cambio tiene
-                    #  que valer EN EL MOMENTO de escribirlo, no cuando se
-                    #  armo la lista.
-                    movidas = 0
-                    for orden in ordenes:
-                        with transaction.atomic():
-                            fila = (OrdenTrabajo.objects
-                                    .select_for_update().get(pk=orden.pk))
-                            if (fila.tipo_trabajo_version_id == vigente.id
-                                    or not sin_empezar(fila)):
-                                continue
-                            #  `update()` y no `save()`: no toca `revision`
-                            #  ni dispara los hooks del modelo. `updated_at`
-                            #  va explicito porque `update()` saltea
-                            #  `auto_now`, y la app lo necesita para saber
-                            #  que esta orden cambio.
-                            (OrdenTrabajo.objects.filter(pk=fila.pk)
-                             .update(tipo_trabajo_version=vigente,
-                                     updated_at=timezone.now()))
-                            movidas += 1
+                    #  El mismo bucle que usa «Guardar» en Plantillas: relee
+                    #  bajo bloqueo y vuelve a preguntar (ver la función).
+                    movidas = mover_las_que_nadie_empezo(ordenes, vigente)
                     self.stdout.write(self.style.SUCCESS(
                         f"      movidas: {movidas}"))
                     total += movidas

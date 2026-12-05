@@ -39,6 +39,46 @@ describe('Dinero de los técnicos: leer', () => {
   });
 });
 
+describe('Dinero de los técnicos: el registro por día (02/12/2026)', () => {
+  const conUrl = (/** @type {string} */ q) => /** @type {any} */ ({
+    cookies: { get: () => 't' }, url: new URL(`https://x/dinero${q}`) });
+
+  it('pide el historial con el rango de la dirección', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (/** @type {string} */ ruta) => ruta.startsWith('/campo/dinero/historial/')
+      ? { desde: '2026-11-01', hasta: '2026-11-30', dias: [{ fecha: '2026-11-30', cobrado: 1 }] }
+      : { configurado: true, tecnicos: [], ultimas: [] });
+    const d = /** @type {any} */ (await load(conUrl('?desde=2026-11-01&hasta=2026-11-30')));
+    const rutas = apiRequest.mock.calls.map((c) => c[0]);
+    expect(rutas).toContain('/campo/dinero/historial/?desde=2026-11-01&hasta=2026-11-30');
+    expect(d.historial).toEqual({ desde: '2026-11-01', hasta: '2026-11-30',
+      dias: [{ fecha: '2026-11-30', cobrado: 1 }], error: '' });
+  });
+
+  it('sin rango no manda fechas: el servidor pone los últimos 30 días', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({ configurado: true, tecnicos: [], ultimas: [], dias: [] });
+    await load(conUrl(''));
+    expect(apiRequest.mock.calls.map((c) => c[0])).toContain('/campo/dinero/historial/');
+  });
+
+  it('si el REGISTRO falla, lo dice, y lo que se debe se sigue viendo', async () => {
+    apiRequest.mockReset();
+    const tecnicos = [{ tecnico: { id: 'p-1', nombre: 'Dilan' }, pendiente: 5, ordenes: [], dias: [] }];
+    apiRequest.mockImplementation(async (/** @type {string} */ ruta) => {
+      if (ruta.startsWith('/campo/dinero/historial/')) {
+        throw Object.assign(new Error('x'), { status: 400, body: { detail: 'Se ven hasta 92 días de una vez.' } });
+      }
+      return { configurado: true, tecnicos, ultimas: [] };
+    });
+    const d = /** @type {any} */ (await load(conUrl('?desde=2026-01-01')));
+    expect(d.tecnicos).toEqual(tecnicos);
+    expect(d.error).toBe('');
+    expect(d.historial.error).toBe('Se ven hasta 92 días de una vez.');
+    expect(d.historial.dias).toEqual([]);
+  });
+});
+
 describe('Dinero de los técnicos: recibir', () => {
   it('manda el técnico y la cifra de CADA orden tal como se vio', async () => {
     apiRequest.mockReset();

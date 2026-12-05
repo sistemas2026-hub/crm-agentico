@@ -184,6 +184,7 @@ def propuesta(org, hoy, ahora) -> dict:
     from campo import reparto as R
     from campo.cuadrillas import (
         JornadaDeCuadrilla,
+        con_destinatarios,
         configuracion_de_reparto,
         destinatarios,
     )
@@ -197,8 +198,7 @@ def propuesta(org, hoy, ahora) -> dict:
     ausentes = ausentes_del_dia(org, hoy) | fuera_por_novedad(org, hoy, ahora)
     jornadas, receptores, no_reciben = [], {}, []
     sin_nadie = con_ausentes = 0
-    for j in (JornadaDeCuadrilla.objects.filter(org=org, fecha=hoy)
-              .select_related("cuadrilla", "cuadrilla__lider", "lider")
+    for j in (con_destinatarios(JornadaDeCuadrilla.objects.filter(org=org, fecha=hoy))
               .prefetch_related("zonas")):
         ids = {r["profile"].id for r in destinatarios(j)["reciben"]}
         if not ids:

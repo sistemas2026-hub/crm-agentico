@@ -12,11 +12,13 @@
   import { untrack } from 'svelte';
   import { enhance } from '$app/forms';
   import Pill from '$lib/v2/components/Pill.svelte';
+  import LimitesSuspension from './LimitesSuspension.svelte';
   import { etiquetasDe, vistaPrevia } from '$lib/conversaciones/plantillas.js';
 
   /** @type {{ evento: any, campos: Record<string, {etiqueta: string, ejemplo: string}>,
-   *   plantillas: any[], canEdit: boolean, form: any, encuesta?: { espera_minutos: number } }} */
-  let { evento, campos, plantillas, canEdit, form, encuesta } = $props();
+   *   plantillas: any[], canEdit: boolean, form: any, encuesta?: { espera_minutos: number },
+   *   suspension?: any }} */
+  let { evento, campos, plantillas, canEdit, form, encuesta, suspension } = $props();
 
   //  untrack: se parte de lo guardado, y después manda lo que se edita.
   let plantilla = $state(untrack(() => evento.config.plantilla));
@@ -144,6 +146,10 @@
         enviarla se revisa que siga cerrado. Con 0 sale en cuanto se cierra.
       </p>
     </form>
+  {/if}
+
+  {#if evento.clave === 'suspension' && suspension}
+    <LimitesSuspension limites={suspension} {canEdit} {form} />
   {/if}
 
   <form

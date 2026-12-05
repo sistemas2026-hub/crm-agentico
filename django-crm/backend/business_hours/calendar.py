@@ -9,6 +9,7 @@ helper is backward compatible with code that hasn't been migrated yet.
 
 from __future__ import annotations
 
+import contextvars
 from datetime import datetime, time, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -111,16 +112,67 @@ def add_business_hours(start_dt: datetime, hours: float, calendar) -> datetime:
     return cur.astimezone(out_tz)
 
 
+#  UN CALENDARIO POR PETICION, NO UNO POR CASO (30/11/2026).
+#
+#  Cada caso y cada orden calcula su plazo, y cada calculo pedia el calendario
+#  de la empresa: dos consultas (el calendario y sus feriados) POR FILA.
+#  Medido sobre la copia de produccion: /campo/dia-publicado/ hacia 1.155
+#  consultas, 764 de ellas este mismo calendario; /campo/material-del-dia/
+#  1.374 y /campo/cuadrillas/reparto/ 877. Programacion y Despacho tardaban
+#  1,3 a 2,3 s en aparecer, y el usuario lo noto: «cada vez que uno sale y
+#  vuelve a entrar demora en aparecer».
+#
+#  Vive LO QUE DURA UNA PETICION y nada mas (`CalendarioPorPedido`, en
+#  MIDDLEWARE). No es un cache con vencimiento: no hay un calendario viejo
+#  que pueda sobrevivir a la peticion, ni otro proceso que tenga una copia
+#  distinta. Fuera de una peticion -- Celery, un comando, una prueba que
+#  llama a la funcion directo -- no hay memoria y se consulta como siempre.
+#  Si la misma peticion cambia el calendario o un feriado, las senales de
+#  `apps.py` la vacian.
+_del_pedido: contextvars.ContextVar = contextvars.ContextVar(
+    "calendarios_del_pedido", default=None)
+
+
 def get_default_calendar(org_id) -> Optional["BusinessCalendar"]:  # noqa: F821
     """Return the org's default BusinessCalendar with holidays prefetched.
 
     Returns ``None`` if the org has no calendar yet (helper falls back to
-    24/7 wall-clock, matching pre-feature behavior).
+    24/7 wall-clock, matching pre-feature behavior). Within a request the
+    answer is read once per org (see ``_del_pedido``).
     """
     from business_hours.models import BusinessCalendar
 
-    return (
+    memoria = _del_pedido.get()
+    clave = str(org_id)
+    if memoria is not None and clave in memoria:
+        return memoria[clave]
+    calendario = (
         BusinessCalendar.objects.filter(org_id=org_id, is_default=True)
         .prefetch_related("holidays")
         .first()
     )
+    if memoria is not None:
+        memoria[clave] = calendario
+    return calendario
+
+
+def olvidar_calendarios(**_kwargs) -> None:
+    """Vacia lo leido en esta peticion. Receptor de las senales de apps.py."""
+    memoria = _del_pedido.get()
+    if memoria is not None:
+        memoria.clear()
+
+
+class CalendarioPorPedido:
+    """Middleware: abre la memoria del calendario al empezar la peticion y la
+    descarta al terminar, salga como salga."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        ficha = _del_pedido.set({})
+        try:
+            return self.get_response(request)
+        finally:
+            _del_pedido.reset(ficha)

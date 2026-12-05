@@ -1122,6 +1122,24 @@ class PuntosDeTv(BaseModel):
     #  `[{"codigo": "SPL2", "salidas": 2}, ...]`
     spliters = models.JSONField(default=list, blank=True)
 
+    #  LO QUE SE LE COBRA AL CLIENTE POR LO ADICIONAL (01/12/2026). El
+    #  usuario: «que calcule automatico los gastos adicionales como puntos de
+    #  tv y metraje extra de cable coaxial», que «el tecnico confirme si es
+    #  correcto y si no, se pide el correcto con su explicacion», y que «lleven
+    #  su etiqueta diferente: valor instalacion y adicional». Los dos precios
+    #  en 0 = no se cobra nada (asi queda todo tipo de trabajo existente).
+    cobro_etiqueta = models.CharField(max_length=40, blank=True, default="Adicional")
+    puntos_incluidos = models.PositiveSmallIntegerField(default=1)
+    precio_punto_adicional = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    #  LOS METROS POR TRAMOS (01/12/2026, el usuario: «si, agregalo por
+    #  tramos»): `[{"desde": 30, "precio": 1500}, {"desde": 50, "precio":
+    #  2000}]`. Es lo que se lee. Las dos columnas de abajo son la regla simple
+    #  del primer dia (0070): se escriben con el primer tramo y no se leen; se
+    #  conservan para que el codigo viejo no se caiga durante el despliegue.
+    tramos_de_metros = models.JSONField(default=list, blank=True)
+    metros_incluidos = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    precio_metro_adicional = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
     class Meta:
         db_table = "campo_puntos_de_tv"
 
@@ -1622,3 +1640,4 @@ from campo.novedades import NovedadDeCuadrilla  # noqa: E402,F401
 from campo.ubicacion_de_cuadrilla import PosicionDeTecnico  # noqa: E402,F401
 from campo.analisis_de_evidencia import AnalisisDeEvidencia  # noqa: E402,F401
 from campo.cotejo_del_reporte import CotejoDelReporte  # noqa: E402,F401
+from campo.censo_de_caja import CensoDeCaja, LineaDeCenso  # noqa: E402,F401

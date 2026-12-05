@@ -654,7 +654,21 @@ def sin_bypass():
     permitidos = {"nucleo/herramientas/http.py",
                   #  API de mensajeria de Meta: manda texto al cliente, no
                   #  toca WispHub ni SmartOLT.
-                  "nucleo/canales/whatsapp.py"}
+                  "nucleo/canales/whatsapp.py",
+                  #  20/11/2026. El scheduler le PIDE al Supervisor que sondee
+                  #  sus fuentes: POST a http://backend:8000/api/operaciones/
+                  #  supervisor/sondeo/ -- NUESTRA plataforma, no un tercero.
+                  #  Mismo criterio que whatsapp.py: no toca WispHub ni
+                  #  SmartOLT y no muta nada en un sistema ajeno.
+                  #
+                  #  LO QUE ESTA EXCEPCION CUESTA, dicho y no disimulado: la
+                  #  lista es por ARCHIVO, asi que a partir de aca este modulo
+                  #  deja de ser mirado por esta afirmacion. El respaldo es la
+                  #  afirmacion de abajo, que NO tiene excepciones: ningun
+                  #  modulo de nucleo/ puede mencionar el endpoint de una
+                  #  herramienta R3/R4, y una escritura de verdad a un tercero
+                  #  necesitaria esa URL para existir.
+                  "nucleo/programador/trabajos.py"}
     directos = []
     for ruta in (RAIZ / "nucleo").rglob("*.py"):
         rel = ruta.relative_to(RAIZ).as_posix()
@@ -788,22 +802,44 @@ def r1_r2_sin_cambio():
                              TENANT, CONFIG.variables_tenant, origen="evento:r2")
     afirmar(len(e.red.escrituras) == 1,
             "'crear_tag_crm' autorizada sale por la puerta autonoma sin aprobacion")
-    no_irreversibles = [h.nombre for h in CONFIG.herramientas
-                        if not h.solo_lectura and not h.irreversible]
-    #  22 desde M06-C: agregar_promesa_pago paso a la puerta critica.
-    #  21 desde M06-E: cancelar_solicitud_servicio paso a la puerta critica.
-    #  23 desde M06-F: origin trajo dos escrituras nuevas que NO son
-    #  irreversibles (asignar_caso_crm, cerrar_ticket_operativo_estado) y una
-    #  que si (registrar_promesa_y_reactivar, que no cuenta aca).
-    #  24 desde el 26/09/2026: origin (f90d3ec) trajo otra que tampoco lo es,
-    #  'fijar_nombre_cliente_externo' -- escribe un nombre donde falta, en el
-    #  CRM, sin sobrescribir. Se clasifico en R2 el mismo dia; ver la nota de
-    #  tests/test_m10a_gobierno_frontera.py.
-    afirmar(len(no_irreversibles) == 24 and "agregar_promesa_pago" not in no_irreversibles
-            and "registrar_promesa_y_reactivar" not in no_irreversibles
-            and "cancelar_solicitud_servicio" not in no_irreversibles,
-            f"las otras {len(no_irreversibles)} escrituras NO son irreversibles "
-            f"(ni R1 ni R2 entran a este gate)")
+    no_irreversibles = {h.nombre for h in CONFIG.herramientas
+                        if not h.solo_lectura and not h.irreversible}
+
+    #  POR QUE ACA YA NO HAY UN NUMERO  --  20/11/2026
+    #  -----------------------------------------------
+    #  Esto decia `== 24`. El historial de ese numero esta en el git de este
+    #  archivo (22 desde M06-C, 21 desde M06-E, 23 desde M06-F, 24 el
+    #  26/09/2026) y no se repite aca porque ya no manda.
+    #
+    #  Llego a 30 y las SEIS escrituras nuevas estaban bien: todas se habian
+    #  clasificado R2 en M10-A el dia que entraron --actualizar_sn_onu el
+    #  30/09, las dos coordenadas (cliente_wisphub, onu_smartolt) el 10/11,
+    #  avisar_primera_respuesta_crm el 25/10, vincular_caso_externo el 26/10,
+    #  adjuntar_archivo_ticket el 27/10--. O sea que el censo NO encontro un
+    #  defecto: se quedo viejo. Y un rojo que no senala nada ensena a ignorar
+    #  el rojo, que es peor que no tener la guarda.
+    #
+    #  El numero tampoco media lo que importa. Lo que importa es que ninguna
+    #  escritura entre al catalogo SIN CLASE DE RIESGO, y eso ahora se afirma
+    #  contra la autoridad de la clasificacion (M10-A), que no puede quedar
+    #  vieja porque crece junto con el catalogo. Una escritura nueva sin clase
+    #  pone esto en rojo igual que antes; una clasificada ya no.
+    #
+    #  LA ASIMETRIA DE UNA ES A PROPOSITO, y se afirma como SUBCONJUNTO en vez
+    #  de igualdad justamente para no romperla: R1|R2 tiene una herramienta mas
+    #  que las no-irreversibles. Es 'cancelar_solicitud_servicio' -- clase
+    #  historica R2, bandera `irreversible: true` desde M06-E para forzarla por
+    #  la puerta critica (CANCELADA es un estado final y cierra en cascada el
+    #  ticket de WispHub). La bandera puede ser MAS ESTRICTA que la clase;
+    #  nunca mas flaca. Exigir igualdad convertiria esa decision en un rojo.
+    from test_m10a_gobierno_frontera import R1_INTERNO, R2_REGISTRO_EXTERNO
+    sin_clase = sorted(no_irreversibles - (R1_INTERNO | R2_REGISTRO_EXTERNO))
+    coladas = sorted({"agregar_promesa_pago", "registrar_promesa_y_reactivar",
+                      "cancelar_solicitud_servicio"} & no_irreversibles)
+    afirmar(not sin_clase and not coladas,
+            f"las {len(no_irreversibles)} otras escrituras tienen clase R1/R2 "
+            f"en M10-A, y ninguna de la puerta critica se cuela aca",
+            f"sin clase: {sin_clase} / coladas: {coladas}")
 
 
 def main() -> int:

@@ -118,12 +118,12 @@ describe('los reportes de lo que escribe el técnico', () => {
       }
     ]);
     expect(b).toContain('Mario Vasquez · acta K-1');
-    expect(b).toContain('2026-10-28 06:40');
+    expect(b).toMatch(/28 de oct[^<]*6:40/); // en Bogotá, formato es-CO (04/12)
     expect(b).toContain('Desde BOG-SOLEDAD · despachó Mayra');
     expect(b).toContain('CDTC505AEA5F');
     expect(b).toContain('el técnico no la confirmó');
     expect(b).toContain('Desde una bodega que no quedó registrada');
-    expect(b).toContain('el técnico la confirmó 2026-10-27 07:20');
+    expect(b).toMatch(/el técnico la confirmó 27 de oct[^<]*7:20/);
   });
 
   it('un pedido pendiente ofrece atender o rechazar, sin perder la pestaña', async () => {
@@ -139,7 +139,7 @@ describe('los reportes de lo que escribe el técnico', () => {
       ...PEDIDO, estado: 'rechazado', resuelto_por: 'Ana Bodega',
       resuelto_en: '2026-10-18T16:00:00-05:00', nota_de_bodega: 'sin stock hasta el lunes'
     }]);
-    expect(b).toContain('Rechazado por Ana Bodega · 2026-10-18 16:00 · sin stock hasta el lunes');
+    expect(b).toMatch(/Rechazado por Ana Bodega · 18 de oct[^<]*4:00[^<]*p\.[^<]*m\. · sin stock hasta el lunes/);
     expect(b).not.toContain('/resolverPedido');
   });
 });

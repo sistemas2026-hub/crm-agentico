@@ -18,6 +18,35 @@ import { leerNiveles, guardarNiveles, ponerNivelDeAsunto } from '$lib/server/v2/
 const CODIGOS_DE_NIVEL = ['urgente', 'normal', 'programable'];
 
 /**
+ * El aviso al publicar una versión nueva (04/12/2026). Todas las órdenes
+ * abiertas que el técnico no terminó pasan a ella (el usuario: «que se aplique
+ * en todas las órdenes que la tengan cargada»); las terminadas conservan la
+ * suya, y las respuestas que la nueva no acepta se nombran por orden.
+ * @param {any} r
+ */
+function mensajeDePublicar(r) {
+  const movidas = Number(r.ordenes_movidas ?? 0);
+  const atras = Number(r.ordenes_en_otra_version ?? 0);
+  const borradas = Array.isArray(r.respuestas_borradas) ? r.respuestas_borradas : [];
+  let texto = `Guardado. Cambió lo que anota el técnico: versión ${r.version}, ` +
+    'y las órdenes nuevas salen con ella.';
+  if (movidas === 1) texto += ' 1 orden abierta pasó a la nueva.';
+  else if (movidas > 1) texto += ` ${movidas} órdenes abiertas pasaron a la nueva.`;
+  if (atras === 1) texto += ' 1 sigue con la anterior porque el técnico ya la terminó.';
+  else if (atras > 1) texto += ` ${atras} siguen con la anterior porque el técnico ya las terminó.`;
+  if (borradas.length) {
+    const lista = borradas
+      .map((/** @type {any} */ b) => `#${b.numero} (${(b.datos ?? []).join(', ')})`)
+      .join(', ');
+    texto += borradas.length === 1
+      ? ` En 1 orden se borró una respuesta que la nueva versión no acepta: ${lista}.`
+      : ` En ${borradas.length} órdenes se borró una respuesta que la nueva versión no acepta: ${lista}.`;
+    texto += ' El técnico la vuelve a responder.';
+  }
+  return texto;
+}
+
+/**
  * Plantillas de trabajo — Supervisor NOC.
  *
  * Hasta el 13/10/2026 no existía esta pantalla: una plantilla se creaba en el
@@ -184,22 +213,23 @@ export const actions = {
         //  cambios" a quien acaba de cargar asuntos sería falso. Y al revés:
         //  decir "guardados" cuando no viajó ninguno también.
         const deLaPlantilla = ['nombre', 'labor', 'asuntos', 'plazo_dias'].some((k) => f.has(k));
+        //  Guardar sin cambios igual termina de mover las órdenes que quedaron
+        //  atrás (04/12/2026): si pasaron, se dice.
+        const movidas = Number(r.ordenes_movidas ?? 0);
+        const pasaron = movidas === 1
+          ? ` 1 orden abierta pasó a la versión ${r.version}.`
+          : movidas > 1 ? ` ${movidas} órdenes abiertas pasaron a la versión ${r.version}.` : '';
         return {
-          hecho: deLaPlantilla
+          hecho: (deLaPlantilla
             ? 'Guardados nombre, labor, asuntos y plazo. El formulario del técnico no cambió: ' +
               'sigue la misma versión.'
-            : 'No había cambios en el formulario: sigue la misma versión.'
+            : 'No había cambios en el formulario: sigue la misma versión.') + pasaron
         };
       }
-      //  Lo que NO cambia se dice: las órdenes ya creadas conservan la
-      //  versión con la que nacieron.
-      const vivas = r.ordenes_vivas
-        ? ` Las ${r.ordenes_vivas} órdenes abiertas siguen con la versión anterior.`
-        : '';
-      return {
-        hecho: `Guardado. Cambió lo que anota el técnico: versión ${r.version}, ` +
-          `y las órdenes nuevas salen con ella.${vivas}`
-      };
+      //  LAS QUE NADIE EMPEZÓ PASAN SOLAS (04/12/2026, el usuario: «que las
+      //  actualizaciones abarquen todas las órdenes actuales y nuevas»). Lo
+      //  que sí queda atrás se dice, con su porqué.
+      return { hecho: mensajeDePublicar(r) };
     } catch (e) {
       return fail(e?.status ?? 502, { error: mensajeDePlantilla(e, 'No se pudo publicar.') });
     }

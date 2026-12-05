@@ -570,7 +570,8 @@ def guardar_foto(orden, revision, profile=None) -> None:
     EventoTrabajo.objects.create(
         org=orden.org, orden=orden, tipo=FOTO, profile=profile,
         datos={"veredicto": revision["veredicto"], "texto": revision["texto"],
-               "puntos": [{"clave": p["clave"], "ok": p["ok"], "texto": p["texto"]}
+               "puntos": [{"clave": p["clave"], "ok": p["ok"], "texto": p["texto"],
+                           **({"detalles": p["detalles"]} if p.get("detalles") else {})}
                           for p in revision["puntos"]],
                "solucion": revision.get("solucion", "")})
 
@@ -641,14 +642,31 @@ def _de_la_instalacion(orden) -> list:
                 puntos.append(_punto("onu", None, "La ONU no aparece activada desde la app: "
                                                   "revísala en SmartOLT."))
         campos = dinero.campos_de_dinero(getattr(orden.tipo_trabajo_version, "esquema", None) or {})
-        if campos:
-            datos = orden.datos or {}
-            anotados = [(c["titulo"], datos.get(c["id"])) for c in campos
+        datos = orden.datos or {}
+        #  LO ADICIONAL DE TV (01/12/2026) se suma con SU etiqueta, aunque la
+        #  plantilla no tenga ningun campo de dinero.
+        from campo import puntos_de_tv as TV
+        tv = dinero._concepto_de_tv(datos, TV.etiqueta_de(
+            orden.org, getattr(orden.tipo_trabajo_version, "work_type", None)))
+        if campos or tv:
+            anotados = [(c["titulo"], dinero._monto(datos.get(c["id"]))) for c in campos
                         if datos.get(c["id"]) not in (None, "")]
+            if tv:
+                anotados.append((tv["titulo"], tv["valor"]))
             if anotados:
-                total = sum((dinero._monto(v) for _, v in anotados), dinero.Decimal(0))
-                puntos.append(_punto("dinero", True, f"Dinero anotado: ${dinero._numero(total):,}"
-                                     .replace(",", ".") + " en efectivo."))
+                total = sum((v for _, v in anotados), dinero.Decimal(0))
+                def plata(d):
+                    return f"${dinero._numero(d):,}".replace(",", ".")
+                detalle = (" (" + " · ".join(f"{t} {plata(v)}" for t, v in anotados) + ")"
+                           if len(anotados) > 1 else "")
+                #  Sin la explicacion: es texto libre, y este texto se copia a
+                #  la foto de Cerradas, a un evento y a la terminal de
+                #  `por_que_no_cerro` (revisor de PII, 01/12/2026). Se dice
+                #  que cambio y donde leer por que.
+                nota = (f" El técnico cambió {tv['titulo'].lower()} calculado: el motivo está "
+                        "en Dinero." if tv and tv.get("nota") else "")
+                puntos.append(_punto("dinero", True, f"Dinero anotado: {plata(total)} en efectivo"
+                                     + detalle + "." + nota))
             else:
                 puntos.append(_punto("dinero", None, "El técnico no anotó el dinero que cobró."))
         return puntos
@@ -746,13 +764,17 @@ def _origen(orden):
                 continue
             miradas += 1
             if leido["duda"]:
-                dudas.append(f"{titulos[requisito]}: {leido['texto']}")
+                dudas.append({"titulo": titulos[requisito], "texto": leido["texto"]})
         if not miradas:
             return None
         if dudas:
+            #  UNA FOTO POR RENGLÓN (04/12/2026, el usuario: «que salga más
+            #  formateado, análisis de foto por separado»). Antes era un solo
+            #  párrafo con siete fotos pegadas por «;».
             return _punto("origen", None,
-                          "Revisá de dónde salieron las imágenes. "
-                          + "; ".join(dudas) + ".")
+                          "Revisá de dónde salió esta imagen:" if len(dudas) == 1 else
+                          f"Revisá de dónde salieron estas {len(dudas)} imágenes:",
+                          detalles=dudas)
         return _punto("origen", True,
                       ("La imagen elegida de la galería no levanta dudas"
                        if miradas == 1 else
@@ -1709,9 +1731,11 @@ def _cuadra_con_el_ticket(orden):
 
 
 def _checklist(orden):
-    from campo.services.validador import verificar_checklist_completo
+    #  Lo mismo que mira «completar» (04/12/2026): una orden terminada sin señal
+    #  con la versión de antes no se marca incompleta por la nueva.
+    from campo.services.validador import verificar_checklist_de_la_orden
 
-    errores = verificar_checklist_completo(orden)
+    errores = verificar_checklist_de_la_orden(orden)
     if not errores:
         return _punto("checklist", True, "El checklist está completo: datos y fotos.", faltan=[])
     faltan = sorted({e["requisito_id"] for e in errores if e.get("requisito_id")})
@@ -1724,10 +1748,12 @@ def _reporte_y_material(orden, cierre):
     valida una persona, sin cierre todavia, no son una falta: se piden al
     finalizar, despues de aprobar (27/11/2026)."""
     if cierre is None and _cierre_despues_de_aprobar(orden):
-        return (_punto("reporte", None, "El reporte de cierre se manda al finalizar, después "
-                                        "de aprobar."),
-                _punto("material", None, "El material se registra al finalizar, después de "
-                                         "aprobar."))
+        #  NI SIQUIERA SE LISTAN (04/12/2026). Se mostraban con «?», como una
+        #  duda, y no lo son: es la verificación de la instalación ANTES de
+        #  aprobar. El usuario: «no deberían salir porque aún no se ha
+        #  cerrado». Sin efecto en el cierre: una instalación que valida una
+        #  persona el Supervisor no la cierra ni la devuelve.
+        return None, None
     return _reporte(cierre), _material(orden, cierre)
 
 

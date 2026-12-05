@@ -239,13 +239,12 @@ def jornadas_y_ordenes(org, fecha) -> tuple:
     from django.db.models import Q
 
     from campo import reparto as R
-    from campo.cuadrillas import JornadaDeCuadrilla, destinatarios
+    from campo.cuadrillas import JornadaDeCuadrilla, con_destinatarios, destinatarios
     from campo.models import OrdenTrabajo
 
     zona = R._zona_de(org)
     jornadas = list(
-        JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha)
-        .select_related("cuadrilla", "cuadrilla__lider", "lider")
+        con_destinatarios(JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha))
         .prefetch_related("zonas").order_by("cuadrilla__nombre"))
     reciben = {j.id: destinatarios(j)["reciben"] for j in jornadas}
     receptores = {j.id: {r["profile"].id for r in reciben[j.id]} for j in jornadas}
@@ -386,9 +385,11 @@ def del_dia(org, fecha, *, con_revision=True) -> dict:
     salud = {}
     try:
         config = SS.configuracion_de(org)
+        #  Todo lo que la regla lee, en cinco consultas para todas (30/11/2026).
+        precarga = SS.precargar(ordenes, ahora=ahora)
         for o in ordenes:
             if o.estado_operativo in SS.EN_EJECUCION:
-                s = SS.calcular(o, ahora=ahora, config=config)
+                s = SS.calcular(o, ahora=ahora, config=config, precarga=precarga)
                 salud[o.id] = {"tipo": s["tipo"], "etiqueta": s["etiqueta"],
                                "minutos_desde_la_referencia": s.get("minutos_desde_la_referencia")}
     except Exception:                                            # noqa: BLE001

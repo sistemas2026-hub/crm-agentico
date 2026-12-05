@@ -361,16 +361,32 @@ def calcular(org, fecha) -> dict:
          "cuentas": {cuadrillas, completas, con_faltantes, sin_carga}}
     """
     from campo import dia_publicado
-    from campo.cuadrillas import JornadaDeCuadrilla, destinatarios
+    from campo.cuadrillas import JornadaDeCuadrilla, con_destinatarios, destinatarios
     from campo.inventario import UbicacionInventario
     from campo.inventario_operacion import PlantillaDeKit
     from campo.labores import Labor, nombres_de_labor
     from campo.services import inventario as inv
-    from campo.services.inventario_operacion import libre
+    from campo.services.inventario_operacion import reservados_de
+
+    #  LO QUE HAY, LEIDO UNA VEZ POR UBICACION (30/11/2026). `existencia` y
+    #  `libre` de a un material hacian dos y cuatro consultas por linea de
+    #  kit: 196 al cargar Programacion. Agrupado son dos o tres por ubicacion,
+    #  con la misma cuenta (`inventario.saldos_de`, `reservados_de`).
+    saldos, reservas = {}, {}
+
+    def _en(ubicacion, material):
+        if ubicacion.id not in saldos:
+            saldos[ubicacion.id] = inv.saldos_de(ubicacion)
+        return saldos[ubicacion.id].get(material.id, CERO)
+
+    def libre(ubicacion, material):
+        if ubicacion.id not in reservas:
+            reservas[ubicacion.id] = reservados_de(ubicacion)
+        return _en(ubicacion, material) - reservas[ubicacion.id].get(material.id, CERO)
 
     jornadas = list(
-        JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha)
-        .select_related("cuadrilla", "cuadrilla__bodega", "cuadrilla__lider", "lider")
+        con_destinatarios(JornadaDeCuadrilla.objects.filter(org=org, fecha=fecha))
+        .select_related("cuadrilla__bodega")
         .prefetch_related("zonas", "cuadrilla__zonas_habituales")
         .order_by("cuadrilla__nombre"))
     kit_de = {lab.codigo: lab.plantilla_de_kit for lab in
@@ -387,12 +403,19 @@ def calcular(org, fecha) -> dict:
     #  estado y la prioridad. Pedirla entera hacia que cargar Programacion
     #  revisara todas las ordenes terminadas DOS veces a la vez -- una para la
     #  pantalla y otra aca, para tirarla.
-    for c in dia_publicado.del_dia(org, fecha,
-                                   con_revision=False)["cuadrillas"]:
-        for o in c["ordenes"]:
-            if o["estado"] in ("completada_campo", "cerrada"):
+    #  Y SIN ARMAR EL DIA ENTERO (01/12/2026). `del_dia` traia ademas el
+    #  seguimiento, los avisos, los bloqueos, las devoluciones, las posiciones
+    #  y el motivo de cada orden que espera: unas cien consultas que se
+    #  tiraban. De cada orden aca se lee el estado y la prioridad, y para eso
+    #  alcanza con lo que Programacion usa para repartirlas por cuadrilla
+    #  --las mismas jornadas y las mismas ordenes, con la misma regla--.
+    del_dia, _reciben, receptores, ordenes = dia_publicado.jornadas_y_ordenes(org, fecha)
+    por_jornada, _sin = dia_publicado.por_jornada_de(del_dia, receptores, ordenes)
+    for j in del_dia:
+        for o in por_jornada[j.id]:
+            if o.estado_operativo in ("completada_campo", "cerrada"):
                 continue
-            peso[c["jornada"]] += PESO_POR_PRIORIDAD.get(o["prioridad"], PESO_SIN_PRIORIDAD)
+            peso[str(j.id)] += PESO_POR_PRIORIDAD.get(o.prioridad or "", PESO_SIN_PRIORIDAD)
 
     filas, pedidos = [], defaultdict(list)
     for j in jornadas:
@@ -471,7 +494,7 @@ def calcular(org, fecha) -> dict:
                 m, antes = linea.material, cuanto_de.get(linea.material_id)
                 cuanto_de[m.id] = (m, (antes[1] if antes else CERO) + linea.cantidad)
         for m, cantidad in sorted(cuanto_de.values(), key=lambda x: x[0].nombre):
-            en_mano = inv.existencia(custodia, m) if custodia is not None else CERO
+            en_mano = _en(custodia, m) if custodia is not None else CERO
             necesita = max(CERO, cantidad - max(CERO, en_mano))
             item = {"material": m.nombre, "unidad": m.unidad,
                     "serializado": m.es_serializado, "kit": cantidad,

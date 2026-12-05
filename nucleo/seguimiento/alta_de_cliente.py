@@ -87,6 +87,9 @@ EN_CURSO = "en_curso"                   # se pidio y todavia no aparece
 NO_RECONOCIDO = "no_reconocido"         # la IP quedo tomada y no se sabe por quien
 FALLO = "fallo"                         # el proveedor dijo que no: no hay cliente
 IP_OCUPADA = "ip_ocupada"               # ANTES de pedir: esa IP la tiene otro
+#  30/11/2026: ANTES de pedir, ya hay un cliente con esa cedula. No se crea:
+#  lo decide una persona (es el mismo, u otro servicio de la misma persona).
+CEDULA_EXISTENTE = "cedula_existente"
 IP_FUERA_DEL_RANGO = "ip_fuera_del_rango"
 PLAN_DESCONOCIDO = "plan_desconocido"
 DATOS_INVALIDOS = "datos_invalidos"
@@ -349,17 +352,32 @@ def _es_el_nuestro(fila: dict, pb, d: dict) -> bool:
     cual, asi que no se exige que coincida -- pero si viene en los dos lados y
     es OTRO, es otra persona, y eso veta.
     """
+    return not por_que_no_es_el_nuestro(fila, pb, d)
+
+
+def por_que_no_es_el_nuestro(fila: dict, pb, d: dict) -> str:
+    """Vacio si el cliente de esa fila es el de ESTE contrato; si no, QUE
+    comprobacion fallo (04/12/2026: en campo, «no es de este contrato» no
+    decia cual, y la evidencia se borro antes de mirarla). Sin ningun dato
+    del cliente: va a la pantalla de la oficina. La regla es la de
+    `_es_el_nuestro`, que lee de aca."""
     campo_nombre = getattr(pb, "campo_nombre_en_router", "") or ""
     campo_doc = getattr(pb, "campo_documento", "") or ""
     leido = _llano(fila.get(campo_nombre)) if campo_nombre else ""
     doc_leido = _digitos(fila.get(campo_doc)) if campo_doc else ""
     doc = _digitos(d.get("documento"))
     if doc and doc_leido and doc != doc_leido:
-        return False
+        return "la cedula no es la del contrato"
     if campo_nombre:
-        return bool(leido) and leido == _llano(d["nombre_en_router"])
+        if not leido:
+            return "el proveedor no trae el nombre en el router"
+        if leido != _llano(d["nombre_en_router"]):
+            return "el nombre en el router no es el del contrato"
+        return ""
     #  Sin como leer el nombre, solo el documento puede reconocerlo.
-    return bool(doc) and doc == doc_leido
+    if not (doc and doc == doc_leido):
+        return "sin nombre en el router, la cedula no lo confirma"
+    return ""
 
 
 # =============================================================================
@@ -369,11 +387,18 @@ def _filas_de(herr, comun, config, tenant: str, ip: str) -> list[dict]:
     """Las filas de UNA lista del proveedor con esa IP, con los campos con que
     se reconoce a un cliente renombrados como los de la lista `comun` (la de
     clientes): una lista de instalaciones puede llamarlos distinto."""
+    return _filas_por(herr, comun, config, tenant,
+                      herr.parametros_de_busqueda_por_ip.ip, ip)
+
+
+def _filas_por(herr, comun, config, tenant: str, filtro: str, valor: str) -> list[dict]:
+    """Las filas de UNA lista del proveedor con `filtro=valor`, renombradas
+    como las de la lista `comun` (ver `_filas_de`)."""
     from nucleo.herramientas import http as ejecutor_http
 
     pb = herr.parametros_de_busqueda_por_ip
     args = dict(getattr(herr, "argumentos_fijos", None) or {})
-    args[pb.ip] = ip
+    args[filtro] = valor
     try:
         crudo = ejecutor_http.ejecutar(herr, args, tenant,
                                        variables_tenant=config.variables_tenant)
@@ -397,6 +422,48 @@ def _quien_tiene(h: dict, config, tenant: str, ip: str) -> list[dict]:
     for otra in h.get("buscar_instalaciones") or []:
         filas += _filas_de(otra, comun, config, tenant, ip)
     return filas
+
+
+def _con_el_documento(h: dict, config, tenant: str, documento: str) -> list[tuple[dict, bool]]:
+    """Quien tiene ESE documento en el proveedor: `(fila, es_instalacion)`.
+
+    30/11/2026. El usuario, despues de un alta que dio «no se pudo confirmar»
+    dos veces: la cedula ya estaba. El proveedor no creaba un cliente con una
+    cedula repetida y la respuesta no lo decia; la IP seguia libre, asi que
+    nadie se enteraba. Se pregunta antes, en las listas que declaran como
+    filtrar por documento (`parametros_de_busqueda_por_ip.documento`).
+
+    LAS FILAS SE COMPARAN ACA, por digitos: si el proveedor ignorara el filtro
+    devolveria la lista entera, y eso no puede hacer pasar a nadie por dueno
+    de una cedula. Lanza `_NoSePudoLeer` si una lista no se pudo leer.
+    """
+    buscado = _digitos(documento)
+    if not buscado:
+        return []
+    comun = h["buscar"].parametros_de_busqueda_por_ip
+    encontradas: list[tuple[dict, bool]] = []
+    for herr in [h["buscar"], *(h.get("buscar_instalaciones") or [])]:
+        pb = herr.parametros_de_busqueda_por_ip
+        filtro = (getattr(pb, "documento", "") or "").strip()
+        if not filtro or not comun.campo_documento:
+            continue
+        for fila in _filas_por(herr, comun, config, tenant, filtro, buscado):
+            if _digitos(fila.get(comun.campo_documento)) == buscado:
+                encontradas.append((fila, bool(pb.son_instalaciones)))
+    return encontradas
+
+
+def _ya_hay_con_esa_cedula(encontradas: list[tuple[dict, bool]], campo_id: str) -> str:
+    """El motivo, con los numeros de lo que se encontro (no es un dato
+    personal: es el numero con que se busca en el proveedor)."""
+    numeros = [str(f.get(campo_id) or "").strip() for f, _ in encontradas]
+    numeros = [n for n in dict.fromkeys(numeros) if n][:3]
+    if len(encontradas) == 1:
+        que = "una instalacion" if encontradas[0][1] else "un cliente"
+    else:
+        que = f"{len(encontradas)} registros"
+    return (f"ya hay {que} con esa cedula en el proveedor"
+            + (f": N.º {', '.join(numeros)}" if numeros else ""))
 
 
 def ip_libre_en_el_proveedor(config, tenant: str, ip: str) -> bool:
@@ -595,7 +662,8 @@ def _lo_rechazo(e: BaseException) -> bool:
 
 def crear(config, tenant: str, *, actor: str, origen: str, datos,
           espera_s: float = ESPERA_S,
-          intervalo_s: float = INTERVALO_S) -> ResultadoAlta:
+          intervalo_s: float = INTERVALO_S,
+          aceptar_cedula_repetida: bool = False) -> ResultadoAlta:
     """Crea al cliente en el proveedor, una sola vez, y confirma leyendolo.
 
     `origen` identifica EL PEDIDO --el contrato y su numero-- y es la base de
@@ -661,6 +729,26 @@ def crear(config, tenant: str, *, actor: str, origen: str, datos,
     if filas:
         return ResultadoAlta(IP_OCUPADA, "esa IP ya la tiene otro cliente",
                              referencia=origen)
+
+    #  1b. ¿YA HAY UN CLIENTE CON ESA CEDULA?  --  30/11/2026. Si lo hay, no se
+    #      pide nada: el proveedor lo rechazaria sin decirlo, y si no lo
+    #      rechazara serian dos fichas de la misma persona. Lo decide una
+    #      persona: es el mismo cliente, u otro servicio de la misma persona
+    #      (y entonces quien llama manda `aceptar_cedula_repetida`).
+    if not aceptar_cedula_repetida:
+        try:
+            con_la_cedula = _con_el_documento(h, config, tenant, d.get("documento", ""))
+        except _NoSePudoLeer as e:
+            registrar("alta_cliente", "no se pudo preguntar quien tiene la cedula: no se crea")
+            return ResultadoAlta(NO_SE_PUDO_COMPROBAR,
+                                 f"no se pudo comprobar si ya hay un cliente con esa cedula ({e})",
+                                 referencia=origen)
+        if con_la_cedula:
+            primero = con_la_cedula[0][0]
+            return ResultadoAlta(CEDULA_EXISTENTE,
+                                 _ya_hay_con_esa_cedula(con_la_cedula, pb.campo_id),
+                                 referencia=origen,
+                                 id_cliente=str(primero.get(pb.campo_id) or ""))
 
     #  2. EL PLAN, en el catalogo vivo del proveedor.
     try:
@@ -851,8 +939,16 @@ def activar(config, tenant: str, *, actor: str, origen: str, datos, id_servicio,
     #  2. LA INSTALACION TIENE QUE ESTAR, CON ESE NUMERO Y DE ESTE CONTRATO.
     if not any(_el_numero(f.get(comun.campo_id)) == numero and _es_el_nuestro(f, comun, d)
                for f in instalaciones):
-        return ResultadoAlta(NO_ENCONTRADA, "no hay en el proveedor una instalacion de "
-                                            "este contrato con ese numero", referencia=origen)
+        #  QUE comprobacion fallo, sin datos del cliente (04/12/2026).
+        con_el_numero = [f for f in instalaciones if _el_numero(f.get(comun.campo_id)) == numero]
+        if not instalaciones:
+            motivo = "no hay en el proveedor ninguna instalacion con la IP del contrato"
+        elif not con_el_numero:
+            motivo = "la instalacion con la IP del contrato tiene otro numero de servicio"
+        else:
+            motivo = ("la instalacion con ese numero no es de este contrato: "
+                      + por_que_no_es_el_nuestro(con_el_numero[0], comun, d))
+        return ResultadoAlta(NO_ENCONTRADA, motivo, referencia=origen)
 
     #  3. EL INTERRUPTOR, sin cache y pegado a la escritura.
     try:

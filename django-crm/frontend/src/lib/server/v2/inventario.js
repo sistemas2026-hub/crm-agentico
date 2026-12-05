@@ -121,7 +121,7 @@ export async function crearUbicacion(ctx, cuerpo) {
  *
  * @param {{cookies: any}} ctx
  * @param {string} serie
- * @returns {Promise<{ activos: any[], error: boolean, noExiste: boolean }>}
+ * @returns {Promise<{ activos: any[], error: boolean, noExiste: boolean, parecidas?: {serie: string, material: string}[] }>}
  */
 export async function leerSerie(ctx, serie) {
   try {
@@ -143,7 +143,10 @@ export async function leerSerie(ctx, serie) {
     // `lib/api-helpers.js` ya dejó documentado al agregar `failure.status`:
     // olfatear la prosa para recuperar un número que estaba ahí al lado.
     const noExiste = e?.status === 404;
-    return { activos: [], error: !noExiste, noExiste };
+    // Las series que se le parecen (04/12): quien tiene el aparato en la mano
+    // suele leer los últimos dígitos de la etiqueta, no los doce.
+    const parecidas = noExiste && Array.isArray(e?.body?.parecidas) ? e.body.parecidas : [];
+    return { activos: [], error: !noExiste, noExiste, parecidas };
   }
 }
 
@@ -243,6 +246,16 @@ export async function reservar(ctx, cuerpo) {
   return apiRequest('/campo/inventario/reservas/', { method: 'POST', body: cuerpo }, ctx);
 }
 
+/**
+ * A las reservas activas SIN plazo de una ubicación se les pone uno: vencen en
+ * `horas` (02/12/2026). Lo decide quien aprieta el botón.
+ * @param {{cookies: any}} ctx @param {string} ubicacion @param {number} horas
+ */
+export async function ponerPlazoReservas(ctx, ubicacion, horas) {
+  return apiRequest('/campo/inventario/reservas/plazo/',
+    { method: 'POST', body: { ubicacion, horas } }, ctx);
+}
+
 /** @param {{cookies: any}} ctx @param {string} id @param {string} motivo */
 export async function liberarReserva(ctx, id, motivo) {
   return apiRequest(`/campo/inventario/reservas/${id}/liberar/`,
@@ -285,6 +298,33 @@ export async function abrirConteo(ctx, ubicacion) {
 export async function anotarConteo(ctx, id, cuerpo) {
   return apiRequest(`/campo/inventario/conteos/${id}/anotar/`,
     { method: 'POST', body: cuerpo }, ctx);
+}
+
+/**
+ * Un conteo con sus líneas (02/12/2026): antes solo se sabía cuántas tenía.
+ * @param {{cookies: any}} ctx @param {string} id
+ */
+export async function leerConteo(ctx, id) {
+  try {
+    return { conteo: await apiRequest(`/campo/inventario/conteos/${id}/`, {}, ctx), error: false };
+  } catch {
+    return { conteo: null, error: true };
+  }
+}
+
+/**
+ * La planilla entera de una vez. Una `cantidad` null quita lo anotado.
+ * @param {{cookies: any}} ctx @param {string} id
+ * @param {{material: string, cantidad: string|null, motivo: string}[]} lineas
+ */
+export async function anotarConteoEnLote(ctx, id, lineas) {
+  return apiRequest(`/campo/inventario/conteos/${id}/anotar/`,
+    { method: 'POST', body: { lineas } }, ctx);
+}
+
+/** Tira un borrador: no escribió nada en el libro. @param {{cookies: any}} ctx @param {string} id */
+export async function descartarConteo(ctx, id) {
+  return apiRequest(`/campo/inventario/conteos/${id}/`, { method: 'DELETE' }, ctx);
 }
 
 /** @param {{cookies: any}} ctx @param {string} id */
@@ -469,4 +509,27 @@ export async function subirImagenMaterial(ctx, id, datos) {
 export async function quitarImagenMaterial(ctx, id) {
   return apiRequest(`/campo/inventario/materiales/${id}/imagen/`,
     { method: 'DELETE' }, ctx);
+}
+
+/**
+ * La ficha lateral de un material (03/12/2026): últimos movimientos y lo
+ * apartado. «Dónde está» no viaja: la página ya tiene las existencias.
+ * @param {{cookies: any}} ctx @param {string} id
+ */
+export async function leerFichaMaterial(ctx, id) {
+  try {
+    return { ficha: await apiRequest(`/campo/inventario/materiales/${id}/ficha/`, {}, ctx), error: false };
+  } catch {
+    return { ficha: null, error: true };
+  }
+}
+
+/**
+ * Corregir nombre o notas de una bodega o vehículo, o darla de baja (04/12).
+ * El backend solo deja dar de baja una ubicación vacía (409 con el motivo).
+ * @param {{cookies: any}} ctx @param {string} id
+ * @param {{nombre?: string, notas?: string, activa?: boolean}} cuerpo
+ */
+export async function editarUbicacion(ctx, id, cuerpo) {
+  return apiRequest(`/campo/inventario/ubicaciones/${id}/`, { method: 'PATCH', body: cuerpo }, ctx);
 }
