@@ -100,18 +100,49 @@ String? _numero(String texto) {
         llano.contains('GIVEN') ||
         RegExp(r'Apellidos|Nombres').hasMatch(l));
   }
-  final int a = lineas.indexWhere((String l) => _llano(l).contains('APELLIDOS'));
-  final int n = lineas.indexWhere((String l) => _llano(l).contains('NOMBRES'));
+  //  PROBADO EN CAMPO CON LA 1.0.45 (04/12/2026): el holograma y el fondo de
+  //  la cédula meten ruido. Un renglón SIN LETRAS no dice nada y se saca
+  //  antes de mirar el orden; el orden sigue siendo el estricto de la cédula
+  //  (la revisión de la 1.0.46 midió que aflojarlo llenaba el nombre con
+  //  «ESTATURA» o «COL» cuando el lector perdía el valor).
+  final List<int> conLetras = <int>[
+    for (int i = 0; i < lineas.length; i++)
+      if (!_sinLetras(lineas[i])) i,
+  ];
+  final List<String> utiles = <String>[for (final int i in conLetras) lineas[i]];
+  final int a = utiles.indexWhere((String l) => _llano(l).contains('APELLIDOS'));
+  final int n = utiles.indexWhere((String l) => _llano(l).contains('NOMBRES'));
   if (a < 0 || n != a + 2) return (null, null);
-  final bool digital = valorAbajo[a] || valorAbajo[n];
+  final bool digital = valorAbajo[conLetras[a]] || valorAbajo[conLetras[n]];
   final int ia = digital ? a + 1 : a - 1;
   final int iN = digital ? n + 1 : n - 1;
-  if (ia < 0 || iN >= lineas.length) return (null, null);
-  final String? apellidos = _comoNombre(lineas[ia]);
-  final String? nombres = _comoNombre(lineas[iN]);
+  if (ia < 0 || iN >= utiles.length) return (null, null);
+  final String? apellidos = _nombreDelRenglon(utiles[ia]);
+  final String? nombres = _nombreDelRenglon(utiles[iN]);
   if (apellidos == null || nombres == null) return (null, null);
   return (apellidos, nombres);
 }
+
+/// El nombre de un renglón. El lector puede partir el valor en piezas
+/// (`renglones.dart` las une con dos espacios) y el holograma meter ruido al
+/// lado: se descartan SOLO las piezas de ruido y se une el resto. Si lo que
+/// queda no es un nombre, nulo.
+String? _nombreDelRenglon(String linea) {
+  final List<String> piezas = <String>[
+    for (final String p in linea.split(RegExp(r'\s{2,}')))
+      if (!_esRuido(p)) p.trim(),
+  ];
+  if (piezas.isEmpty) return null;
+  return _comoNombre(piezas.join(' '));
+}
+
+/// Ruido: menos de tres letras, o una letra repetida cuatro veces seguidas
+/// («MMMMM»), que ningún nombre trae.
+bool _esRuido(String pieza) =>
+    RegExp(r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]').allMatches(pieza).length < 3 ||
+    RegExp(r'([A-Za-z])\1{3,}', caseSensitive: false).hasMatch(pieza);
+
+bool _sinLetras(String linea) => !RegExp(r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]').hasMatch(linea);
 
 bool _esRotuloDeNombre(String linea) {
   final String llano = _llano(linea);
@@ -125,9 +156,14 @@ String? _comoNombre(String linea) {
   const List<String> rotulos = <String>[
     'APELLIDOS', 'NOMBRES', 'NUMERO', 'CEDULA', 'REPUBLICA', 'COLOMBIA', 'IDENTIFICACION', 'FIRMA',
     'CIUDADANIA', 'SURNAME', 'GIVEN', 'NACIONALIDAD',
+    //  El resto de la cédula (revisión de la 1.0.46): si el lector pierde el
+    //  valor, lo que sigue es otro rótulo y no puede entrar como nombre.
+    'ESTATURA', 'SEXO', 'FECHA', 'LUGAR', 'NACIMIENTO', 'EXPEDICION', 'EXPIRACION',
   ];
   final String llano = _llano(v);
   if (rotulos.any(llano.contains)) return null;
+  //  «COL» (la nacionalidad) como PALABRA: «NICOLAS» sí es un nombre.
+  if (llano.split(' ').contains('COL')) return null;
   return v.toUpperCase();
 }
 

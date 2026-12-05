@@ -456,6 +456,36 @@ class _EstadoContrato extends State<ContratoScreen> {
 
   String? _direccionTomadaDelRecibo;
 
+  void _verLoLeido() {
+    const Map<String, String> titulos = <String, String>{
+      'documento': 'Cédula', 'direccion': 'Recibo', 'precinto': 'Precinto',
+    };
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text('Lo que se leyó de las fotos', style: AppTypography.tituloChico),
+                for (final MapEntry<String, String> e in _fotos.entries) ...<Widget>[
+                  const SizedBox(height: AppSpacing.md),
+                  Text(titulos[e.key] ?? e.key,
+                      style: AppTypography.etiquetaGrande.copyWith(color: AppColors.onSurface)),
+                  const SizedBox(height: AppSpacing.xs),
+                  SelectableText(e.value, style: AppTypography.cuerpoChico),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _redibujar() {
     if (mounted) setState(() {});
   }
@@ -1267,6 +1297,19 @@ class _EstadoContrato extends State<ContratoScreen> {
             //  las del ticket; si no trae, el servidor guarda las de este
             //  teléfono al firmar.
             _ubicacion(),
+            //  LO QUE LEYÓ EL TELÉFONO (1.0.46, 04/12/2026): en campo, nombre
+            //  y apellido salieron vacíos y no había cómo saber por qué. El
+            //  texto no sale del teléfono: es el de los documentos que el
+            //  técnico tiene en la mano.
+            if (_fotos.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _verLoLeido,
+                  icon: const Icon(Icons.text_snippet_outlined, size: 18),
+                  label: const Text('Ver lo que se leyó de las fotos'),
+                ),
+              ),
           ],
         ),
         const SizedBox(height: AppSpacing.md),

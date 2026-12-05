@@ -96,6 +96,59 @@ void main() {
     expect(d.nombres, 'JUAN CARLOS');
   });
 
+  //  PROBADO EN CAMPO CON LA 1.0.45 (04/12/2026): el documento salió, nombre y
+  //  apellido no. El holograma y el fondo de la cédula meten ruido: un
+  //  renglón suelto entre el rótulo y su valor, o una pieza al lado del valor.
+  test('un renglón de ruido entre el rótulo y su valor no lo tumba', () {
+    final DatosDeLaCedula d = leerLaCedula('Apellidos\n~\nPEREZ GOMEZ\nNombres\n-\nJUAN CARLOS');
+    expect(d.apellidos, 'PEREZ GOMEZ');
+    expect(d.nombres, 'JUAN CARLOS');
+  });
+
+  test('una pieza de ruido al lado del valor no lo tumba: vale el nombre', () {
+    final DatosDeLaCedula d = leerLaCedula('Apellidos  ¥\nPEREZ GOMEZ  3#Il\nNombres\nJUAN CARLOS  w');
+    expect(d.apellidos, 'PEREZ GOMEZ');
+    expect(d.nombres, 'JUAN CARLOS');
+  });
+
+  test('un renglón con letras entre el rótulo y su valor: ya no es su valor', () {
+    expect(leerLaCedula('Apellidos\nNUIP 1.098.765.432\nPEREZ GOMEZ\nNombres\nJUAN CARLOS').apellidos, isNull);
+  });
+
+  //  REVISIÓN DE LA 1.0.46 (04/12/2026): aflojar la búsqueda llenaba el nombre
+  //  con lo que viniera después. Todos estos quedan VACÍOS.
+  group('lo que no es el valor de su rótulo no entra como nombre', () {
+    void vacio(String texto) {
+      final DatosDeLaCedula d = leerLaCedula(texto);
+      expect(d.apellidos, isNull, reason: texto);
+      expect(d.nombres, isNull, reason: texto);
+    }
+
+    test('falta el valor de «Nombres» y sigue la fila de rótulos',
+        () => vacio('Apellidos\nPEREZ GOMEZ\nNombres\nNacionalidad  Estatura  Sexo'));
+    test('falta el valor y sigue «COL 1.70 M»', () => vacio('Apellidos\nPEREZ GOMEZ\nNombres\nCOL  1.70  M'));
+    test('falta el valor y sigue el lugar de nacimiento',
+        () => vacio('Apellidos\nPEREZ GOMEZ\nNombres\nLugar de nacimiento  BOGOTA D.C.'));
+    test('el nombre leído antes de su rótulo', () => vacio('Apellidos\nPEREZ GOMEZ\nJUAN CARLOS\nNombres\nCOL'));
+    test('la amarilla con el apellido repetido',
+        () => vacio('PEREZ GOMEZ\nAPELLIDOS\nJUAN CARLOS\nPEREZ GOMEZ\nNOMBRES'));
+    test('un apellido partido en dos renglones', () => vacio('Apellidos\nPEREZ\nGOMEZ\nNombres\nJUAN'));
+  });
+
+  test('un valor que el lector partió en dos piezas se lee completo', () {
+    final DatosDeLaCedula d = leerLaCedula('Apellidos\nPEREZ  GOMEZ\nNombres\nJUAN  CARLOS');
+    expect(d.apellidos, 'PEREZ GOMEZ');
+    expect(d.nombres, 'JUAN CARLOS');
+  });
+
+  test('ruido largo de una letra repetida no le gana a un nombre corto', () {
+    expect(leerLaCedula('Apellidos\nPEREZ GOMEZ\nNombres\nANA  MMMMM').nombres, 'ANA');
+  });
+
+  test('un nombre que contiene «COL» no es el rótulo de nacionalidad', () {
+    expect(leerLaCedula('Apellidos\nPEREZ GOMEZ\nNombres\nNICOLAS').nombres, 'NICOLAS');
+  });
+
   test('una marca rara del lector sobre una letra no tumba el nombre', () {
     final DatosDeLaCedula d = leerLaCedula('Apellidos\nPEREZ DIAŹ\nNombres\nJUAN CARLOS');
     expect(d.apellidos, 'PEREZ DIAZ');

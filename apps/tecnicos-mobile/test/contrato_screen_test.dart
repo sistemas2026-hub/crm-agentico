@@ -606,6 +606,29 @@ void main() {
       expect(find.text('Al firmar, esta persona:'), findsNothing);
     });
 
+    //  1.0.46 (04/12/2026): en campo, nombre y apellido salieron vacíos y no
+    //  había cómo saber qué leyó el teléfono. Ahora se ve, en el teléfono.
+    testWidgets('«Ver lo que se leyó de las fotos» muestra el texto de cada foto', (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarParaOtro(_ApiFalsa(lectura: _conOtroTitular()), <String, String>{
+        'documento': cedulaDeOtro, 'direccion': 'Dirección:  KR 1 CL 2 - 3',
+      }));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Ver lo que se leyó de las fotos'));
+      await t.pumpAndSettle();
+      expect(find.text('Cédula'), findsOneWidget);
+      expect(find.text(cedulaDeOtro), findsOneWidget);
+      expect(find.text('Recibo'), findsOneWidget);
+      expect(find.text('Dirección:  KR 1 CL 2 - 3'), findsOneWidget);
+    });
+
+    testWidgets('sin fotos leídas no hay nada que ver', (WidgetTester t) async {
+      _telefonoAlto(t);
+      await t.pumpWidget(montarParaOtro(_ApiFalsa(lectura: _conOtroTitular()), <String, String>{}));
+      await t.pumpAndSettle();
+      expect(find.text('Ver lo que se leyó de las fotos'), findsNothing);
+    });
+
     testWidgets('elegido «otra persona» sin foto: abre así, vacío para escribir', (WidgetTester t) async {
       _telefonoAlto(t);
       await t.pumpWidget(montarParaOtro(_ApiFalsa(lectura: _conOtroTitular()), <String, String>{}));
