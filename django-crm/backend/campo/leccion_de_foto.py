@@ -276,9 +276,14 @@ def como_se_dice(leccion) -> dict:
     from campo.services.inventario import nombre_de
 
     examen = leccion.examen if isinstance(leccion.examen, dict) else {}
+    #  LA QUE LLEGO EN UN PAQUETE (`campo/paquete_de_lecciones.py`) NO TIENE
+    #  QUIEN NI FOTO, y en esta base no paso ningun examen: la pantalla lo dice
+    #  en el lugar del nombre, en vez de mostrarla como una mas.
+    quien = (nombre_de(leccion.profile) if leccion.profile
+             else "importada, sin examen aquí" if examen.get("importada") else "")
     return {"id": str(leccion.id), "veredicto": leccion.veredicto,
             "texto": leccion.texto, "frase": frase(leccion.veredicto, leccion.texto),
-            "quien": nombre_de(leccion.profile) if leccion.profile else "",
+            "quien": quien,
             "cuando": leccion.created_at.isoformat() if leccion.created_at else None,
             "examen": ({"total": int(examen.get("total") or 0),
                         "aciertos": int(examen.get("aciertos") or 0)}

@@ -3145,10 +3145,47 @@ Lo que «no lo dejaba seguir» no era el evaluador. En su Dexter local la instal
 
 **NO VERIFICADO:**
 - las lecciones de precinto y de caja cerrada en una instalación posterior, y las cuatro con fotos reales de técnicos: las de prueba se tomaron a una pantalla, con mucho acercamiento. La de caja cerrada acepta un acercamiento de la tapa aunque la plantilla pide la caja entera: lo decidió el usuario, avisado;
-- **lo aprendido en local no viaja con el despliegue**: las lecciones son datos de la base local. El paquete para llevarlas a producción no está construido;
+- **lo aprendido en local no viaja con el despliegue**: las lecciones son datos de la base local. Viajan en el paquete de §8.70, y así se cargaron en producción el 06/12/2026;
 - una lección «tentadora» contra una de guardia con el modelo real (que el fondo blanco es normal): las dos que se probaron no cambiaron su propia foto, así que el examen no llegó a correr. Que una de guardia que deja de decir «catálogo» frena la lección está probado con el evaluador de mentira;
 - dos personas guardando a la vez: el cerrojo (`select_for_update`) corrió en PostgreSQL con una sola;
 - **en producción hay miradas que tardan más de 45 s** (medido en local: 52,6 y 55,8 s): `inspeccion_visual.analizar` las corta y la foto queda «no se pudo mirar» hasta el reintento. Es de antes de este cambio y no se tocó;
-- producción: la migración `0077_leccion_de_foto` corre con el despliegue, y allí todavía no hay ninguna lección;
+- la pantalla en producción: se desplegó el 06/12/2026 (`e24391a8`; la migración `0077_leccion_de_foto` se aplicó a las 10:52:59 de Bogotá y la web sirve la versión nueva), pero no había una instalación en «Por activar» con qué abrirla;
 - cuánto bajan las dudas en producción (77 de 92): se mide después de enseñar con sus fotos reales.
 
+---
+
+### 8.70 DECISIÓN — El paquete de lecciones: lo aprendido en un Dexter se carga en otro sin repetir el entrenamiento (06/12/2026)
+
+**El pedido.** El usuario, después de enseñarle cuatro lecciones al evaluador en su Dexter local: *«como podemos hacer para que el entrenamiento que se esta haciendo en local suba a produccion sin tener que repetir el proceso»*.
+
+**Lo que pasaba, medido.** Las lecciones de §8.69 son datos de la base donde se enseñaron. El despliegue del 06/12/2026 llevó el código y la tabla llegó vacía: cuatro lecciones vigentes en local, cero en producción.
+
+**La decisión.** Dos comandos, `exportar_lecciones_de_foto` e `importar_lecciones_de_foto` (`campo/paquete_de_lecciones.py`):
+
+1. **Viaja la regla y nada más.** De qué foto de la plantilla es (código del tipo de trabajo y `requisito_id`), hacia dónde empuja y la frase. El paquete no lleva ningún identificador: ni la empresa, ni la foto con la que se enseñó, ni la orden, ni quién. La empresa de destino la elige quien importa, y la foto de la plantilla se busca allá por su nombre.
+2. **Las puertas de una lección nueva, menos las que piden una foto.** El veredicto, la frase limpia y no corta, que no traiga un dato con forma de dato de un cliente, que la plantilla **vigente** del destino pida esa foto, que no sea un documento privado, y el tope por foto. Una rechazada no frena a las demás, y cada una dice por qué.
+3. **Cargar dos veces no duplica.** La que ya está (la misma frase, vigente, para esa foto) se saltea, también si allá la enseñaron con otras palabras de encabezado.
+4. **La que se quitó en el destino no vuelve por un paquete.** Quitar una lección es decir que dejaba pasar lo que no debía; el paquete siguiente, hecho donde sigue vigente, la reviviría sin que nadie lo decida. Si se la quiere otra vez, se enseña desde la pantalla, con su examen.
+5. **Simula por defecto** y dice a qué base se conectó antes de escribir. No imprime la frase de ninguna lección.
+6. **La pantalla dice que es importada.** Donde iría el nombre de quien la enseñó dice «importada, sin examen aquí». Se quita como cualquier otra.
+
+**Lo que no garantiza, y se sabe.** **En el destino no hay examen.** El examen vuelve a mirar las fotos corregidas de esa base, y una base que recién recibe la función no tiene ninguna; además la foto con la que se enseñó no viajó. La lección llega con el resultado del examen de origen guardado aparte (`examen["importada"]`), no como si lo hubiera pasado allá. Tampoco se comprueba que la plantilla del destino pida lo mismo de esa foto que la del origen: se busca por nombre.
+
+**Cómo se corrió contra producción.** Desde la PC del operador, con el comando dentro del contenedor local del backend (el mismo commit desplegado, más el comando) y la base de producción pasada por el entorno del proceso (`docker exec -e`, sin valores en la línea de comandos ni en la salida): primero el simulacro, después `--aplicar`. También se puede correr en la terminal del servidor, con el paquete por la entrada (`importar_lecciones_de_foto --org <empresa> -`).
+
+**VERIFICADO:**
+- backend, `test_paquete_de_lecciones`: 29 de 29 en PostgreSQL y en SQLite, y con las dos suites de §8.69, 103 de 103 en PostgreSQL:
+  - el efecto: en la otra empresa, lo que viaja junto a una foto de ese tipo lleva la frase, y solo junto a esa foto;
+  - el paquete no trae ningún identificador; salen solo las vigentes de esa empresa;
+  - simular no escribe; dos veces no duplica; lo quitado allá no vuelve; el tope vale también dentro de un mismo paquete;
+  - nueve motivos de rechazo, cada uno con su nombre, y la lección buena del mismo paquete se guarda igual;
+  - manda la plantilla publicada más nueva del destino, no una vieja ni un borrador; el tipo de trabajo de otra empresa no sirve;
+  - un paquete roto se dice (10 formas) y se lee con la marca que le pone la consola de Windows;
+  - los comandos, con archivos de verdad: lo que sale de uno entra al otro, por archivo y por la entrada.
+- **mutaciones:** 14, en dos tandas. Fallaron las 11 y las 5 pruebas que apuntaban a ellas y pasaron las demás; los archivos se restauraron byte a byte.
+- **en producción (06/12/2026):** el simulacro dijo «se guardaría: 4» con 0 vigentes; con `--aplicar`, «guardada: 4» y 4 vigentes, todas de Rapilink y del tipo `traslado_servicio` (el de las instalaciones allá: 107 órdenes, y su plantilla vigente pide las cuatro fotos). Leído después en la base de producción: lo que viaja junto a la foto más nueva de cada uno de los cuatro tipos lleva su lección. Un segundo simulacro dijo «ya estaba: 4».
+
+**NO VERIFICADO:**
+- que el evaluador dude menos en producción con estas cuatro: se enseñaron con fotos tomadas a una pantalla, y no hubo una instalación nueva después de cargarlas;
+- el rótulo «importada, sin examen aquí» en la pantalla de producción: el código que lo escribe todavía no se desplegó, así que hasta entonces esas lecciones se ven sin nombre al lado;
+- el comando corrido en la terminal del servidor (se corrió desde la PC del operador).
