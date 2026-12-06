@@ -62,6 +62,21 @@ def formulario_del_trabajo(orden) -> dict:
             "obligatorio": _obligatorio(c),
             "sin_responder": _vacio(valor),
         })
+    #  «NO PUDE ACTIVAR LA ONU» (06/12/2026) no es de ninguna plantilla: es un
+    #  aviso del técnico a la oficina. Se muestra con sus palabras, no con su
+    #  clave. Ver `campo/onu_antes_de_enviar.py`.
+    from campo import onu_antes_de_enviar
+
+    datos.pop(onu_antes_de_enviar.CLAVE, None)
+    aviso = onu_antes_de_enviar.declarado(orden)
+    if aviso is not None:
+        campos.append({
+            "id": onu_antes_de_enviar.CLAVE,
+            "titulo": ("La ONU" if aviso["motivo"] == onu_antes_de_enviar.YA_ESTABA
+                       else "No pudo activar la ONU"),
+            "tipo": None, "valor": aviso["texto"],
+            "obligatorio": False, "sin_responder": False,
+        })
     #  Un valor guardado con una plantilla anterior se muestra igual: lo que
     #  el técnico escribió no desaparece porque la plantilla cambió.
     for cid, valor in datos.items():

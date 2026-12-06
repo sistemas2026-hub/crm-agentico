@@ -41,15 +41,43 @@ def _valida_una_persona(obj: OrdenTrabajo) -> bool:
     Nunca levanta: este dato no puede tumbar el detalle de la orden. Ante la
     duda dice que no, y la entrega igual la decide el servidor al confirmarla
     (`InstalacionEntregadaView`)."""
-    from campo.contrato import configuracion_de, vigente_de
+    from campo.contrato import vigente_de
 
     try:
-        if not configuracion_de(obj.org).get("validar_antes_de_activar"):
+        if not _config_de_contrato(obj).get("validar_antes_de_activar"):
             return False
         labor = getattr(obj.tipo_trabajo_version.work_type, "labor", "") or ""
         return labor == "instalacion" or vigente_de(obj) is not None
     except Exception:                                            # noqa: BLE001
         return False
+
+
+def _config_de_contrato(obj: OrdenTrabajo) -> dict:
+    """La configuracion de contrato de la empresa de la orden, UNA vez por
+    orden: la leen `_valida_una_persona` y `_la_onu_antes_de_enviar`, y el
+    detalle se pide por cada orden en cada sincronizacion del telefono."""
+    guardada = getattr(obj, "_config_de_contrato", None)
+    if guardada is None:
+        from campo.contrato import configuracion_de
+
+        guardada = configuracion_de(obj.org)
+        obj._config_de_contrato = guardada
+    return guardada
+
+
+def _la_onu_antes_de_enviar(obj: OrdenTrabajo) -> dict:
+    """`{pide_activar_onu, onu_activada}` (06/12/2026): si la app exige activar
+    la ONU antes de enviar esta orden a validacion, y si ya quedo activada.
+    Ver `campo/onu_antes_de_enviar.py`.
+
+    Nunca levanta: este dato no puede tumbar el detalle de la orden. Ante la
+    duda no la pide, que es no frenar al tecnico."""
+    from campo import onu_antes_de_enviar
+
+    try:
+        return onu_antes_de_enviar.para_la_app(obj, _config_de_contrato(obj))
+    except Exception:                                            # noqa: BLE001
+        return {"pide_activar_onu": False, "onu_activada": False}
 
 
 def _origen(obj: OrdenTrabajo) -> dict:
@@ -338,6 +366,10 @@ class OrdenTrabajoDetailSerializer(serializers.ModelSerializer):
             #  `traslado_servicio`: el tecnico nunca veia el boton para entregar
             #  y el ticket no se cerraba (OT-501).
             "valida_una_persona": _valida_una_persona(obj),
+            #  LA ONU SE ACTIVA ANTES DE ENVIAR A VALIDACION (06/12/2026): si la
+            #  app lo exige en esta orden y si ya quedo activada. Lo decide el
+            #  servidor, por lo mismo que lo de arriba: la app no adivina.
+            **_la_onu_antes_de_enviar(obj),
             # Los pasos del procedimiento ya venian con la plantilla y nadie
             # los entregaba: la aplicacion los dibujaba de ejemplo.
             "pasos": v.esquema.get("pasos", []),

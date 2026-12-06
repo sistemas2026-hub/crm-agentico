@@ -37,6 +37,8 @@ class FuenteDeEjecucionFalsa implements FuenteDeEjecucion {
     this.puntosDeTv,
     this.labor,
     this.validaUnaPersona = 0,
+    this.pideActivarOnu,
+    this.onuActivada,
   })  : campos = campos ?? camposTipicos,
         requisitos = requisitos ?? requisitosTipicos,
         valores = valores ?? <String, dynamic>{},
@@ -72,6 +74,24 @@ class FuenteDeEjecucionFalsa implements FuenteDeEjecucion {
   /// omisión 0: las pruebas de siempre son de un trabajo que se finaliza.
   final String? labor;
   final int? validaUnaPersona;
+
+  /// Lo de la ONU antes de enviar (06/12/2026), como lo guarda la base: 1/0,
+  /// o nulo si el detalle no lo trajo (una orden bajada antes de la v34).
+  final int? pideActivarOnu;
+  int? onuActivada;
+
+  /// Las órdenes que la pantalla marcó como «ONU activada».
+  final List<String> onusMarcadas = <String>[];
+
+  @override
+  Future<void> marcarOnuActivada({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  }) async {
+    onusMarcadas.add(ordenId);
+    onuActivada = 1;
+  }
 
   /// Los consumos que la pantalla encoló.
   final List<Map<String, dynamic>> consumos = <Map<String, dynamic>>[];
@@ -229,6 +249,8 @@ class FuenteDeEjecucionFalsa implements FuenteDeEjecucion {
         'tipo_codigo': tipoCodigo,
         'labor': labor,
         'valida_una_persona': validaUnaPersona,
+        'pide_activar_onu': pideActivarOnu,
+        'onu_activada': onuActivada,
         'schema_version': 1,
         'correccion_json': correccionJson,
         // La ficha que el motor congeló al despachar. Los valores son los

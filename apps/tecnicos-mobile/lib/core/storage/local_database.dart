@@ -112,7 +112,7 @@ class LocalDatabase {
 
     final db = await openDatabase(
       path,
-      version: 33,
+      version: 34,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -213,6 +213,21 @@ class LocalDatabase {
     // cada sincronización y la elección se perdería.
     if (oldVersion < 33) {
       await _crearTitularDelContrato(db);
+    }
+
+    // v34 (06/12/2026): LA ONU SE ACTIVA ANTES DE ENVIAR A VALIDACIÓN. El
+    // usuario: «cómo se hace si el técnico se le olvidó activar la ONU». Si
+    // esta orden lo exige y si ya quedó activada lo dice el servidor
+    // (`tipo.pide_activar_onu`, `tipo.onu_activada`). 1/0, o nulo si el
+    // detalle todavía no lo trajo: mientras, no se exige. Aditiva.
+    if (oldVersion < 34) {
+      final infoOr = await db.rawQuery('PRAGMA table_info(local_ordenes);');
+      final colsOr = infoOr.map((c) => c['name'] as String).toSet();
+      for (final String columna in <String>['pide_activar_onu', 'onu_activada']) {
+        if (infoOr.isNotEmpty && !colsOr.contains(columna)) {
+          await db.execute('ALTER TABLE local_ordenes ADD COLUMN $columna INTEGER;');
+        }
+      }
     }
 
     // v15: el seguimiento de la intervencion, para poder leerlo sin señal.
@@ -970,6 +985,24 @@ class LocalDatabase {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  /// LA ONU QUEDÓ ACTIVADA, y esta pantalla lo vio (06/12/2026). El servidor
+  /// lo va a decir en la próxima lectura de la orden; hasta entonces —y sin
+  /// señal— el teléfono lo recuerda, para no volver a pedir que la activen.
+  /// Nunca la DESmarca: eso solo lo dice el servidor.
+  Future<void> marcarOnuActivada({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  }) async {
+    final db = await database;
+    await db.update(
+      'local_ordenes',
+      <String, Object?>{'onu_activada': 1},
+      where: 'id = ? AND org_id = ? AND profile_id = ?',
+      whereArgs: <Object?>[ordenId, orgId, profileId],
+    );
+  }
+
   static Future<void> _crearSelloDelArranque(DatabaseExecutor db) async {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS local_arranque_del_dia (
@@ -1315,6 +1348,8 @@ class LocalDatabase {
         tipo_codigo TEXT NOT NULL,
         labor TEXT,
         valida_una_persona INTEGER,
+        pide_activar_onu INTEGER,
+        onu_activada INTEGER,
         material_habitual_json TEXT,
         puntos_de_tv_json TEXT,
         work_type_version_id TEXT,
@@ -1546,6 +1581,9 @@ class LocalDatabase {
                   'labor',
                   // Y si la revisa una persona antes de cerrarse (27/11/2026).
                   'valida_una_persona',
+                  // Y lo de la ONU antes de enviar (06/12/2026).
+                  'pide_activar_onu',
+                  'onu_activada',
                   // Y el material que se precarga, y los puntos de TV (26/11/2026).
                   'material_habitual_json',
                   'puntos_de_tv_json',
@@ -1633,6 +1671,18 @@ class LocalDatabase {
         tipoObj['valida_una_persona'] is bool
             ? (tipoObj['valida_una_persona'] == true ? 1 : 0)
             : null,
+      ),
+      //  LA ONU ANTES DE ENVIAR (06/12/2026). Un servidor de antes no lo
+      //  manda: queda nulo y la app no lo exige.
+      'pide_activar_onu': soloDetalle(
+        'pide_activar_onu',
+        tipoObj['pide_activar_onu'] is bool
+            ? (tipoObj['pide_activar_onu'] == true ? 1 : 0)
+            : null,
+      ),
+      'onu_activada': soloDetalle(
+        'onu_activada',
+        tipoObj['onu_activada'] is bool ? (tipoObj['onu_activada'] == true ? 1 : 0) : null,
       ),
       'material_habitual_json': soloDetalle(
         'material_habitual_json',

@@ -868,7 +868,13 @@ class GuardarDatosTrabajoView(APIView):
             if revision_base < orden_fresca.revision:
                 # Comprobar si hay colisión en los mismos campos modificados
                 datos_actuales = orden_fresca.datos or {}
-                claves_conflicto = [k for k in nuevos_valores if k in datos_actuales and datos_actuales[k] != nuevos_valores[k]]
+                #  EL AVISO DE LA ONU (06/12/2026) no choca: es la última
+                #  palabra del técnico y se guarda LIMPIO, así que lo guardado
+                #  puede no ser idéntico a lo que el teléfono vuelve a mandar.
+                from campo import onu_antes_de_enviar
+                claves_conflicto = [k for k in nuevos_valores
+                                    if k != onu_antes_de_enviar.CLAVE
+                                    and k in datos_actuales and datos_actuales[k] != nuevos_valores[k]]
                 if claves_conflicto:
                     return Response(
                         {
@@ -884,8 +890,11 @@ class GuardarDatosTrabajoView(APIView):
             #  EL COBRO DE TV (01/12/2026) no es un dato de la plantilla: sus
             #  claves `_tv_*` se validan con su propia regla (valor distinto
             #  del calculado = con explicacion). Ver `campo/puntos_de_tv.py`.
-            from campo import puntos_de_tv
+            from campo import onu_antes_de_enviar, puntos_de_tv
             de_la_plantilla, del_cobro = puntos_de_tv.separar(nuevos_valores)
+            #  «NO PUDE ACTIVAR LA ONU» (06/12/2026) tampoco es de la plantilla,
+            #  y NUNCA se rechaza: se limpia. Ver `campo/onu_antes_de_enviar.py`.
+            de_la_plantilla, aviso_de_la_onu = onu_antes_de_enviar.separar(de_la_plantilla)
             valores_limpios, errores = validar_campos_tecnicos(esquema, de_la_plantilla)
             #  LO VÁLIDO EN UNA VERSIÓN ANTERIOR SE ACEPTA (04/12/2026): la orden
             #  pudo pasar a la versión nueva con respuestas del formulario viejo
@@ -908,6 +917,7 @@ class GuardarDatosTrabajoView(APIView):
                     {"guardado": False, "errores": errores},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            valores_limpios.update(aviso_de_la_onu)
 
             # Aplicar delta
             datos_actualizados = dict(orden_fresca.datos or {})

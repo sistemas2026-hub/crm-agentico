@@ -114,7 +114,7 @@ Dexter tiene **tres tipos de usuario**: el **cliente final** del ISP (por WhatsA
 | **Bandeja** | Operador | El relevo IA ↔ persona: control, asignación, tomar y devolver, aprobar acciones, ventana de 24 h, plantillas, rótulos, reincidencia, carga del equipo; no leídos, etiquetas por chat, respuestas rápidas con «/», búsqueda en los mensajes; ubicación, contacto y reacción del cliente | `/conversaciones` (§8.11, §8.16, §8.20) |
 | **Tickets y casos** | Operador | CRM con importación y conciliación horaria con WispHub, área por departamento, alta de tickets en WispHub, calidad (encuesta de cierre por WhatsApp) | `/tickets` (§8.14, §8.15) |
 | **Supervisor y Despacho** | Coordinador / NOC | Detecta situaciones de red, clasifica la labor de cada ticket, arma de madrugada la jornada de cada cuadrilla por zona y labor, propone material del día por bodega y kit, revisa el cierre de cada orden y le recuerda al técnico lo vencido. La oficina le corrige cómo miró cada foto y le enseña por qué: lo aprendido vale para las fotos siguientes de ese tipo (§8.68, §8.69) | `/supervisor-noc` |
-| **App de campo** | Técnico | Órdenes del día en el orden del Supervisor, trabajo sin señal, novedades de un toque, cierre con fotos, material recibido y escaneo de equipos. En una instalación: el contrato firmado en el teléfono (la IP la pone el servidor), el material precargado, «Activar ONU» en SmartOLT, apagado de fábrica (§8.34, §8.36), y el efectivo que cobra, que la oficina recibe en «Dinero de técnicos» (§8.37) | `apps/tecnicos-mobile` (Flutter) |
+| **App de campo** | Técnico | Órdenes del día en el orden del Supervisor, trabajo sin señal, novedades de un toque, cierre con fotos, material recibido y escaneo de equipos. En una instalación: el contrato firmado en el teléfono (la IP la pone el servidor), el material precargado, «Activar ONU» en SmartOLT, apagado de fábrica (§8.34, §8.36), que la app exige antes de enviar a validación, con «No pude activarla» para cuando no se puede (§8.71), y el efectivo que cobra, que la oficina recibe en «Dinero de técnicos» (§8.37) | `apps/tecnicos-mobile` (Flutter) |
 | **Inventario** | Bodega | Bodegas, custodia por técnico, material apartado por orden, devoluciones | `/inventario` |
 | **Mensajes automáticos** | Empresa | Catálogo de 12 avisos por WhatsApp (ticket creado y cerrado, visita programada, recordatorio de pago, suspensión, confirmación y rechazo de pago, promesa, bienvenida, encuesta…), cada uno con su plantilla, su interruptor y su modo prueba. **Tienen disparador la encuesta y, desde el 30/10/2026 (sin desplegar), la visita programada**: los demás se configuran y no salen. Todo aviso proactivo pasa por `POST /avisos/evento` (`nucleo/seguimiento/avisos.py`), que aplica el horario de la empresa y busca el número | `nucleo/config/mensajes_catalogo.py` |
 | **Centro de mando** | Dirección | Estado en vivo de cada agente | `/centro-mando` |
@@ -3189,3 +3189,53 @@ Lo que «no lo dejaba seguir» no era el evaluador. En su Dexter local la instal
 - que el evaluador dude menos en producción con estas cuatro: se enseñaron con fotos tomadas a una pantalla, y no hubo una instalación nueva después de cargarlas;
 - el rótulo «importada, sin examen aquí» en la pantalla de producción: el código que lo escribe todavía no se desplegó, así que hasta entonces esas lecciones se ven sin nombre al lado;
 - el comando corrido en la terminal del servidor (se corrió desde la PC del operador).
+
+### 8.71 DECISIÓN — La ONU se activa antes de enviar a validación: la app no deja enviar sin activarla, con una salida que le avisa a la oficina (06/12/2026)
+
+**El pedido.** El usuario, mirando en «Por activar» una instalación con «La ONU no aparece activada desde la app: revísala en SmartOLT»: *«como se hace si el tecnico se le olvido activar la onu»*. Y después: *«construyelo»*.
+
+**Lo que pasaba.** Nada se lo recordaba al técnico. La app dejaba enviar a validación sin tocar «Activar ONU», y la oficina se enteraba al revisar, con el técnico ya en otra casa: activarla a mano en SmartOLT o devolverle el trabajo.
+
+**La decisión.**
+
+1. **El servidor dice si esta orden la pide.** En el detalle de la orden (`tipo.pide_activar_onu` y `tipo.onu_activada`; `campo/onu_antes_de_enviar.py`): la pide si la empresa tiene encendido «Activar ONU» **y** la plantilla de esa orden tiene el botón en algún paso. No hay ninguna empresa en el código: sale de la configuración de cada una y de su plantilla. Si no se puede saber, contesta que no la pide; nunca tumba el detalle.
+2. **La app no deja enviar sin activarla.** Es la última línea del mismo checklist que decide «Enviar a validación» (`CierreDeOrden`): primero se nombran los datos y las fotos que faltan, y cuando solo falta la ONU sale «Falta activar la ONU» con dos salidas: «Ir a activarla», que lleva al paso donde está el botón, y «No pude activarla».
+3. **La salida: «No pude activarla», con su motivo.** No hay señal en el sitio, la ONU no aparece en la red, la activación dio error, u otro motivo (escrito, de al menos 5 letras). Con eso sí envía. El motivo viaja en los datos de la orden (`_onu_no_activada`) por la cola de siempre: se guarda sin señal y sube sola.
+4. **La oficina lo lee antes de aprobar.** El punto de la ONU de «Lo que revisó Dexter» sigue en «revisar» —no pasa a «no cerrar»— y dice: «El técnico avisó que no pudo activar la ONU: *motivo*. Actívala en SmartOLT antes de aprobar, o devuélvele el trabajo.» También sale en el formulario del trabajo, con sus palabras y no con la clave. Si la ONU quedó activada o la activación está en curso, manda eso y no el aviso.
+5. **La que ya estaba activada no es un «no pude».** Buscar la ONU solo lee: si la búsqueda la encuentra ya autorizada no hay nada que activar y no queda ningún pedido en el servidor, así que la app exigiría algo que no se puede hacer. La app lo avisa sola, con el serial, y la oficina lee: «El técnico avisó que la ONU ya estaba activada en la red (serial …): revisa en SmartOLT que sea la de este cliente antes de aprobar.»
+
+**Lo que el servidor NO hace, a propósito.**
+
+- **No rechaza un envío a validación sin ONU.** Los teléfonos con una versión anterior no conocen el aviso: un rechazo los dejaría con el trabajo trabado. El freno es de la app; el servidor le sigue avisando a la oficina, como antes.
+- **No rechaza un aviso mal formado: lo limpia.** El teléfono manda juntas todas las respuestas pendientes de una orden, y un rechazo las deja todas sin subir (`sync_queue_service._procesarDatosDirty`). Un motivo que no conoce queda como «otro», y el detalle se acota a 200 letras, sin saltos de línea.
+- **No compara el aviso contra la revisión vieja.** Lo guardado está limpio y puede no ser igual a lo que el teléfono reenvía: chocaría para siempre.
+- **El aviso no va al modelo.** Es texto libre del técnico para la oficina; el cotejo del reporte con el ticket lo excluye por su nombre.
+
+**La app solo ofrece la salida donde el servidor pidió la ONU.** Una clave que no es de la plantilla el servidor la rechaza, y un servidor que todavía no conoce el aviso rechazaría la app nueva. Como el aviso solo se ofrece y se manda cuando el servidor contestó que la pide —y uno viejo nunca lo contesta—, la app nueva puede llegar antes que el servidor sin trabar a nadie.
+
+**Lo que no se exige.** Una orden bajada antes de la versión 34 de la base del teléfono, hasta que se vuelve a leer (frenar por un dato que el teléfono todavía no tiene sería peor que no recordarlo una vez); un botón con «mostrar solo si…» que no se cumple; y el cierre después de aprobada, donde la oficina ya decidió.
+
+**Medido antes de construir.**
+
+- **Producción (solo lectura, 06/12/2026):** Rapilink tiene encendidos «Activar ONU» y «validar antes de activar». La plantilla vigente de las instalaciones (`traslado_servicio`, versión 10, 4 pasos) tiene el botón en el paso 3, «Instalación», sin condición; «Enviar a validación» sale en el último. Hay 89 órdenes abiertas de ese tipo. Con el código nuevo leyendo esa base, la regla contesta «la pide, sin activar», y ninguna orden lleva la clave del aviso.
+- **Local (dentro de una transacción que se deshizo):** el detalle de dos órdenes de instalación contestó `pide_activar_onu: true`, `onu_activada: false`; mandar el aviso por el camino del teléfono contestó 200, y el punto de la ONU de la oficina salió con el texto nuevo.
+
+**VERIFICADO:**
+
+- backend, `test_onu_antes_de_enviar`: 37 de 37 en SQLite; en PostgreSQL, junto con los otros 45 archivos de prueba que tocan lo que cambió (el detalle de la orden, el guardado de los datos, la revisión del cierre, el formulario del trabajo y el cotejo), 694 de 694. No hace falta ninguna migración:
+  - el detalle, por su ruta real: la pide y dice si quedó activada; con la empresa apagada, sin el botón en la plantilla o sin configuración, no la pide; si falla leerlo, no tumba el detalle ni la da por activada; la configuración se lee una vez por orden;
+  - el aviso, por la ruta de los datos: llega junto con las demás respuestas y se guarda limpio; siete formas mal hechas, ninguna rechazada; se puede quitar; ninguna otra clave fuera de la plantilla pasa; reenviarlo con la revisión vieja no choca;
+  - la oficina: sin aviso dice lo de siempre; con aviso, el motivo y qué hacer; activada o activándose, el aviso no se dice; la que ya estaba se dice distinto; en el formulario sale con sus palabras; y no va entre lo que se le manda al modelo, tampoco si estuviera guardado como un texto suelto.
+- app, la batería completa: 1.736 pasaron y 1 se omitió (ya se omitía), y `dart analyze` no encontró nada nuevo:
+  - la regla y el checklist, sin Flutter; la pantalla de ejecución (16 pruebas: frena y ofrece las dos salidas, «Ir a activarla» cambia de paso, «No pude activarla» guarda y sigue al resumen de envío, «Otro motivo» exige escribir, lo activado según el servidor o visto en la pantalla no frena, la búsqueda que la encuentra activada avisa sola, otro dato que falta se nombra primero, y donde no se exige no se ofrece ni se avisa);
+  - el detalle del servidor → la base del teléfono → la regla, y el aviso de ida hasta la cola de envío;
+  - la base del teléfono: una nueva trae las dos columnas, y una de la versión 33 con órdenes se actualiza sin perderlas.
+- **mutaciones:** en el servidor, 21 en cinco tandas: tres de conjunto y dos para repetir solas las siete que en su tanda quedaban tapadas por otra (o no estaban, como la del cotejo); cada una hizo fallar la prueba que le apuntaba. En la app, 17 en tres tandas —fueron por tanda, no de a una— y 2 repetidas solas; en cada tanda fallaron las pruebas de lo que se había roto. Los archivos se restauraron byte a byte las dos veces.
+- la app 1.0.48: compilada contra el servidor de producción y firmada con la clave de siempre (comprobado con `apksigner`); adentro lleva la versión 1.0.48 (48), la dirección de producción y el texto de la pantalla nueva.
+
+**NO VERIFICADO:**
+
+- **nada se probó en un teléfono.** La pantalla se probó con las pruebas de Flutter, no con un aparato en la mano;
+- una activación de verdad: en local los efectos externos están apagados y la ONU nunca queda activada, así que «activada» se probó con el servidor de las pruebas. Por lo mismo, toda instalación de prueba en local con la app 1.0.48 va a necesitar «No pude activarla»;
+- la actualización de la base en un teléfono con órdenes reales (se probó con una base de la versión 33 fabricada);
+- cuántas veces la oficina recibe un «no pude»: se va a saber cuando la app esté en la calle. Si el aviso se vuelve la forma normal de enviar, el freno no está sirviendo y hay que mirarlo.

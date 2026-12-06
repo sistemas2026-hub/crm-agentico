@@ -30,6 +30,8 @@ import 'widgets/ip_asignada.dart';
 import '../censo_de_caja/censo_de_caja.dart';
 import 'widgets/material_precargado.dart';
 import 'widgets/puntos_de_tv_tarjeta.dart';
+import 'onu_antes_de_enviar.dart';
+import 'widgets/aviso_de_onu.dart';
 import 'widgets/firma_del_cliente.dart';
 import 'widgets/foto_con_marca_de_evidencia.dart';
 import '../contrato/contrato_screen.dart';
@@ -184,6 +186,9 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
   //  El nombre de quien pidió el servicio, del borrador del contrato.
   String _quienPidio = '';
   Map<String, dynamic> _valoresFormulario = {};
+  //  LA ONU ANTES DE ENVIAR (06/12/2026): esta pantalla la vio quedar
+  //  activada. La fila de la orden lo dice recién en la próxima lectura.
+  bool _onuActivadaAhora = false;
   List<Map<String, dynamic>> _evidenciasCapturadas = [];
 
   /// La marca de agua de la empresa, para mostrar sobre cada foto lo que el
@@ -593,6 +598,12 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     if (!veredicto.puedeCerrar) {
       setState(() => _intentoFinalizar = true);
       final RequisitoDeCierre primero = veredicto.bloqueantes.first;
+      //  LA ONU, cuando es lo único que falta (06/12/2026): se ofrece ir a
+      //  activarla o avisar que no se pudo, en vez de solo decir que falta.
+      if (primero.clave == claveDeLaOnu) {
+        await _frenarPorLaOnu();
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppTheme.errorRed,
@@ -1619,7 +1630,115 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
     //  cierre con CORRECCION_PENDIENTE: la orden no salia nunca de devuelta y
     //  el cambio quedaba en la cola. Ver `LoDevuelto`.
     devuelto: _loDevuelto,
+    //  LA ONU SE ACTIVA ANTES DE ENVIAR (06/12/2026). Ver
+    //  `onu_antes_de_enviar.dart`.
+    onu: _estadoDeLaOnu,
+    avisoDeOnu: _avisoDeOnu,
+    pasoDeLaOnu: _pasoDeLaOnu < 0 ? '' : _pasos[_pasoDeLaOnu].titulo,
   );
+
+  /// En qué paso le sale al técnico «Activar la ONU» con lo que ya respondió,
+  /// o -1 si no le sale en ninguno.
+  int get _pasoDeLaOnu =>
+      _pasos.indexWhere((PasoDeEjecucion p) => p.muestra('onu', _valoresFormulario));
+
+  /// Cómo está la ONU para poder enviar. Después de aprobada («Material y
+  /// cierre») ya no se pregunta: la oficina la revisó al aprobar.
+  EstadoDeLaOnu get _estadoDeLaOnu => widget.soloMaterialYCierre
+      ? EstadoDeLaOnu.noSePide
+      : estadoDeLaOnu(
+          orden: _orden,
+          valores: _valoresFormulario,
+          elBotonSale: _pasoDeLaOnu >= 0,
+          activadaAhora: _onuActivadaAhora,
+        );
+
+  AvisoDeOnu? get _avisoDeOnu => AvisoDeOnu.leer(_valoresFormulario[claveOnuNoActivada]);
+
+  /// Si en esta orden la app exige la ONU (activada o no, avisada o no).
+  bool get _seExigeLaOnu => _estadoDeLaOnu != EstadoDeLaOnu.noSePide;
+
+  /// El recuadro de la ONU contó cómo quedó el último pedido.
+  void _alSaberDeLaOnu(String estado) {
+    if (!esOnuActivada(estado) || _onuActivadaAhora) return;
+    if (mounted) {
+      setState(() => _onuActivadaAhora = true);
+    } else {
+      _onuActivadaAhora = true;
+    }
+    final String? org = _orgId, perfil = _profileId;
+    if (org == null || perfil == null) return;
+    //  El teléfono lo recuerda hasta que el servidor lo diga. Si no se pudo
+    //  guardar, no pasa nada: esta pantalla ya lo sabe.
+    unawaited(_fuente
+        .marcarOnuActivada(orgId: org, profileId: perfil, ordenId: widget.ordenId)
+        .catchError((Object _) {}));
+  }
+
+  /// La búsqueda encontró la ONU YA ACTIVADA en la red: no hay nada que
+  /// activar y en el servidor no queda ningún pedido. Se le avisa sola a la
+  /// oficina, que la revisa (puede no ser la ONU de este cliente).
+  void _alEncontrarLaOnuYaActivada(String serial) {
+    //  Solo donde se exige: sin eso no hay nada que destrabar, y la clave del
+    //  aviso solo la conoce un servidor que ya manda `pide_activar_onu`.
+    final EstadoDeLaOnu estado = _estadoDeLaOnu;
+    if (estado == EstadoDeLaOnu.noSePide || estado == EstadoDeLaOnu.activada) return;
+    final AvisoDeOnu nuevo = AvisoDeOnu.yaEstaba(serial);
+    final AvisoDeOnu? actual = _avisoDeOnu;
+    if (actual != null && actual.motivo == nuevo.motivo && actual.detalle == nuevo.detalle) return;
+    unawaited(_onFieldChanged(claveOnuNoActivada, nuevo.comoDato()));
+  }
+
+  /// «No pude activarla»: pregunta el motivo y lo guarda como un dato más de
+  /// la orden (sube solo cuando haya señal). Devuelve si quedó avisado.
+  ///
+  /// Sin un «guardado» que aparezca abajo: taparía justo el botón de enviar.
+  /// Que quedó avisado lo dicen el recuadro de la ONU y el resumen.
+  Future<bool> _avisarQueNoSePudoActivar() async {
+    final AvisoDeOnu? aviso = await pedirAvisoDeOnu(context, actual: _avisoDeOnu);
+    if (aviso == null || !mounted) return false;
+    await _onFieldChanged(claveOnuNoActivada, aviso.comoDato());
+    return true;
+  }
+
+  Future<void> _quitarElAvisoDeOnu() => _onFieldChanged(claveOnuNoActivada, null);
+
+  /// LO ÚNICO QUE FALTA ES LA ONU: en vez del aviso de siempre, las dos cosas
+  /// que el técnico puede hacer, con su botón.
+  Future<void> _frenarPorLaOnu() async {
+    final int paso = _pasoDeLaOnu;
+    final String donde = paso < 0 ? '' : ' en el paso «${_pasos[paso].titulo}»';
+    final String? eleccion = await showDialog<String>(
+      context: context,
+      builder: (BuildContext c) => AlertDialog(
+        icon: const Icon(Icons.settings_input_antenna, color: AppColors.precaucion, size: 40),
+        title: const Text('Falta activar la ONU'),
+        content: Text(
+          'Antes de ${_vaAValidacion ? 'enviar a validación' : 'finalizar'}, activa la '
+          'ONU$donde. Si de verdad no se puede —no hay señal, la ONU no aparece '
+          'en la red—, avísale a la oficina y envía igual.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(c).pop('no_pude'),
+            child: const Text('No pude activarla'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(c).pop('ir'),
+            child: const Text('Ir a activarla'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (eleccion == 'ir' && paso >= 0) {
+      setState(() => _pasoActual = paso);
+    } else if (eleccion == 'no_pude') {
+      //  Avisó: sigue el envío que había pedido. El resumen que viene le
+      //  muestra lo avisado antes de confirmar.
+      if (await _avisarQueNoSePudoActivar() && mounted) await _completarOrden();
+    }
+  }
 
   /// Que pidio rehacer el supervisor en la vuelta que corre, y cuando.
   LoDevuelto get _loDevuelto {
@@ -1938,6 +2057,18 @@ class _EjecucionScreenState extends State<EjecucionScreen> {
                           ordenId: widget.ordenId,
                           seriales: _escaneadosDelPaso(pasos[_pasoActual.clamp(0, pasos.length - 1)]),
                           api: widget.apiDeLaOnu,
+                          //  LA ONU ANTES DE ENVIAR (06/12/2026): el recuadro
+                          //  cuenta cómo quedó y ofrece «No pude activarla».
+                          //  «No pude» SOLO DONDE SE EXIGE: en una orden
+                          //  que no la pide sería un botón de más, y la clave
+                          //  del aviso solo la conoce un servidor que ya
+                          //  manda `pide_activar_onu` (uno de antes rechazaría
+                          //  el lote entero de respuestas).
+                          alSaberElEstado: _alSaberDeLaOnu,
+                          alEncontrarlaYaActivada: _alEncontrarLaOnuYaActivada,
+                          aviso: _seExigeLaOnu ? _avisoDeOnu : null,
+                          alNoPoder: _seExigeLaOnu ? _avisarQueNoSePudoActivar : null,
+                          alQuitarElAviso: _seExigeLaOnu ? _quitarElAvisoDeOnu : null,
                         ),
                       ],
                       if (sale('ip')) ...<Widget>[

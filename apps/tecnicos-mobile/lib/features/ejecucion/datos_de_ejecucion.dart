@@ -197,6 +197,14 @@ abstract class FuenteDeEjecucion {
     required bool otraPersona,
   });
 
+  /// LA ONU QUEDÓ ACTIVADA y la pantalla lo vio (06/12/2026): el teléfono lo
+  /// recuerda hasta que el servidor lo diga en la próxima lectura.
+  Future<void> marcarOnuActivada({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  });
+
   /// Guarda una respuesta apenas se escribe. No espera a nada.
   Future<void> guardarCampo({
     required String orgId,
@@ -398,6 +406,14 @@ class FuenteLocalDeEjecucion implements FuenteDeEjecucion {
   }) =>
       _db.guardarTitularDelContrato(
           orgId: orgId, profileId: profileId, ordenId: ordenId, otraPersona: otraPersona);
+
+  @override
+  Future<void> marcarOnuActivada({
+    required String orgId,
+    required String profileId,
+    required String ordenId,
+  }) =>
+      _db.marcarOnuActivada(orgId: orgId, profileId: profileId, ordenId: ordenId);
 
   @override
   Future<void> guardarCampo({

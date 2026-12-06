@@ -13,6 +13,13 @@
 /// Lo peligroso pasa en el servidor y en el motor: solo se autoriza la ONU que
 /// la red muestra ESPERANDO, una sola vez, y se confirma leyéndola. Acá se
 /// pide, se espera y se dice cómo quedó. Necesita señal.
+///
+/// «NO PUDE ACTIVARLA» (06/12/2026). La orden no se envía a validación sin
+/// activar la ONU (`onu_antes_de_enviar.dart`), y a veces de verdad no se
+/// puede: sin señal, la ONU no aparece. Este recuadro ofrece la salida —el
+/// botón que abre los motivos— y le cuenta a la pantalla cómo quedó cada
+/// pedido ([ActivarOnu.alSaberElEstado]), para que el envío no pregunte por
+/// una ONU que acaba de quedar activada.
 library;
 
 import 'dart:async';
@@ -25,6 +32,7 @@ import '../../../core/api/api_client.dart';
 import '../../../core/api/api_endpoints.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/dexter_bloques.dart';
+import '../onu_antes_de_enviar.dart';
 
 /// Lo que contestó el servidor. Reemplazable en pruebas.
 class ApiDeLaOnu {
@@ -79,9 +87,31 @@ class ActivarOnu extends StatefulWidget {
     this.vueltas = 40,
     this.esperaEntreBusquedas = const Duration(seconds: 8),
     this.busquedas = 8,
+    this.alSaberElEstado,
+    this.alEncontrarlaYaActivada,
+    this.aviso,
+    this.alNoPoder,
+    this.alQuitarElAviso,
   });
 
   final String ordenId;
+
+  /// Cada vez que el servidor dice cómo quedó el último pedido: su estado
+  /// (`activada`, `ya_estaba`, `pedida`…).
+  final void Function(String estado)? alSaberElEstado;
+
+  /// La BÚSQUEDA encontró la ONU ya activada en la red, con ese serial. Buscar
+  /// solo lee: en el servidor no queda ningún pedido, y el técnico no tiene
+  /// qué activar. La pantalla se lo avisa sola a la oficina.
+  final void Function(String serial)? alEncontrarlaYaActivada;
+
+  /// Lo que el técnico ya le avisó a la oficina («no pude activarla»), o nulo
+  /// si no avisó.
+  final AvisoDeOnu? aviso;
+
+  /// «No pude activarla». Nulo = esta pantalla no ofrece la salida.
+  final VoidCallback? alNoPoder;
+  final VoidCallback? alQuitarElAviso;
 
   /// Lo escrito en los campos del paso que se leen con la cámara, en orden.
   final List<String> seriales;
@@ -134,7 +164,14 @@ class _EstadoActivarOnu extends State<ActivarOnu> {
       _encendido = d['encendido'] != false;
       _ultima = d['ultima'] is Map ? Map<String, dynamic>.from(d['ultima'] as Map) : null;
     });
+    _contarElEstado();
     if (_ultima?['en_vuelo'] == true) _seguir();
+  }
+
+  /// Le cuenta a la pantalla cómo quedó el último pedido.
+  void _contarElEstado() {
+    final Object? estado = _ultima?['estado'];
+    if (estado is String && estado.isNotEmpty) widget.alSaberElEstado?.call(estado);
   }
 
   Future<void> _buscar() async {
@@ -192,6 +229,55 @@ class _EstadoActivarOnu extends State<ActivarOnu> {
       final String sugerida = (primera?['zona_sugerida'] ?? '').toString();
       _zona = sugerida.isEmpty ? null : sugerida;
     });
+    if (primera?['estado'] == 'ya_estaba') widget.alEncontrarlaYaActivada?.call(_serial);
+  }
+
+  /// Si ya no hace falta avisar nada: quedó activada, o se está activando.
+  bool get _yaNoHaceFaltaAvisar {
+    final Object? estado = _ultima?['estado'];
+    return esOnuActivada(estado) || _ultima?['en_vuelo'] == true;
+  }
+
+  /// La salida para cuando no se puede activar, y lo ya avisado.
+  List<Widget> _laSalida() {
+    if (widget.alNoPoder == null || _yaNoHaceFaltaAvisar) return const <Widget>[];
+    final AvisoDeOnu? aviso = widget.aviso;
+    //  Encontrada ya activada: no hay nada que no se haya podido.
+    if (_onu?['estado'] == 'ya_estaba') {
+      return const <Widget>[_Nota(texto: 'La oficina lo ve al revisar la instalación.')];
+    }
+    if (aviso == null) {
+      return <Widget>[
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: _ocupado ? null : widget.alNoPoder,
+            child: const Text('No pude activarla'),
+          ),
+        ),
+      ];
+    }
+    return <Widget>[
+      _Nota(
+          texto: aviso.esQueYaEstaba
+              ? 'Le avisaste a la oficina que la ONU ya está activada en la red.'
+              : 'Le avisaste a la oficina que no pudiste activarla: ${aviso.texto}. '
+                  'Si después sí puedes, actívala igual.'),
+      Wrap(
+        spacing: AppSpacing.sm,
+        children: <Widget>[
+          TextButton(
+            onPressed: _ocupado ? null : widget.alNoPoder,
+            child: const Text('Cambiar el motivo'),
+          ),
+          if (widget.alQuitarElAviso != null)
+            TextButton(
+              onPressed: _ocupado ? null : widget.alQuitarElAviso,
+              child: const Text('Quitar el aviso'),
+            ),
+        ],
+      ),
+    ];
   }
 
   Future<void> _activar() async {
@@ -215,6 +301,7 @@ class _EstadoActivarOnu extends State<ActivarOnu> {
         _error = (d['error'] ?? 'No se pudo pedir.').toString();
       }
     });
+    if (d['activacion'] is Map) _contarElEstado();
     if (_ultima?['en_vuelo'] == true) _seguir();
   }
 
@@ -228,6 +315,7 @@ class _EstadoActivarOnu extends State<ActivarOnu> {
       if (!mounted) return t.cancel();
       if (d['ultima'] is Map) {
         setState(() => _ultima = Map<String, dynamic>.from(d['ultima'] as Map));
+        _contarElEstado();
       }
       if (_ultima?['en_vuelo'] != true || _vuelta >= widget.vueltas) t.cancel();
     });
@@ -267,6 +355,7 @@ class _EstadoActivarOnu extends State<ActivarOnu> {
               label: Text(ultima == null ? 'Buscar la ONU en la red' : 'Volver a buscar'),
             ),
           ),
+        ..._laSalida(),
       ],
     );
   }

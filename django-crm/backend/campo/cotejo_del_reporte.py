@@ -185,9 +185,16 @@ def cotejar(orden) -> dict:
     #  el cliente. No responden a «¿lo que hizo atiende al ticket?» --el
     #  material de TV ya va como consumo-- y la explicacion iria al modelo sin
     #  redactar (revisor de PII, 01/12/2026). Ver `campo/puntos_de_tv.py`.
+    #
+    #  NI EL AVISO DE LA ONU (06/12/2026): «no pude activarla» es un mensaje
+    #  del técnico para la oficina, con texto libre. No dice qué se hizo para
+    #  atender el ticket y tampoco iría redactado. Ver
+    #  `campo/onu_antes_de_enviar.py`.
+    from campo.onu_antes_de_enviar import CLAVE as AVISO_DE_LA_ONU
     from campo.puntos_de_tv import PREFIJO as COBRO_DE_TV
     que_hizo = "\n".join(f"{k}: {v}" for k, v in sorted(escrito.items())
                          if not str(k).startswith(COBRO_DE_TV)
+                         and k != AVISO_DE_LA_ONU
                          and isinstance(v, (str, int, float)) and str(v).strip())
 
     base, cabeceras = _motor()

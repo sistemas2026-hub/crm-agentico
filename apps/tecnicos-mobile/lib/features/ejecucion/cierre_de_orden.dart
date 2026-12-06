@@ -24,6 +24,8 @@
 /// que saber que su jornada todavía no llegó a la oficina.
 library;
 
+import 'onu_antes_de_enviar.dart';
+
 /// En qué estado está cada cosa que hay que mirar antes de cerrar.
 enum EstadoDeRequisito {
   /// Hecho.
@@ -55,6 +57,9 @@ String textoDeLoQueFalta(List<RequisitoDeCierre> bloqueantes) {
   return '${nombres.take(3).join(' · ')} y ${nombres.length - 3} más';
 }
 
+/// La [RequisitoDeCierre.clave] de la línea de la ONU.
+const String claveDeLaOnu = 'onu';
+
 /// Una línea del checklist.
 class RequisitoDeCierre {
   const RequisitoDeCierre({
@@ -62,11 +67,17 @@ class RequisitoDeCierre {
     required this.estado,
     this.detalle = '',
     this.faltantes = const <String>[],
+    this.clave = '',
   });
 
   final String titulo;
   final EstadoDeRequisito estado;
   final String detalle;
+
+  /// Qué línea es, para quien necesita reconocerla sin leer el título. Hoy
+  /// solo la de la ONU ([claveDeLaOnu]): cuando es lo único que falta, la
+  /// pantalla ofrece ir a activarla o avisar que no se pudo.
+  final String clave;
 
   /// QUÉ falta, por nombre: cada dato y cada foto (04/12/2026, el usuario:
   /// «que le indique cuál es el campo que falta»). Vacío: se nombra el título.
@@ -186,6 +197,9 @@ class CierreDeOrden {
     required bool hayFirma,
     bool firmaSinSubir = false,
     LoDevuelto devuelto = LoDevuelto.nada,
+    EstadoDeLaOnu onu = EstadoDeLaOnu.noSePide,
+    AvisoDeOnu? avisoDeOnu,
+    String pasoDeLaOnu = '',
   }) {
     final lineas = <RequisitoDeCierre>[];
 
@@ -284,7 +298,54 @@ class CierreDeOrden {
       }
     }
 
+    // 5. La ONU, si esta orden la pide (06/12/2026). Al final a propósito:
+    //    así es lo primero que falta solo cuando ya no falta nada más, y ahí
+    //    la pantalla ofrece ir a activarla o avisar que no se pudo.
+    final RequisitoDeCierre? lineaDeLaOnu = _lineaDeLaOnu(onu, avisoDeOnu, pasoDeLaOnu);
+    if (lineaDeLaOnu != null) lineas.add(lineaDeLaOnu);
+
     return CierreDeOrden(lineas);
+  }
+
+  /// La línea de la ONU, o nulo si esta orden no la pide: no se inventa un
+  /// requisito que nadie declaró, igual que con la firma.
+  static RequisitoDeCierre? _lineaDeLaOnu(
+    EstadoDeLaOnu onu,
+    AvisoDeOnu? aviso,
+    String paso,
+  ) {
+    switch (onu) {
+      case EstadoDeLaOnu.noSePide:
+        return null;
+      case EstadoDeLaOnu.activada:
+        return const RequisitoDeCierre(
+          clave: claveDeLaOnu,
+          titulo: 'Activar la ONU',
+          estado: EstadoDeRequisito.completo,
+          detalle: 'Activada en la red',
+        );
+      case EstadoDeLaOnu.avisada:
+        //  No frena: el técnico avisó y la oficina lo lee antes de aprobar.
+        return RequisitoDeCierre(
+          clave: claveDeLaOnu,
+          titulo: 'Activar la ONU',
+          estado: EstadoDeRequisito.opcional,
+          detalle: aviso == null
+              ? 'Sin activar. Avisaste a la oficina.'
+              : aviso.esQueYaEstaba
+                  ? 'Ya estaba activada en la red. La oficina la revisa.'
+                  : 'Sin activar. Avisaste a la oficina: ${aviso.texto}',
+        );
+      case EstadoDeLaOnu.falta:
+        return RequisitoDeCierre(
+          clave: claveDeLaOnu,
+          titulo: 'Activar la ONU',
+          estado: EstadoDeRequisito.pendiente,
+          detalle: paso.isEmpty
+              ? 'Actívala, o avisa que no pudiste'
+              : 'Actívala en el paso «$paso», o avisa que no pudiste',
+        );
+    }
   }
 
   static RequisitoDeCierre _lineaDeMateriales(

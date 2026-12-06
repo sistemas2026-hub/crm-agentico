@@ -690,8 +690,18 @@ def _de_la_instalacion(orden) -> list:
             elif estado in ("pedida", "en_curso"):
                 puntos.append(_punto("onu", None, "La ONU se está activando en la red."))
             else:
-                puntos.append(_punto("onu", None, "La ONU no aparece activada desde la app: "
-                                                  "revísala en SmartOLT."))
+                #  «NO PUDE ACTIVARLA» (06/12/2026): si el técnico avisó por
+                #  qué, se dice eso y qué hacer, en vez de «no aparece». Sigue
+                #  en duda (None): lo resuelve la persona que aprueba. Ver
+                #  `campo/onu_antes_de_enviar.py`.
+                from campo import onu_antes_de_enviar
+
+                aviso = onu_antes_de_enviar.punto_para_la_oficina(orden)
+                if aviso:
+                    puntos.append(_punto("onu", None, aviso, aviso_del_tecnico=True))
+                else:
+                    puntos.append(_punto("onu", None, "La ONU no aparece activada desde la app: "
+                                                      "revísala en SmartOLT."))
         campos = dinero.campos_de_dinero(getattr(orden.tipo_trabajo_version, "esquema", None) or {})
         datos = orden.datos or {}
         #  LO ADICIONAL DE TV (01/12/2026) se suma con SU etiqueta, aunque la

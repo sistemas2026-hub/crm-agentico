@@ -2,6 +2,7 @@
 library;
 
 import 'package:campo/core/theme/app_theme.dart';
+import 'package:campo/features/ejecucion/onu_antes_de_enviar.dart';
 import 'package:campo/features/ejecucion/widgets/activar_onu.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,6 +71,44 @@ Widget _app(_Api api, {List<String> seriales = const <String>['PRE-0001', 'FHTT1
           child: ActivarOnu(ordenId: 'ot-1', seriales: seriales, api: api,
               cadaCuanto: const Duration(milliseconds: 20), vueltas: 20,
               esperaEntreBusquedas: const Duration(milliseconds: 30), busquedas: 3),
+        ),
+      ),
+    );
+
+/// La búsqueda encuentra la ONU YA ACTIVADA en la red. Buscar solo lee: no
+/// queda ningún pedido (`ultima` sigue nula).
+class _ApiYaActivada extends ApiDeLaOnu {
+  @override
+  Future<Map<String, dynamic>> estado(String ordenId, {String? serial}) async => <String, dynamic>{
+        'encendido': true,
+        'ultima': null,
+        'onu': serial == null ? null : <String, dynamic>{'estado': 'ya_estaba'},
+      };
+}
+
+/// El recuadro como lo monta la pantalla desde el 06/12/2026: cuenta cómo
+/// quedó cada pedido y ofrece «No pude activarla».
+class _Oido {
+  final List<String> estados = <String>[];
+  final List<String> yaActivadas = <String>[];
+  int noPude = 0;
+  int quitar = 0;
+}
+
+Widget _appConSalida(ApiDeLaOnu api, _Oido oido,
+        {AvisoDeOnu? aviso, List<String> seriales = const <String>['PRE-0001', 'FHTT12345678']}) =>
+    MaterialApp(
+      theme: AppTheme.lightTheme,
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: ActivarOnu(ordenId: 'ot-1', seriales: seriales, api: api,
+              cadaCuanto: const Duration(milliseconds: 20), vueltas: 20,
+              esperaEntreBusquedas: const Duration(milliseconds: 30), busquedas: 3,
+              alSaberElEstado: oido.estados.add,
+              alEncontrarlaYaActivada: oido.yaActivadas.add,
+              aviso: aviso,
+              alNoPoder: () => oido.noPude++,
+              alQuitarElAviso: () => oido.quitar++),
         ),
       ),
     );
@@ -190,5 +229,104 @@ void main() {
     expect(find.text('Que la oficina la mire en SmartOLT.'), findsOneWidget);
     expect(find.text('REVISAR'), findsOneWidget);
     expect(find.text('Volver a buscar'), findsOneWidget);
+  });
+
+  // ------------------------------------------------------------------------
+  //  «NO PUDE ACTIVARLA» (06/12/2026). La orden no se envía a validación sin
+  //  activar la ONU; este recuadro ofrece la salida y le cuenta a la pantalla
+  //  cómo quedó cada pedido. Ver `onu_antes_de_enviar.dart`.
+  // ------------------------------------------------------------------------
+  testWidgets('NO PUDE ACTIVARLA: se ofrece mientras no esté activada, y deja de ofrecerse al activarla',
+      (WidgetTester t) async {
+    _alto(t);
+    final _Api api = _Api();
+    final _Oido oido = _Oido();
+    await t.pumpWidget(_appConSalida(api, oido));
+    await t.pumpAndSettle();
+    expect(oido.estados, isEmpty, reason: 'sin ningún pedido todavía no hay nada que contar');
+
+    await t.tap(find.text('No pude activarla'));
+    await t.pump();
+    expect(oido.noPude, 1);
+
+    await t.tap(find.text('Buscar la ONU en la red'));
+    await t.pumpAndSettle();
+    expect(find.text('No pude activarla'), findsOneWidget, reason: 'encontrada, pero sin activar todavía');
+    await t.tap(find.text('Activar ONU'));
+    await t.pump();
+    expect(oido.estados, <String>['pedida']);
+    expect(find.text('No pude activarla'), findsNothing, reason: 'se está activando: se espera');
+    for (int i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 25));
+    }
+    await t.pumpAndSettle();
+    expect(oido.estados.last, 'activada', reason: 'la pantalla se entera de que quedó activada');
+    expect(find.text('No pude activarla'), findsNothing);
+    expect(oido.yaActivadas, isEmpty);
+  });
+
+  testWidgets('EL CONTROL: sin la salida conectada, el recuadro es el de siempre', (WidgetTester t) async {
+    _alto(t);
+    await t.pumpWidget(_app(_Api()));
+    await t.pumpAndSettle();
+    expect(find.text('No pude activarla'), findsNothing);
+  });
+
+  testWidgets('AL ABRIR con la ONU ya activada, se lo cuenta a la pantalla sin tocar nada',
+      (WidgetTester t) async {
+    _alto(t);
+    final _Oido oido = _Oido();
+    await t.pumpWidget(_appConSalida(
+        _Api(ultima: <String, dynamic>{'estado': 'activada', 'en_vuelo': false, 'olt': '3', 'placa': '3',
+          'puerto': '6'}),
+        oido));
+    await t.pumpAndSettle();
+    expect(oido.estados, <String>['activada']);
+    expect(find.text('No pude activarla'), findsNothing);
+  });
+
+  testWidgets('UN PEDIDO FALLIDO se cuenta como fallido y la salida sigue ahí', (WidgetTester t) async {
+    _alto(t);
+    final _Oido oido = _Oido();
+    await t.pumpWidget(_appConSalida(
+        _Api(ultima: <String, dynamic>{'estado': 'fallida', 'en_vuelo': false, 'olt': '', 'placa': '',
+          'puerto': ''}),
+        oido));
+    await t.pumpAndSettle();
+    expect(oido.estados, <String>['fallida']);
+    expect(find.text('No pude activarla'), findsOneWidget);
+  });
+
+  testWidgets('YA AVISÓ: dice lo avisado y deja cambiarlo o quitarlo', (WidgetTester t) async {
+    _alto(t);
+    final _Oido oido = _Oido();
+    await t.pumpWidget(_appConSalida(_Api(), oido, aviso: const AvisoDeOnu(motivo: 'sin_senal')));
+    await t.pumpAndSettle();
+    expect(
+        find.text('Le avisaste a la oficina que no pudiste activarla: No hay señal en el sitio. '
+            'Si después sí puedes, actívala igual.'),
+        findsOneWidget);
+    expect(find.text('No pude activarla'), findsNothing);
+    expect(find.text('Buscar la ONU en la red'), findsOneWidget, reason: 'avisar no le quita el botón de activar');
+    await t.tap(find.text('Cambiar el motivo'));
+    await t.tap(find.text('Quitar el aviso'));
+    await t.pump();
+    expect(oido.noPude, 1);
+    expect(oido.quitar, 1);
+  });
+
+  testWidgets('LA BÚSQUEDA LA ENCUENTRA YA ACTIVADA: avisa con el serial y no ofrece «No pude»',
+      (WidgetTester t) async {
+    _alto(t);
+    final _Oido oido = _Oido();
+    await t.pumpWidget(_appConSalida(_ApiYaActivada(), oido, seriales: const <String>['FHTT12345678']));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Buscar la ONU en la red'));
+    await t.pumpAndSettle();
+    expect(find.text('Esta ONU ya está activada en la red.'), findsOneWidget);
+    expect(oido.yaActivadas, <String>['FHTT12345678']);
+    expect(oido.estados, isEmpty, reason: 'buscar solo lee: en el servidor no quedó ningún pedido');
+    expect(find.text('No pude activarla'), findsNothing);
+    expect(find.text('La oficina lo ve al revisar la instalación.'), findsOneWidget);
   });
 }

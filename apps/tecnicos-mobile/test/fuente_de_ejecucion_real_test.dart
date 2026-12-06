@@ -1,6 +1,7 @@
 import 'package:campo/core/storage/local_database.dart';
 import 'package:campo/core/storage/secure_storage_service.dart';
 import 'package:campo/features/ejecucion/datos_de_ejecucion.dart';
+import 'package:campo/features/ejecucion/onu_antes_de_enviar.dart';
 import 'package:campo/features/trabajo/como_se_cierra.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart';
@@ -251,6 +252,128 @@ void main() {
       await sembrarCon(null, fuente: FuenteOrden.listado);
       final DatosDeEjecucion datos = (await fuenteReal().cargar('ot-501'))!;
       expect(datos.orden['valida_una_persona'], 1);
+    });
+  });
+
+  // ------------------------------------------------------------------------
+  //  5. LA ONU SE ACTIVA ANTES DE ENVIAR A VALIDACIÓN (06/12/2026). El usuario:
+  //  «cómo se hace si el técnico se le olvidó activar la ONU». Se prueba la
+  //  cadena entera detalle → base (v34) → fuente → regla, y el aviso «no pude
+  //  activarla» de ida y vuelta: lo que se guarda es lo que sube y lo que se
+  //  lee al volver a abrir.
+  // ------------------------------------------------------------------------
+  group('5. La ONU antes de enviar llega del detalle a la regla', () {
+    setUp(() async => (await db.database).delete('local_datos_dirty'));
+
+    Future<void> sembrarCon({
+      Object? pide,
+      Object? activada,
+      FuenteOrden fuente = FuenteOrden.detalle,
+      Map<String, dynamic>? datosDelServidor,
+    }) =>
+        db.upsertOrden(
+          orgId: org,
+          profileId: perfil,
+          fuente: fuente,
+          ordenData: <String, dynamic>{
+            'id': 'ot-onu',
+            'numero': 610,
+            'estado': 'en_sitio',
+            'cliente_nombre': 'Cliente de prueba',
+            'direccion': 'Calle 1',
+            'revision': 1,
+            'tipo': <String, dynamic>{
+              'nombre': 'Instalación de fibra',
+              'codigo': 'traslado_servicio',
+              'schema_version': 1,
+              'pide_activar_onu': ?pide,
+              'onu_activada': ?activada,
+            },
+            'schema': <String, dynamic>{
+              'campos': FuenteDeEjecucionFalsa.camposTipicos,
+              'evidencias': FuenteDeEjecucionFalsa.requisitosTipicos,
+            },
+            'datos': ?datosDelServidor,
+          },
+        );
+
+    Future<EstadoDeLaOnu> regla() async {
+      final DatosDeEjecucion d = (await fuenteReal().cargar('ot-onu'))!;
+      return estadoDeLaOnu(orden: d.orden, valores: d.valores, elBotonSale: true);
+    }
+
+    test('el detalle dice que la pide y que no está activada: 1/0, y la regla dice que falta', () async {
+      await sembrarCon(pide: true, activada: false);
+      final DatosDeEjecucion d = (await fuenteReal().cargar('ot-onu'))!;
+      expect(d.orden['pide_activar_onu'], 1);
+      expect(d.orden['onu_activada'], 0);
+      expect(await regla(), EstadoDeLaOnu.falta);
+    });
+
+    test('el detalle dice que ya quedó activada', () async {
+      await sembrarCon(pide: true, activada: true);
+      expect(await regla(), EstadoDeLaOnu.activada);
+    });
+
+    test('un servidor de antes no lo manda: queda nulo y NO se exige', () async {
+      await sembrarCon();
+      final DatosDeEjecucion d = (await fuenteReal().cargar('ot-onu'))!;
+      expect(d.orden['pide_activar_onu'], isNull);
+      expect(d.orden['onu_activada'], isNull);
+      expect(await regla(), EstadoDeLaOnu.noSePide);
+    });
+
+    test('el listado no lo trae y NO lo borra', () async {
+      await sembrarCon(pide: true, activada: true);
+      await sembrarCon(fuente: FuenteOrden.listado);
+      final DatosDeEjecucion d = (await fuenteReal().cargar('ot-onu'))!;
+      expect(d.orden['pide_activar_onu'], 1);
+      expect(d.orden['onu_activada'], 1);
+    });
+
+    test('LA PANTALLA LA VIO ACTIVADA: el teléfono lo recuerda; el próximo detalle es el que manda', () async {
+      await sembrarCon(pide: true, activada: false);
+      //  La marca de OTRA persona sobre el mismo número de orden no toca esta.
+      await fuenteReal().marcarOnuActivada(orgId: org, profileId: 'otro_perfil', ordenId: 'ot-onu');
+      expect(await regla(), EstadoDeLaOnu.falta);
+      await fuenteReal().marcarOnuActivada(orgId: org, profileId: perfil, ordenId: 'ot-onu');
+      expect(await regla(), EstadoDeLaOnu.activada);
+      //  Y lo que diga el servidor después reemplaza la marca.
+      await sembrarCon(pide: true, activada: false);
+      expect(await regla(), EstadoDeLaOnu.falta);
+    });
+
+    test('EL AVISO se guarda como un dato de la orden: se lee al volver a abrir y es lo que sube', () async {
+      await sembrarCon(pide: true, activada: false);
+      final Map<String, dynamic> aviso =
+          const AvisoDeOnu(motivo: 'no_aparece', detalle: 'probé 3 veces').comoDato();
+      await fuenteReal().guardarCampo(
+          orgId: org, profileId: perfil, ordenId: 'ot-onu', clave: claveOnuNoActivada, valor: aviso);
+
+      final DatosDeEjecucion d = (await fuenteReal().cargar('ot-onu'))!;
+      expect(d.valores[claveOnuNoActivada], aviso);
+      expect(await regla(), EstadoDeLaOnu.avisada);
+      expect(await db.getDirtyDatosForSync(orgId: org, profileId: perfil, ordenId: 'ot-onu'),
+          <String, dynamic>{claveOnuNoActivada: aviso},
+          reason: 'la sincronización manda exactamente esto, con la clave que el servidor conoce');
+
+      //  Quitarlo también viaja: nulo, que el servidor guarda como «sin aviso».
+      await fuenteReal().guardarCampo(
+          orgId: org, profileId: perfil, ordenId: 'ot-onu', clave: claveOnuNoActivada, valor: null);
+      expect(await regla(), EstadoDeLaOnu.falta);
+      expect(await db.getDirtyDatosForSync(orgId: org, profileId: perfil, ordenId: 'ot-onu'),
+          <String, dynamic>{claveOnuNoActivada: null});
+    });
+
+    test('EL AVISO QUE VUELVE DEL SERVIDOR en los datos de la orden sigue contando', () async {
+      await sembrarCon(pide: true, activada: false, datosDelServidor: <String, dynamic>{
+        claveOnuNoActivada: <String, dynamic>{'motivo': 'sin_senal', 'detalle': ''},
+      });
+      expect(await regla(), EstadoDeLaOnu.avisada,
+          reason: 'ya subió y la cola local está vacía: no se le vuelve a pedir que avise');
+      await sembrarCon(pide: true, activada: false,
+          datosDelServidor: <String, dynamic>{claveOnuNoActivada: null});
+      expect(await regla(), EstadoDeLaOnu.falta);
     });
   });
 }
