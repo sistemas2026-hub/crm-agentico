@@ -68,6 +68,7 @@ class ProbarInstruccionDeFotoView(APIView):
 
     def post(self, request, pk):
         from campo import inspeccion_visual as IV
+        from campo.correccion_de_foto import dudaria
         from campo.cuadrillas_views import _exigir_gestion
         from campo.models import EvidenciaTrabajo
         from campo.tasks import muestra_lo_pedido
@@ -110,11 +111,17 @@ class ProbarInstruccionDeFotoView(APIView):
             #  "no se sabe" como "no" -- paso el 06/11/2026 y dio un veredicto
             #  falso.
             "corresponde": muestra_lo_pedido(r.get("texto") or ""),
+            #  Y SI SEGUIRIA DUDANDO (05/12/2026, el modo entrenamiento): una
+            #  falsa alarma no siempre es «no muestra lo pedido»; muchas son
+            #  «pide una mirada». Con las mismas reglas que al guardar.
+            "dudaria": dudaria(r.get("texto") or ""),
             #  EL PIE ARMADO, no el texto que se escribio. Produccion envuelve
             #  con "Esta foto tenia que mostrar: <titulo>." y ese prefijo es
             #  portante: dispara las reglas 7 y 12. Mostrarlo es la unica
             #  forma de que quien prueba vea lo que de verdad viajo.
-            "se_le_pidio": IV.que_tenia_que_mostrar(evidencia, instrucciones),
+            #  CON LAS LECCIONES (05/12/2026), que tambien viajaron: ver
+            #  `inspeccion_visual.pie_para_el_modelo`.
+            "se_le_pidio": IV.pie_para_el_modelo(evidencia, instrucciones),
             "tokens": r.get("tokens") or 0,
             "segundos": r.get("segundos") or 0,
         })

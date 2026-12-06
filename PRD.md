@@ -113,7 +113,7 @@ Dexter tiene **tres tipos de usuario**: el **cliente final** del ISP (por WhatsA
 | **Asistente web** | Colaborador | Soporte, facturación, administración (consultas agregadas, informes Excel/PDF), configuración guiada de sistemas nuevos | `/asistente`, `/configuracion-guiada` |
 | **Bandeja** | Operador | El relevo IA ↔ persona: control, asignación, tomar y devolver, aprobar acciones, ventana de 24 h, plantillas, rótulos, reincidencia, carga del equipo; no leídos, etiquetas por chat, respuestas rápidas con «/», búsqueda en los mensajes; ubicación, contacto y reacción del cliente | `/conversaciones` (§8.11, §8.16, §8.20) |
 | **Tickets y casos** | Operador | CRM con importación y conciliación horaria con WispHub, área por departamento, alta de tickets en WispHub, calidad (encuesta de cierre por WhatsApp) | `/tickets` (§8.14, §8.15) |
-| **Supervisor y Despacho** | Coordinador / NOC | Detecta situaciones de red, clasifica la labor de cada ticket, arma de madrugada la jornada de cada cuadrilla por zona y labor, propone material del día por bodega y kit, revisa el cierre de cada orden y le recuerda al técnico lo vencido | `/supervisor-noc` |
+| **Supervisor y Despacho** | Coordinador / NOC | Detecta situaciones de red, clasifica la labor de cada ticket, arma de madrugada la jornada de cada cuadrilla por zona y labor, propone material del día por bodega y kit, revisa el cierre de cada orden y le recuerda al técnico lo vencido. La oficina le corrige cómo miró cada foto y le enseña por qué: lo aprendido vale para las fotos siguientes de ese tipo (§8.68, §8.69) | `/supervisor-noc` |
 | **App de campo** | Técnico | Órdenes del día en el orden del Supervisor, trabajo sin señal, novedades de un toque, cierre con fotos, material recibido y escaneo de equipos. En una instalación: el contrato firmado en el teléfono (la IP la pone el servidor), el material precargado, «Activar ONU» en SmartOLT, apagado de fábrica (§8.34, §8.36), y el efectivo que cobra, que la oficina recibe en «Dinero de técnicos» (§8.37) | `apps/tecnicos-mobile` (Flutter) |
 | **Inventario** | Bodega | Bodegas, custodia por técnico, material apartado por orden, devoluciones | `/inventario` |
 | **Mensajes automáticos** | Empresa | Catálogo de 12 avisos por WhatsApp (ticket creado y cerrado, visita programada, recordatorio de pago, suspensión, confirmación y rechazo de pago, promesa, bienvenida, encuesta…), cada uno con su plantilla, su interruptor y su modo prueba. **Tienen disparador la encuesta y, desde el 30/10/2026 (sin desplegar), la visita programada**: los demás se configuran y no salen. Todo aviso proactivo pasa por `POST /avisos/evento` (`nucleo/seguimiento/avisos.py`), que aplica el horario de la empresa y busca el número | `nucleo/config/mensajes_catalogo.py` |
@@ -2999,3 +2999,156 @@ El detalle quedó en la skill `wisphub-api`.
 **NO VERIFICADO:**
 - la configuración de producción: la herramienta nueva y el técnico en `completar` hay que escribirlos en `tenant_config`;
 - una instalación real con el técnico en la ficha.
+
+**Verificado después (05/12/2026):**
+- La configuración de producción quedó en la v438, con la lista del personal y el técnico en `completar`.
+- La oficina eligió los 5 técnicos en Programación → Configuración; los 5 usuarios existen en WispHub.
+- Falta ver una instalación real con el técnico en la ficha.
+
+### 8.68 DECISIÓN — El modo entrenamiento de las fotos: una persona le dice al evaluador si la foto estaba bien, y puede enseñarle por qué (05/12/2026)
+
+**Qué pidió el usuario.** Practicaba en su Dexter local con el evaluador de fotos, sobre la OT #24. Preguntó: «cómo hago en modo entrenamiento para que sepa que una foto está bien». Dos de sus fotos pedían «una mirada» y no había cómo contestarle al evaluador.
+
+Lo que «no lo dejaba seguir» no era el evaluador. En su Dexter local la instalación nunca se crea en el proveedor (protección contra efectos externos), así que «Aprobar y activar» nunca se habilita. Los «?» de la revisión son avisos y no bloquean.
+
+**Lo que ya existía y se usó.**
+- `AnalisisDeEvidencia` tenía reservado desde el 31/10/2026 el origen `persona`. Una corrección es una fila nueva, nunca un UPDATE, para tener el par con el que medir si acierta. Nada lo escribía (SPEC `inspeccion-visual-de-evidencias.md`, H6).
+- «Probar con esta foto» y «Guardar en la plantilla» ya afinaban la instrucción de cada foto desde la revisión.
+
+**Qué se decidió.**
+1. **«✓ Está bien» y «✗ Está mal»** en cada foto que Dexter miró, en Instalaciones → la tarjeta → «Entrenar a Dexter con estas fotos». Las privadas (cédula, recibo) no se miran y no aparecen.
+   - Si coincide con lo que dijo el evaluador, se guarda de una.
+   - Si lo contradice, pide en una frase por qué.
+2. **La corrección vale en la revisión**: es la última fila con texto (`la_que_vale`). Una foto marcada «Está bien» deja de pedir una mirada, y una marcada «Está mal» la pide. El texto que se muestra sigue siendo el del evaluador; la corrección va aparte, con quién la hizo.
+   - **Las marcas que el código lee de la foto se leen siempre del evaluador, nunca del texto de la persona** (`correccion_de_foto.texto_para_las_marcas`): «Está bien» las saca; «Está mal» las deja como estaban. Lo encontró la auditoría del mismo día: confirmar con «✗ Está mal» una imagen que el evaluador ya había señalado como de catálogo (o como «no es lo que se pidió») le quitaba la marca, y con ella la devolución automática. Decir que está mal la dejaba mejor parada que no decir nada.
+   - La razón de una persona tampoco cuenta como lectura del medidor (`revision_del_cierre._lecturas_de_la_foto`) ni como un intento de mirar la foto (`tasks._intentos_por_evidencia`).
+3. **Cuánto acierta**, por foto de la plantilla (`correccion_de_foto.como_va`): de las fotos corregidas, en cuántas el evaluador ya había dicho lo mismo. Las falsas alarmas y las que se le pasaron se cuentan aparte, porque se arreglan distinto.
+   - Se calcula solo si la orden tiene alguna corrección (CLAUDE.md §3.4: Programación revisa una vez por orden terminada).
+   - Al corregir, la ruta devuelve el conteo.
+4. **«Enseñarle»**: la razón queda como una **lección** de esa foto, con su examen antes de guardarla (§8.69, del mismo día).
+   - Lo primero que se construyó —sumar la razón al final de lo que la plantilla pide de esa foto y probarla con esa sola foto— no llegó a desplegarse: la primera práctica mostró que así se arreglaba una foto y se podía romper otra sin que nadie lo viera.
+   - «Probar con esta foto» devuelve también si Dexter seguiría dudando (`dudaria`), con las mismas reglas que al guardar.
+   - Una corrección sola no cambia ninguna instrucción ni crea ninguna lección.
+5. **Las marcas del evaluador** («MUESTRA:», «ATENCION:», «CATALOGO:») se quitan de la razón, para que el código no las lea como si las hubiera escrito el modelo. También con los dos puntos repetidos o pegadas a otra letra («MUESTRA:: no», «_MUESTRA: no»), que la primera versión dejaba pasar.
+6. **Una imagen de catálogo no se enseña a dejar pasar.** Lo encontró la primera práctica del usuario.
+   - Marcó «Está bien» una medición de potencia que era una imagen de producto bajada de internet. El evaluador lo había dicho: «recortado sobre fondo blanco: imagen de producto».
+   - La frase que propuso para enseñarle («se pide foto de la potencia y el técnico muestra el power meter») hacía que Dexter ya no dudara. Habría aprendido a aceptar fotos descargadas.
+   - Ahora la revisión dice por qué dudó (`evaluador_por_que`: catálogo, no es lo pedido o atención). Al marcar «Está bien» una de catálogo, la pantalla avisa, y no ofrece «Enseñarle»: la marca vale solo para esa foto.
+
+**Lo que no es.** No es un dataset para entrenar un modelo (`analisis_de_evidencia.py`): es el registro operativo de quién miró la foto y qué dijo. El modelo no se reentrena. Aprende por lo que la plantilla le pide de cada foto y por las lecciones que viajan con ella (§8.69).
+
+**VERIFICADO:**
+- backend: `test_modo_entrenamiento_fotos` (24, con lo que sumó la auditoría):
+  - la corrección es una fila nueva y la del evaluador queda intacta;
+  - cómo cuenta cada caso, y que cuenta la última corrección;
+  - las marcas no se cuelan, tampoco con los dos puntos repetidos ni pegadas a otra letra (6 formas);
+  - confirmar con «Está mal» una imagen de catálogo o una foto de otra cosa deja igual lo que el código lee de ella (`_fotos_de_catalogo`, `_fotos_que_muestran_otra_cosa`, `_evidencias_para_revisar`, `punto_de_la_revision`), y «Está bien» lo saca;
+  - la razón de una persona no es una lectura del medidor ni un intento de mirar la foto;
+  - las puertas: privada 409, veredicto inválido 400, sin gestión 403, otra empresa 404;
+  - marcada bien deja de pedir una mirada y se ven las dos voces;
+  - sin correcciones no se cuenta;
+  - por qué dudó (catálogo, no es lo pedido, atención), y que la revisión lo dice. Con las fotos reales de la OT #24, la medición bajada de internet sale «catálogo».
+  - Mutación: invertir el veredicto hace fallar 6 de las 10 primeras.
+  - Las 4 suites de la revisión y las fotos fallan en las mismas 43 pruebas con y sin el cambio, todas por `contains lookup is not supported` (SQLite).
+  - La revisión completa de la OT #24 corrió en PostgreSQL (base local).
+- web:
+  - `entrenar-foto.test.js`: lo que dijo Dexter, contradecirlo, cuánto acierta, lo que dibuja, y que a una de catálogo no se le ofrece enseñarle (la suite se rehízo con las lecciones; su cuenta está en §8.69);
+  - la ruta `correccion` (4): solo viajan el veredicto y la razón, y las puertas;
+  - la tarjeta de Instalaciones dibuja la sección solo con fotos miradas;
+  - `svelte-check` sin errores ni avisos nuevos.
+
+**NO VERIFICADO:**
+- el uso real en la pantalla, que el usuario prueba en su Dexter local;
+- llevar a producción las instrucciones que se enseñen en local (hoy se guardan en la plantilla de la base donde se enseñaron).
+
+### 8.69 DECISIÓN — Las lecciones de las fotos y su examen: lo que una persona le aclara al evaluador vale para todas las fotos de ese tipo, y no se guarda si daña una que ya acertaba (05/12/2026)
+
+**Qué pidió el usuario.** Después de la primera práctica con el modo entrenamiento (§8.68): «quiero lograr que el supervisor lea bien las fotos y si pasan según el entrenamiento que se le da no vuelva a repetir ese mismo error y las fotos le sirvan de contexto para futuros casos». Y que lo aprendido en local llegue a producción sin repetir el entrenamiento.
+
+**Lo que pasaba, medido ese día.**
+1. Una corrección («Está bien» / «Está mal») arreglaba esa foto y nada más: la siguiente foto del mismo tipo no se enteraba.
+2. Lo único que cambiaba cómo mira el evaluador era reescribir a mano la instrucción de la plantilla (400 caracteres), y se probaba contra **una** foto. La misma foto de «Entrada de la fibra» (mismo sha256) pasó sin dudas en la OT #27 y con dudas en la OT #28. El usuario: «ya lo probé y guardé y nada, sigue dudando».
+3. Cada orden congela su versión de la plantilla: una instrucción afinada hoy no llega a las órdenes ya creadas.
+4. En producción (solo lectura, 7 días hasta el 05/12/2026): el evaluador miró 92 fotos de 13 instalaciones y dudó de 77.
+
+**Qué se decidió.**
+1. **La lección.** La razón que la persona escribe al corregir se guarda por foto de la plantilla (empresa + tipo de trabajo + requisito) en `campo_leccion_de_foto`, y viaja con **cada** foto de ese tipo, después de lo que pide la plantilla (`inspeccion_visual.pie_para_el_modelo`).
+   - No toca la plantilla ni publica una versión: vale también para las órdenes ya creadas.
+   - El técnico no la ve: «qué se pidió» en la app sigue saliendo de `que_tenia_que_mostrar`, sin lecciones.
+   - No se edita: se quita y se enseña otra. Tope de 8 vigentes por foto, porque muchas juntas se pisan y cada una encarece cada mirada.
+   - Si la persona escribe ella misma «no es motivo para dudar: …», el encabezado no se repite.
+   - **No lleva datos de un cliente.** Una lección nace mirando la foto de una casa y después viaja con las fotos de todas. Lo que tiene forma de teléfono, documento, correo, enlace, dirección con numeral o coordenadas se rechaza al probar y al guardar (`trae_un_dato_personal`); se rechaza y no se tapa, para que lo que la persona ve sea lo que Dexter lee. Un nombre o una dirección escritos en prosa no se reconocen por su forma: eso lo avisa la pantalla y no es garantía de código.
+   - **No se enseña con un documento privado** (cédula, recibo): Dexter no los mira, tampoco para examinar una lección.
+2. **El examen, antes de guardar** (`leccion_de_foto.examinar`). Cada foto que una persona corrigió es una pregunta de la que se sabe la respuesta.
+   - Primero la foto que se enseña, sola: si con la lección el evaluador no dice lo que dijo la persona, no se sigue (una sola llamada al modelo).
+   - **Tiene que decirlo dos veces.** Medido con el modelo real: la misma lección sobre la misma foto no lo convenció en una mirada y sí en la siguiente. Una lección que pasa por suerte queda «aprendida» y el error vuelve.
+   - Después, las otras fotos corregidas de ese tipo (vale la última corrección de cada una; hasta 10, las más recientes) se vuelven a mirar con la lección, una vez cada una.
+   - **Las imágenes de catálogo de ese tipo entran «de guardia»** (hasta 3), las haya corregido alguien o no: con la lección puesta el evaluador tiene que seguir reconociéndolas.
+   - **«Sigue dudando» no alcanza** cuando el evaluador había señalado la foto como de catálogo o como «no es lo que se pidió» y la persona confirmó que estaba mal: tiene que seguir diciendo eso. Esas dos marcas devuelven la orden solas; «pide una mirada» no.
+   - **Lee más estricto que producción.** Una respuesta sin su línea `ATENCION` (cortada, o «no puedo analizar esta imagen») en producción se lee como «no duda», para no frenar un trabajo; en el examen no cuenta: no se sabe qué dijo.
+   - Solo las que fallan se vuelven a mirar. Una foto «se dañó» solo si falla dos veces; si la segunda vez acierta queda «en el límite»; si la segunda mirada no vuelve, no se sabe, y no se la acusa. Si el evaluador no la acertaba pero ya había lecciones guardadas, se mira también sin la nueva: si así acierta, la que la rompe es la nueva.
+   - No se puede guardar si alguna se dañó o si alguna no se pudo mirar: lo no mirado no cuenta a favor. Una foto cuyo archivo no se pudo leer sigue siendo una pregunta, sin respuesta; lo único que se saltea es un documento privado.
+   - Un solo plazo de 90 s para las dos pasadas, 4 miradas a la vez; cada mirada mira el reloj antes de salir, y agotado el plazo no se manda ninguna más (se cobraría igual). Solo la espera del motor va en otro hilo; todo lo que lee de la base o del disco se hace antes, en el hilo de la petición.
+   - El examen no escribe ningún análisis: volver a mirar una foto no cambia lo que la revisión de su orden dice de ella.
+3. **Sin examen aprobado no se guarda, y eso es de código** (PRD §7.4). «Probar la lección» devuelve un pase firmado (20 minutos) atado a la foto, la persona, el texto y las lecciones vigentes. «Guardar» solo recibe el pase: ni el veredicto ni el texto viajan desde la pantalla. Al guardar se repiten las puertas con la fila del tipo de trabajo bloqueada, y si las lecciones cambiaron entre probar y guardar responde 409.
+4. **Una imagen de catálogo sigue sin poder enseñarse a dejar pasar** (§8.68, punto 6), y son tres cosas: la puerta del backend sobre la foto con la que se enseña (`puede_ensenarse`), las de guardia del examen —porque con *otra* foto del mismo tipo se podía enseñar «el fondo blanco no es motivo para dudar»—, y el bloque de lecciones, que le dice al modelo que nada de eso cambia la línea `CATALOGO`. Las dos primeras son de código; la tercera es guía.
+5. **Dónde.** Instalaciones → la tarjeta → «Entrenar a Dexter con estas fotos»: «Lo que Dexter ya aprendió de «…»» con «Quitar», y «Enseñarle» → «Probar la lección» → «Guardar la lección». Roles de gestión. La lista se pide al abrir la sección, no con la revisión: la revisión no suma una consulta por orden (CLAUDE.md §3.4).
+
+**Qué garantiza el código y qué no.** Una lección es guía para el modelo, no garantía: lo que decide sigue siendo el texto que el modelo escribe, leído por código (`_pide_atencion`, `muestra_lo_pedido`, `es_de_catalogo`), y el modelo varía de una mirada a otra con la misma foto. «Que no repita el error» queda así: el error corregido se convierte en pregunta de examen de toda lección futura de esa foto. No es una promesa de que el modelo no vuelva a equivocarse con una foto nueva.
+
+**Lo que encontraron las dos revisiones del mismo día, antes de integrar** (privacidad y auditoría independiente; CLAUDE.md §11.2), y qué se hizo.
+- *Privacidad:* una lección podía llevar un teléfono o una dirección a las fotos de todos los clientes, y se podía enseñar con una cédula → las dos puertas del punto 1. El nombre de la fila (`__str__`) traía el texto libre → ya no. Las respuestas de las cuatro rutas van con `no-store`. Si «Guardar» o «Quitar» no contestan a tiempo, la pantalla ya no afirma «no se guardó nada»: dice que no se sabe y pide volver a abrir.
+- *Auditoría:* (a) la corrección de una persona tapaba las marcas del evaluador (§8.68, punto 2); (b) el examen contaba «sigue dudando» como acierto aunque dejara de decir «catálogo»; (c) una respuesta sin marcas contaba a favor; (d) la puerta de catálogo miraba solo la foto con la que se enseña; (e) una foto que no se pudo preparar desaparecía del examen, que salía más corto y aprobado; (f) la limpieza de marcas de la razón se saltaba con «MUESTRA:: no»; (g) «cuánto acierta» leía todas las correcciones de la empresa → ahora las 300 más recientes; (h) la mirada «sin la nueva» se hacía para todas las fotos: el doble de llamadas, y una sola mirada con ruido decidía si un daño real era «ya fallaba» → ahora solo para las que fallan. Todas corregidas, cada una con su prueba.
+
+**Límites conocidos, sin resolver.**
+- **El examen se puede repetir las veces que se quiera**, y el modelo varía de una mirada a otra. Pedir que acierte dos veces lo hace más difícil, no imposible: una lección floja puede terminar pasando a fuerza de reintentos. Cada intento se cobra, y el tope de gasto de la empresa es el único freno.
+- **«Si algo de esto contradice lo anterior, vale esto»** se le dice al modelo siempre, también frente a una instrucción de la plantilla escrita *después* de la lección. Quien afine una instrucción tiene que mirar las lecciones de esa foto; la pantalla las muestra juntas en el entrenamiento, no en Programación.
+- **Un nombre o una dirección en prosa** dentro de una lección no se detectan.
+- Lectores de marcas, de antes de este cambio: `ATENCIÓN:` con tilde no lo lee el lector de producción (cae a las palabras de respaldo), y `CATALOGO:` solo se lee al principio de un renglón. El examen hereda las dos reglas.
+- `analisis_para_el_tecnico` le serviría al técnico la razón de una corrección como si fuera lo que vio Dexter; hoy nada en la app lo consume.
+- `comparar_calidad_vision` mide el modelo sin lecciones.
+
+**Lo que no es.** No se entrena ningún modelo ni se arma un dataset. Las mismas fotos se vuelven a mostrar al mismo proveedor, con el mismo propósito, que es lo que «Probar con esta foto» ya hacía. El texto de la lección es texto libre de una persona de la oficina y viaja por el mismo campo que la instrucción de la plantilla.
+
+**Lo que queda fuera, a propósito.**
+- **Llevar a producción lo aprendido en local.** Las lecciones viven en la base donde se enseñaron. Lo pendiente: enseñar una vez con las fotos reales de producción (allí están las 77 de las que dudó), y un paquete para pasar lecciones de una base a otra.
+- **Fotos de ejemplo como contexto** (mandar junto a una foto nueva otras ya corregidas). El evaluador recibe una imagen por llamada; hay que medir primero si el modelo acepta varias y cuánto cuesta, y pasa fotos de otras casas junto a la de un cliente: exige revisión de privacidad antes de construirse.
+
+**Costo, medido.** Una mirada: 3,5 s y ~3.300 tokens en promedio (05/12/2026; miradas sueltas de 5, 20 y 38 s). Un examen de 10 fotos con el modelo real: entre 12 y 33 s. Una prueba hace 2 miradas de la foto que se enseña y una por cada foto del examen (hasta 10 corregidas y 3 de guardia); solo las que fallan se miran otra vez, hasta dos veces más cada una. El plazo de la web para «Probar» (170 s) cubre el del backend: hasta 60 s la foto que se enseña y 90 s el examen. Las miradas del examen esperan más que una de producción (45 s): en el log del motor, con una imagen de catálogo el modelo tardó 52,6 y 55,8 s y contestó bien; cortada a los 45, la foto salía «no se pudo mirar» y había que repetir —y pagar— el examen entero (pasó dos veces seguidas). Además, la mirada que no vuelve se repite una vez si queda tiempo.
+
+**VERIFICADO:**
+- backend, `test_lecciones_de_foto` (50) y `test_modo_entrenamiento_fotos` (24), 74 de 74:
+  - la lección viaja con la foto y no se le muestra al técnico; no viaja la de otra foto, la de otra empresa ni la quitada; leerlas es una consulta por mirada; si no se pueden leer, la foto se mira igual;
+  - **lo que sale hacia el motor lleva la lección**: corre el `_preguntar` real y lo único falso es la red; se afirma el cuerpo de cada `POST` (el pie, la foto, la empresa y cuánto espera cada mirada);
+  - una lección que rompe una foto ya corregida no se puede guardar, y la rota se miró dos veces antes de decirlo; el examen no escribe análisis;
+  - una que no rompe nada se guarda, y una foto nueva de ese tipo, en otra orden, ya no pide una mirada (`tasks._mirar_y_anotar`);
+  - si la foto que se enseña no cambia, una sola llamada; tiene que convencer dos veces; la que varía queda «en el límite»; lo que arregló una lección anterior también se cuida (si la nueva la rompe, «se dañó»; si la anterior no la había arreglado, «ya fallaba»), y las que no fallan se miran una sola vez;
+  - una respuesta sin su marca no cuenta a favor, ni en una foto del examen, ni en la foto que se enseña, ni en su confirmación;
+  - las de catálogo quedan de guardia —corregidas o no, y solo las de la empresa— y «sigue dudando» no alcanza: si deja de decir «catálogo» o «no es lo pedido», se dañó;
+  - una foto que no se pudo preparar sigue siendo una pregunta; lo que no se pudo mirar no cuenta a favor; si la segunda mirada no vuelve no se la acusa; la que no volvió se repite una vez, y si esa única mirada falla no alcanza para decir «se dañó»; sin tiempo no se manda ninguna mirada, tampoco en medio de la tanda;
+  - las puertas: sin corrección, sin mirar, catálogo, razón corta (también si es solo el encabezado), veredicto inválido, dato de un cliente (12 ejemplos: 7 que sí y 5 medidas o modelos que no; también con un pase bien firmado), documento privado, sin tipo de trabajo, sin gestión 403, otra empresa 404, y ninguna le paga al modelo;
+  - sin pase no se guarda: vacío, firma rota, de otra foto, de otra persona, vencido, y con las lecciones cambiadas (409); el mismo pase no guarda dos veces; el tope;
+  - quitarla y que el evaluador deje de recibirla; la lista de una orden sin una consulta por lección.
+- **mutaciones** (romper a propósito cada arreglo y ver que su prueba falle): 11, en dos tandas. En la primera fallaron 8 pruebas y en la segunda 5 —las que apuntaban a esas mutaciones— y pasaron todas las demás; los archivos se restauraron byte a byte. Las 11: la lectura estricta, «sigue dudando» alcanza, sin las de guardia, la no preparada desaparece, la mirada no mira el reloj, la lección no sale hacia el motor, la que no volvió no se repite, las marcas se leen de la última fila, la corrección cuenta como intento, la limpieza de marcas vieja, y sin la puerta del dato personal.
+- **en PostgreSQL** (base de pruebas aparte en el servidor local, `crm.test_settings_postgres`): las dos suites y 13 vecinas que leen las marcas de las fotos o corren la revisión, **277 de 277**. En SQLite, 71 pruebas de esas vecinas fallan: 67 por `contains lookup is not supported` (`revision_del_cierre._medicion`, de antes de este cambio) y 4 con otro mensaje, que en PostgreSQL pasan; las cuatro vecinas que no pasan por ahí dan 45 de 45 también en SQLite.
+- web: `entrenar-foto.test.js` (28) y `lecciones-de-foto.test.js` (17: qué llega al backend por cada una de las cuatro rutas, las puertas, y que «Probar» espera 170 s y las demás 20), con la tarjeta de Instalaciones y las rutas vecinas: 98 de 98. `svelte-check`: 260 errores y 41 avisos, los mismos que antes del cambio.
+- con el modelo real y PostgreSQL (base local), dentro de transacciones que se deshicieron:
+  - la cadena por las rutas, repetida con el código final: listar → probar → guardar → otra orden la recibe → el mismo pase otra vez (409) → quitar. Una foto de la OT #29 de la que el evaluador había dudado dejó de dudar con la lección puesta; el técnico no la ve; al quitarla deja de viajar;
+  - tres lecciones contra las fotos locales: una acertó en la primera mirada y no en la confirmación (no se pudo guardar, examen de 10 fotos sin daños); otra no cambió su foto (una sola llamada, sin examen); la tercera hacía cambiar otra foto, y el examen la nombró y no dejó guardar;
+  - las de guardia: la consulta encuentra en PostgreSQL las imágenes de catálogo de «Medición de potencia» (la expresión regular de SQLite no es la de PostgreSQL), y con una lección puesta el evaluador siguió marcando las dos como de catálogo. Las dos primeras corridas quedaron en «no se pudo mirar 1 foto» porque una mirada tardó más de 45 s; con la espera nueva, la misma corrida terminó completa en 81 s y dejó guardar;
+  - al terminar no quedó ninguna lección ni corrección nueva (12 correcciones y 0 lecciones, antes y después).
+- **en la pantalla, por el usuario, en su Dexter local (06/12/2026)**, con la app en el teléfono y cinco instalaciones de prueba (OT #29 a #33):
+  - guardó cuatro lecciones desde «Entrenar a Dexter con estas fotos», todas «está bien»: cómo se acomodó la fibra (OT #30), entrada de la fibra (OT #31), precinto y caja cerrada (OT #33). Cada texto se probó antes con el modelo real en una transacción que se deshizo, y en los cuatro casos el primero que se probó dejó de dudar las dos veces;
+  - en las instalaciones siguientes el evaluador no volvió a dudar de lo enseñado: la fibra acomodada en las OT #31, #32 y #33, y la entrada de la fibra en las OT #32 y #33. Son pocas fotos y distintas entre sí: es lo que se midió, no una prueba de que fue la lección. La fachada lo muestra: dudó en la OT #31 y no en las dos siguientes, sin ninguna lección;
+  - la imagen de catálogo que el usuario subió como «Medición de potencia» en las OT #27 a #32 salió «catálogo» las seis veces, también con lecciones ya guardadas;
+  - el examen de esas cuatro lecciones casi no tuvo con qué comparar (una foto en la entrada de la fibra y en la fibra acomodada, ninguna en precinto y caja): todavía hay pocas fotos corregidas de cada tipo.
+
+**NO VERIFICADO:**
+- las lecciones de precinto y de caja cerrada en una instalación posterior, y las cuatro con fotos reales de técnicos: las de prueba se tomaron a una pantalla, con mucho acercamiento. La de caja cerrada acepta un acercamiento de la tapa aunque la plantilla pide la caja entera: lo decidió el usuario, avisado;
+- **lo aprendido en local no viaja con el despliegue**: las lecciones son datos de la base local. El paquete para llevarlas a producción no está construido;
+- una lección «tentadora» contra una de guardia con el modelo real (que el fondo blanco es normal): las dos que se probaron no cambiaron su propia foto, así que el examen no llegó a correr. Que una de guardia que deja de decir «catálogo» frena la lección está probado con el evaluador de mentira;
+- dos personas guardando a la vez: el cerrojo (`select_for_update`) corrió en PostgreSQL con una sola;
+- **en producción hay miradas que tardan más de 45 s** (medido en local: 52,6 y 55,8 s): `inspeccion_visual.analizar` las corta y la foto queda «no se pudo mirar» hasta el reintento. Es de antes de este cambio y no se tocó;
+- producción: la migración `0077_leccion_de_foto` corre con el despliegue, y allí todavía no hay ninguna lección;
+- cuánto bajan las dudas en producción (77 de 92): se mide después de enseñar con sus fotos reales.
+

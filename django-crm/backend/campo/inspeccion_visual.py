@@ -374,7 +374,41 @@ def _bytes_de(evidencia) -> bytes | None:
         return None
 
 
-def analizar(evidencia, instrucciones_propias: str = "") -> dict:
+def pie_para_el_modelo(evidencia, instrucciones_propias: str = "",
+                       lecciones=None) -> str:
+    """Lo que viaja JUNTO A LA IMAGEN: lo que la plantilla pide de esta foto
+    (`que_tenia_que_mostrar`) mas lo que la empresa ya aclaro corrigiendo
+    otras fotos como esta (`campo/leccion_de_foto.py`, 05/12/2026).
+
+    DOS FUNCIONES Y NO UNA, a proposito: `que_tenia_que_mostrar` tambien se
+    le muestra AL TECNICO en la app («que se pidio»), y las lecciones son
+    notas de la oficina para el evaluador, no instrucciones para el.
+
+    `lecciones=None` lee las vigentes. Una lista --aunque este vacia--
+    reemplaza la lectura: es como el examen prueba una leccion ANTES de que
+    exista, y como mide «antes» sin ella.
+
+    Sin pie no hay lecciones: las reglas 7 y 12 disparan solo «si te dijeron
+    que tenia que mostrar», y una aclaracion sobre nada no aclara nada.
+    """
+    base = que_tenia_que_mostrar(evidencia, instrucciones_propias)
+    if not base:
+        return ""
+    from campo import leccion_de_foto as LF
+
+    if lecciones is None:
+        try:
+            lecciones = LF.de_la_foto(evidencia)
+        except Exception as e:                                   # noqa: BLE001
+            #  GUIA, NO GARANTIA (PRD 7.4): sin poder leerlas, la foto se mira
+            #  igual, como se miraba antes de que existieran.
+            logger.warning("inspeccion visual: no se pudieron leer las "
+                           "lecciones (%s)", type(e).__name__)
+            lecciones = []
+    return base + LF.bloque(lecciones)
+
+
+def analizar(evidencia, instrucciones_propias: str = "", lecciones=None) -> dict:
     """Mira UNA evidencia. Devuelve que paso; no escribe.
 
     `instrucciones_propias` es para PROBAR una redaccion antes de guardarla
@@ -384,14 +418,34 @@ def analizar(evidencia, instrucciones_propias: str = "") -> dict:
     ESCRIBA es lo que hace seguro probar: un ensayo no deja un analisis
     falso en la bitacora de la orden.
 
+    `lecciones` es lo mismo para una LECCION (05/12/2026): ver
+    `pie_para_el_modelo`.
+
     `{"estado", "texto", "motivo", "modelo", "segundos", "tokens"}`.
 
     NUNCA LEVANTA: el archivo del tecnico ya esta guardado (un hecho) y el
     analisis es otro. Que el segundo falle no puede convertir la subida en un
     500 -- mismo criterio que `cierre_en_isp.cerrar_ticket_al_validar`.
     """
+    pedido, no = _preparar(evidencia, instrucciones_propias, lecciones)
+    return no if pedido is None else _preguntar(pedido)
+
+
+def _preparar(evidencia, instrucciones_propias: str = "", lecciones=None,
+              habilitado=None):
+    """Todo lo que hay que LEER antes de hablarle al motor: `(pedido, None)`
+    o `(None, por que no)`.
+
+    PARTIDA EN DOS EL 05/12/2026, sin cambiar lo que hace `analizar`. El
+    examen de una leccion vuelve a mirar varias fotos a la vez, y lo unico
+    que puede ir en paralelo es la espera del motor: todo lo de aca lee la
+    base y el disco, y eso se queda en el hilo de la peticion.
+
+    `habilitado` evita volver a preguntar el interruptor por cada foto del
+    mismo examen: quien lo pasa ya lo pregunto para esta empresa.
+    """
     if es_documento_privado(evidencia):
-        return _no(MOTIVO_DOCUMENTO)
+        return None, _no(MOTIVO_DOCUMENTO)
     #  LA EMPRESA SALE DE LA ORDEN, NUNCA DEL ENTORNO (revisor de PII,
     #  31/10/2026). La primera version leia `MOTOR_TENANT`, que es UNA por
     #  instalacion: con dos empresas en la misma, la foto tomada dentro de la
@@ -405,35 +459,55 @@ def analizar(evidencia, instrucciones_propias: str = "") -> dict:
 
     tenant = tenant_de(evidencia.org)
     if not tenant:
-        return _no("no se sabe a que empresa del motor pertenece esta orden: "
-                   "no se le manda la foto a nadie")
+        return None, _no("no se sabe a que empresa del motor pertenece esta "
+                         "orden: no se le manda la foto a nadie")
 
     #  EL CONSENTIMIENTO SE PREGUNTA ANTES DE MOVER LOS BYTES (H1). La ruta
     #  de analisis tambien lo comprueba --ahi vive el control-- pero para
     #  entonces la foto ya salio del servicio que es su dueño. Preguntar
     #  primero cuesta un GET sin cuerpo.
-    if not _esta_habilitado(tenant):
-        return _no(MOTIVO_APAGADO)
+    if habilitado is None:
+        habilitado = _esta_habilitado(tenant)
+    if not habilitado:
+        return None, _no(MOTIVO_APAGADO)
 
     contenido = _bytes_de(evidencia)
     if contenido is None:
-        return _no("no se pudo leer el archivo de la evidencia")
+        return None, _no("no se pudo leer el archivo de la evidencia")
 
     motivo = se_puede_mirar(contenido)
     if motivo:
-        return _no(motivo)
+        return None, _no(motivo)
 
+    try:
+        pie = pie_para_el_modelo(evidencia, instrucciones_propias, lecciones)
+    except Exception as e:                                       # noqa: BLE001
+        logger.warning("inspeccion visual: no se pudo armar el pie (%s)",
+                       type(e).__name__)
+        return None, _no(f"no se pudo armar lo que se le pide a la foto "
+                         f"({type(e).__name__})")
+    return {"tenant": tenant, "contenido": contenido, "pie": pie}, None
+
+
+def _preguntar(pedido: dict, espera: float | None = None) -> dict:
+    """Le manda al motor un pedido ya armado por `_preparar`. NO TOCA LA
+    BASE NI EL DISCO: es lo unico del analisis que puede correr en otro hilo.
+    Nunca levanta.
+
+    `espera`: cuantos segundos esperar la respuesta, en vez de
+    `TIMEOUT_SEGUNDOS`. Solo lo pasa el examen de una leccion, que tiene su
+    propio plazo (`leccion_de_foto.examinar`); produccion no lo pasa."""
     import requests
 
     base, cabeceras = _motor()
     try:
         r = requests.post(
             f"{base}/interno/vision/analizar-evidencia",
-            params={"tenant": tenant},
-            files={"imagen": ("evidencia.jpg", contenido, "image/jpeg")},
-            data={"pie": que_tenia_que_mostrar(evidencia,
-                                               instrucciones_propias)},
-            headers=cabeceras, timeout=TIMEOUT_SEGUNDOS)
+            params={"tenant": pedido["tenant"]},
+            files={"imagen": ("evidencia.jpg", pedido["contenido"],
+                              "image/jpeg")},
+            data={"pie": pedido["pie"]},
+            headers=cabeceras, timeout=espera or TIMEOUT_SEGUNDOS)
         cuerpo = r.json() if r.content else {}
         if not isinstance(cuerpo, dict):
             cuerpo = {}
@@ -518,10 +592,17 @@ def punto_de_la_revision(orden):
     #  regla, con su medicion, vive en `analisis_de_evidencia.la_que_vale`.
     from campo.analisis_de_evidencia import la_que_vale
 
+    from campo.correccion_de_foto import texto_para_las_marcas
+
     por_foto = {}
     for a in todas:
         por_foto.setdefault(a.evidencia_id, []).append(a)
     analisis = [la_que_vale(filas) for filas in por_foto.values()]
+    #  DE DONDE SE LEEN LAS MARCAS (05/12/2026): del evaluador, contando la
+    #  correccion de una persona --cuya fila no trae marcas--. Sin esto,
+    #  confirmar con «esta mal» una imagen de catalogo la bajaba de «es una
+    #  imagen de producto» a «pide una mirada».
+    marcas = {a.pk: texto_para_las_marcas(por_foto[a.evidencia_id]) for a in analisis}
 
     mirados = [a for a in analisis if a.texto]
     sin_mirar = [a for a in analisis if not a.texto]
@@ -555,7 +636,7 @@ def punto_de_la_revision(orden):
     from campo.tasks import muestra_lo_pedido
     otra_cosa = [a for a in mirados
                  if a not in con_atencion
-                 and muestra_lo_pedido(a.texto or "") is False]
+                 and muestra_lo_pedido(marcas[a.pk]) is False]
 
     #  LAS DE CATALOGO SE CUENTAN APARTE  --  09/11/2026
     #
@@ -565,7 +646,7 @@ def punto_de_la_revision(orden):
     #  mirada» y no tenia como saber que la diferencia era esa.
     from campo.tasks import es_de_catalogo
 
-    de_catalogo = [a for a in mirados if es_de_catalogo(a.texto or "") is True]
+    de_catalogo = [a for a in mirados if es_de_catalogo(marcas[a.pk]) is True]
     con_atencion = [a for a in con_atencion if a not in de_catalogo]
 
     if con_atencion or otra_cosa or de_catalogo or sin_mirar:

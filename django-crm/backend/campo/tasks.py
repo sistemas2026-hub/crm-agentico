@@ -1029,6 +1029,9 @@ def mirar_las_que_faltan(orden) -> dict:
     filas = (AnalisisDeEvidencia.objects
              .filter(org=orden.org,
                      evidencia_id__in=[e.id for e in ultima.values()])
+             #  Un INTENTO es una mirada del evaluador. La correccion de una
+             #  persona es otra fila de la misma tabla (05/12/2026) y no cuenta.
+             .exclude(origen=AnalisisDeEvidencia.PERSONA)
              .values_list("evidencia_id", "texto"))
     mirada, intentos = set(), {}
     for evidencia_id, texto in filas:
@@ -1102,6 +1105,9 @@ def _intentos_por_evidencia(orden, ids) -> dict:
     cuenta = {}
     for evidencia_id in (AnalisisDeEvidencia.objects
                          .filter(org=orden.org, evidencia_id__in=list(ids))
+                         #  Sin las correcciones de una persona: no son
+                         #  intentos del evaluador (05/12/2026).
+                         .exclude(origen=AnalisisDeEvidencia.PERSONA)
                          .values_list("evidencia_id", flat=True)):
         cuenta[evidencia_id] = cuenta.get(evidencia_id, 0) + 1
     return cuenta

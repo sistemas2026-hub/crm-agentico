@@ -216,6 +216,9 @@ def _la_foto_es_de_galeria(orden, requisito_id: str) -> bool:
         ultima = (AnalisisDeEvidencia.objects
                   .filter(org=orden.org, evidencia__orden_trabajo=orden,
                           evidencia__requisito_id=requisito_id)
+                  #  Como `_lecturas_de_la_foto`: sin las correcciones de una
+                  #  persona, para elegir LA MISMA foto que ella.
+                  .exclude(origen=AnalisisDeEvidencia.PERSONA)
                   .select_related("evidencia")
                   .order_by("-vuelta", "-created_at").first())
     except Exception:                                            # noqa: BLE001
@@ -251,7 +254,7 @@ def _fotos_que_muestran_otra_cosa(orden) -> list[str]:
     costo a la vista.
     """
     try:
-        from campo.analisis_de_evidencia import la_que_vale
+        from campo.correccion_de_foto import texto_para_las_marcas
         from campo.models import AnalisisDeEvidencia
         from campo.tasks import muestra_lo_pedido
     except Exception:                                            # noqa: BLE001
@@ -279,10 +282,14 @@ def _fotos_que_muestran_otra_cosa(orden) -> list[str]:
         return []
     #  LA DE GALERIA NO ENTRA (21/11/2026): ver `_es_de_galeria`. Se mira la
     #  foto que VALE para el requisito, no cualquiera de sus vueltas.
+    #
+    #  LA MARCA SE LEE DEL EVALUADOR, CONTANDO LA CORRECCION DE UNA PERSONA
+    #  (05/12/2026): «esta bien» la saca de aca, «esta mal» la deja como
+    #  estaba. Ver `correccion_de_foto.texto_para_las_marcas`.
     return sorted(
         r for r, ev in foto_del_requisito.items()
         if not _es_de_galeria(la_evidencia[ev])
-        and muestra_lo_pedido(la_que_vale(por_foto[ev]).texto or "") is False)
+        and muestra_lo_pedido(texto_para_las_marcas(por_foto[ev])) is False)
 
 
 def _fotos_de_catalogo(orden) -> list[str]:
@@ -319,15 +326,28 @@ def _fotos_de_catalogo(orden) -> list[str]:
         from campo.tasks import es_de_catalogo
     except Exception:                                            # noqa: BLE001
         return []
-    ultimo = {}
+    ultimo, por_foto = {}, {}
     try:
         for a in (AnalisisDeEvidencia.objects
                   .filter(org=orden.org, evidencia__orden_trabajo=orden)
                   .select_related("evidencia")
                   .order_by("evidencia__vuelta", "created_at")):
             ultimo[a.evidencia.requisito_id] = a
+            por_foto.setdefault(a.evidencia_id, []).append(a)
     except Exception:                                            # noqa: BLE001
         return []
+
+    def _texto(a):
+        #  LA CORRECCION DE UNA PERSONA NO TRAE MARCAS (05/12/2026): si la
+        #  ultima fila es suya, la marca se lee del evaluador. «Esta bien» la
+        #  saca de aca; «esta mal» la deja como estaba --confirmar que una
+        #  imagen de catalogo esta mal no puede quitarle la devolucion--. Ver
+        #  `correccion_de_foto.texto_para_las_marcas`.
+        if a.origen == AnalisisDeEvidencia.PERSONA:
+            from campo.correccion_de_foto import texto_para_las_marcas
+
+            return texto_para_las_marcas(por_foto[a.evidencia_id])
+        return a.texto or ""
     #  LA DE GALERIA TAMPOCO DEVUELVE POR ESTO  --  21/11/2026, OT #284
     #
     #  MEDIDO, por fin: la tarjeta de la #284 mostro el motivo --«1 es una
@@ -347,7 +367,7 @@ def _fotos_de_catalogo(orden) -> list[str]:
     #  producto» y deja el veredicto en duda. Lo que cambia es quien decide.
     return sorted(r for r, a in ultimo.items()
                   if not _es_de_galeria(a.evidencia)
-                  and es_de_catalogo(a.texto or "") is True)
+                  and es_de_catalogo(_texto(a)) is True)
 
 
 def _que_rehacer(puntos, esquema, orden=None) -> list[str]:
@@ -502,13 +522,29 @@ def _evidencias_para_revisar(orden, esquema) -> list[dict]:
     #  escribe fila sin texto, y esa no puede borrar una lectura buena. La
     #  regla, con el caso que la origino, en `analisis_de_evidencia`.
     from campo.analisis_de_evidencia import la_que_vale
+    from campo import correccion_de_foto as CF
 
     por_foto = {}
-    for a in AnalisisDeEvidencia.objects.filter(
-            org=orden.org,
-            evidencia__orden_trabajo=orden).order_by("created_at"):
+    #  `profile__user` de una vez: `como_se_dice` nombra a quien corrigio, y
+    #  sin esto eran dos consultas mas por cada foto corregida (CLAUDE.md 3.4).
+    for a in (AnalisisDeEvidencia.objects
+              .filter(org=orden.org, evidencia__orden_trabajo=orden)
+              .select_related("profile__user").order_by("created_at")):
         por_foto.setdefault(str(a.evidencia_id), []).append(a)
     visto = {k: la_que_vale(filas) for k, filas in por_foto.items()}
+    #  EL MODO ENTRENAMIENTO (05/12/2026): lo que dijo el EVALUADOR y lo que
+    #  corrigio una PERSONA, por separado. `visto` sigue siendo lo que vale
+    #  --con la correccion, si la hay-- y es lo que decide el «mirar»; esto es
+    #  para mostrar las dos voces y contar en cuantas acerto.
+    voces = {k: CF.separar(filas) for k, filas in por_foto.items()}
+    #  SOLO SI ESTA ORDEN YA TIENE UNA CORRECCION (CLAUDE.md §3.4): Programacion
+    #  llama a `revisar` una vez por orden terminada, y contar siempre sumaria
+    #  una consulta por orden. Lo normal --nadie corrigio nada-- no lee de mas;
+    #  y al corregir, la ruta devuelve el conteo de esa foto.
+    aciertos = CF.como_va(
+        orden.org, getattr(orden.tipo_trabajo_version, "work_type_id", None),
+        [e.get("id") for e in esquema.get("evidencias", []) if isinstance(e, dict)]
+    ) if any(c for _, c in voces.values()) else {}
 
     #  DE DONDE SALIO CADA UNA (21/11/2026): `None` para la foto de camara.
     #  Va al lado de la imagen porque es ahi donde se decide; el punto de
@@ -532,6 +568,7 @@ def _evidencias_para_revisar(orden, esquema) -> list[dict]:
             continue
         ev = llegaron.get(e["id"])
         a = visto.get(str(ev.id)) if ev else None
+        ia, correccion = voces.get(str(ev.id), (None, None)) if ev else (None, None)
         salida.append({
             "origen": _origen_de(ev),
             "id": e["id"],
@@ -541,15 +578,29 @@ def _evidencias_para_revisar(orden, esquema) -> list[dict]:
             "obligatoria": e.get("obligatorio", True),
             #  Y la otra mitad: con que ver lo que llego.
             "evidencia_id": str(ev.id) if ev else None,
-            "analisis": (a.texto or "") if a else "",
+            #  Lo que VIO el evaluador: con una correccion encima, el texto
+            #  que se muestra sigue siendo el suyo (la correccion va aparte).
+            "analisis": ((ia or a).texto or "") if (ia or a) else "",
             "pide_atencion": bool(a.pide_atencion) if a else False,
+            #  El modo entrenamiento (05/12/2026): si el evaluador dudo de la
+            #  foto, lo que dijo una persona, y como le va con esta foto.
+            "evaluador_dudo": CF.la_marco(ia),
+            #  Y por que: una imagen de catalogo no se ensena a dejar pasar.
+            "evaluador_por_que": CF.por_que_dudo(ia),
+            "correccion": CF.como_se_dice(correccion),
+            "aciertos": aciertos.get(e["id"]),
             #  SI LA FOTO ES LO QUE SE PIDIO (06/11/2026): True / False /
             #  None, y `None` significa "no se sabe", no "esta bien". Se
             #  calcula del texto y NO se persiste: `AnalisisDeEvidencia` es
             #  append-only y volver a leer el mismo texto con el criterio de
             #  hoy es lo correcto -- mismo motivo por el que
             #  `revision_del_cierre` no persiste su veredicto.
-            "muestra_lo_pedido": muestra_lo_pedido(a.texto) if a else None,
+            #  CONTANDO LA CORRECCION, como el punto de las fotos: una que una
+            #  persona marco «esta bien» ya no es «no es lo que se pidio», y
+            #  una marcada «esta mal» sigue diciendo lo que vio el evaluador.
+            #  Nunca se leen marcas del texto de la persona.
+            "muestra_lo_pedido": (muestra_lo_pedido(
+                CF.texto_para_las_marcas(por_foto[str(ev.id)])) if a else None),
         })
     return salida
 
@@ -924,15 +975,22 @@ def _lecturas_de_la_foto(orden, requisito_id: str) -> list[str]:
     """
     from campo.models import AnalisisDeEvidencia
 
-    ultima = (AnalisisDeEvidencia.objects
-              .filter(org=orden.org, evidencia__orden_trabajo=orden,
+    #  SOLO LO QUE LEYO EL EVALUADOR (05/12/2026). Desde el modo
+    #  entrenamiento una persona puede corregir la foto, y su razon es texto
+    #  libre: «esta bien, marca -19 dBm» no es una lectura de la pantalla, y
+    #  contarla como una la haria confirmar --o contradecir-- al modelo.
+    del_evaluador = (AnalisisDeEvidencia.objects
+                     .filter(org=orden.org)
+                     .exclude(origen=AnalisisDeEvidencia.PERSONA))
+    ultima = (del_evaluador
+              .filter(evidencia__orden_trabajo=orden,
                       evidencia__requisito_id=requisito_id)
               #  La vuelta primero, por lo mismo que `_texto_de_la_foto`.
               .order_by("-vuelta", "-created_at").first())
     if ultima is None:
         return []
-    textos = (AnalisisDeEvidencia.objects
-              .filter(org=orden.org, evidencia_id=ultima.evidencia_id)
+    textos = (del_evaluador
+              .filter(evidencia_id=ultima.evidencia_id)
               .order_by("created_at").values_list("texto", flat=True))
     return [t for t in textos if (t or "").strip()]
 
@@ -1580,6 +1638,10 @@ def _texto_de_la_foto(orden, requisito_id: str) -> str:
          #  fijar el tenant devuelve cero filas, no todas).
          .filter(org=orden.org, evidencia__orden_trabajo=orden,
                  evidencia__requisito_id=requisito_id)
+         #  Lo que dijo el EVALUADOR, no la correccion de una persona
+         #  (05/12/2026): de este texto se saca el numero de la pantalla, y la
+         #  razon de quien corrige no lo trae --o trae otro--.
+         .exclude(origen=AnalisisDeEvidencia.PERSONA)
          #  La vuelta primero, por lo mismo que en
          #  `_evidencias_para_revisar`: una foto reintentada de la vuelta
          #  anterior puede ser la mas nueva por fecha.

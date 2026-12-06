@@ -24,6 +24,8 @@
    * decidir, y quien mira tiene que saberlo antes de confiar en el punto.
    */
   import { enhance } from '$app/forms';
+  import { invalidateAll } from '$app/navigation';
+  import EntrenarFoto from '$lib/supervisor/EntrenarFoto.svelte';
 
   // 'Recibidas' es la vista por defecto (estado vacío = lo que espera una
   // decisión, que es para lo que se abre esta pantalla). Las otras cuatro son
@@ -133,6 +135,30 @@
   let pidiendoAlta = $state('');
   // Qué tarjeta tiene abierta la advertencia del mapa (ver «Ver en el mapa…»).
   let mapaAbierto = $state('');
+
+  //  LO QUE DEXTER YA APRENDIÓ DE LAS FOTOS (05/12/2026), por orden. Se pide
+  //  al ABRIR «Entrenar a Dexter con estas fotos», no al cargar la página
+  //  (CLAUDE.md §3.4): la mayoría de las veces nadie lo abre. Las lecciones
+  //  son de la plantilla, no de la orden: cuando cambia una, se vuelven a
+  //  pedir las de todas las órdenes que ya se abrieron.
+  /** @type {Record<string, { por_foto: Record<string, any[]>, tope: number }>} */
+  let lecciones = $state({});
+  /** @param {string} ordenId */
+  async function traerLecciones(ordenId) {
+    try {
+      const r = await fetch(`/api/supervisor-noc/ordenes/${ordenId}/lecciones-de-foto`);
+      if (!r.ok) return;
+      const d = await r.json();
+      lecciones = { ...lecciones, [ordenId]: { por_foto: d.por_foto ?? {}, tope: d.tope ?? 8 } };
+    } catch {
+      //  Sin la lista se puede seguir corrigiendo; un error no la reemplaza.
+    }
+  }
+  /** @param {string} ordenId */
+  const abrirEntrenamiento = (ordenId) => {
+    if (!lecciones[ordenId]) traerLecciones(ordenId);
+  };
+  const refrescarLecciones = () => Promise.all(Object.keys(lecciones).map(traerLecciones));
   const fecha = (s) => (s ? new Date(s).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' }) : '—');
 </script>
 
@@ -409,6 +435,28 @@
                   </figure>
                 {/each}
               </div>
+              <!-- EL MODO ENTRENAMIENTO (05/12/2026). El usuario: «como hago en modo
+                   entrenamiento para que sepa que una foto está bien». Solo las fotos
+                   que Dexter miró: las privadas (cédula, recibo) no se miran. -->
+              {@const miradas = (r.evidencias ?? []).filter((e) => e.evidencia_id && e.analisis)}
+              {#if miradas.length}
+                <details class="entrenar"
+                         ontoggle={(ev) => ev.currentTarget.open && abrirEntrenamiento(i.orden_id)}>
+                  <summary>Entrenar a Dexter con estas fotos</summary>
+                  <p class="tenue">
+                    Dile si cada foto estaba bien o mal. Lo que marques vale en esta revisión, y si no
+                    coincide con lo que dijo Dexter, puedes enseñarle por qué: queda aprendido para
+                    las próximas fotos de ese tipo.
+                  </p>
+                  {#each miradas as e (e.id)}
+                    <EntrenarFoto {e}
+                                  lecciones={lecciones[i.orden_id] ? (lecciones[i.orden_id].por_foto[e.id] ?? []) : null}
+                                  tope={lecciones[i.orden_id]?.tope ?? 8}
+                                  alCambiar={() => invalidateAll()}
+                                  alCambiarLecciones={refrescarLecciones} />
+                  {/each}
+                </details>
+              {/if}
             {/if}
           </div>
         {:else if i.espera === 'validacion'}
@@ -884,6 +932,9 @@
   .fotos .sin-foto { display: grid; place-items: center; aspect-ratio: 1; border-radius: 6px; border: 1px dashed var(--v2-line-strong); color: var(--v2-slate); }
   .fotos figcaption { font-size: .74rem; color: var(--v2-slate); line-height: 1.25; }
   .fotos figure.falta figcaption { color: var(--v2-rust); }
+  .entrenar { border-top: 1px solid var(--v2-line); padding-top: 8px; }
+  .entrenar summary { cursor: pointer; font-weight: 600; font-size: .88rem; }
+  .entrenar > p { margin: 6px 0; font-size: .82rem; }
   .rehacer { border: 1px solid var(--v2-line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: .86rem; }
   .rehacer legend { font-weight: 600; padding: 0 4px; }
 

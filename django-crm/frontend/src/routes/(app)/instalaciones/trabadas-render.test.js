@@ -3,6 +3,8 @@ import { render } from 'svelte/server';
 
 //  `enhance` es del navegador: en el dibujo del servidor no hace nada.
 vi.mock('$app/forms', () => ({ enhance: () => ({ destroy() {} }) }));
+//  Lo mismo con `invalidateAll` (el modo entrenamiento de las fotos, 05/12/2026).
+vi.mock('$app/navigation', () => ({ invalidateAll: async () => {} }));
 
 const { default: Pagina } = await import('./+page.svelte');
 
@@ -55,5 +57,44 @@ describe('Instalaciones → Por activar: las que no quedaron creadas', () => {
                           detalle: 'Una persona revisó en el proveedor: el cliente no quedó creado.' });
     expect(html).toContain('La instalación NO quedó creada en el proveedor.');
     expect(html).toContain('Volver a crear');
+  });
+});
+
+//  EL MODO ENTRENAMIENTO DE LAS FOTOS (05/12/2026): la tarjeta de una
+//  instalación por validar ofrece entrenar a Dexter con las fotos que miró, y
+//  no con las privadas (cédula, recibo), que no se miran.
+describe('Instalaciones → Por activar: entrenar a Dexter con las fotos', () => {
+  const ID = '0b6f5a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b';
+  /** @param {any[]} evidencias */
+  const conFotos = (evidencias) => render(Pagina, {
+    props: {
+      data: /** @type {any} */ ({
+        vista: 'por_activar', solicitudes: [], estado: '', automatica: false, sinPermiso: false,
+        error: '', trabadas: [],
+        instalaciones: [{ orden_id: 'o-24', numero: 24, cliente: 'CLIENTE DE PRUEBA', espera: 'validacion',
+                          contrato: { id: 'c-24', numero: 'C-2026-000024', instalacion: {} },
+                          revision: { puntos: [], evidencias } }]
+      }),
+      form: null
+    }
+  }).body;
+
+  it('con fotos miradas aparece la sección, con una fila por foto mirada', () => {
+    const html = conFotos([
+      { id: 'onu_instalada', titulo: 'ONU instalada', evidencia_id: ID, instrucciones: 'x',
+        analisis: 'ONT blanca. MUESTRA: si ATENCION: si', pide_atencion: true, evaluador_dudo: true,
+        correccion: null, aciertos: null },
+      { id: 'cedula', titulo: 'Cédula por delante', evidencia_id: ID, instrucciones: '', analisis: '',
+        pide_atencion: false, evaluador_dudo: null, correccion: null, aciertos: null }
+    ]);
+    expect(html).toContain('Entrenar a Dexter con estas fotos');
+    expect(html).toContain('Cuando la miró, Dexter dudó.');
+    expect(html.match(/✓ Está bien/g)?.length).toBe(1);
+  });
+
+  it('sin ninguna foto mirada no aparece', () => {
+    const html = conFotos([{ id: 'cedula', titulo: 'Cédula', evidencia_id: ID, analisis: '',
+                             pide_atencion: false, evaluador_dudo: null }]);
+    expect(html).not.toContain('Entrenar a Dexter con estas fotos');
   });
 });

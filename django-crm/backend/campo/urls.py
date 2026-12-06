@@ -5,6 +5,8 @@ from django.urls import path
 
 from campo import analisis_para_el_tecnico
 from campo import probar_instruccion_de_foto
+from campo import correccion_de_foto
+from campo import leccion_de_foto_views
 from campo import (
     avisos_views,
     configuracion_de_seguimiento_views,
@@ -337,5 +339,25 @@ urlpatterns = [
     path("evidencias/<uid:pk>/analisis/",
          analisis_para_el_tecnico.AnalisisDeLaFotoView.as_view(),
          name="evidencia_analisis"),
+    #  El modo entrenamiento (05/12/2026): una persona le dice al evaluador
+    #  si la foto estaba bien o mal. Fila nueva; ver campo/correccion_de_foto.py.
+    path("evidencias/<uid:pk>/correccion/",
+         correccion_de_foto.CorregirFotoView.as_view(),
+         name="evidencia_correccion"),
+    #  Las lecciones de las fotos y su examen (05/12/2026): lo que una persona
+    #  corrige queda aprendido, y no se guarda si rompe una foto ya corregida.
+    #  Ver campo/leccion_de_foto.py.
+    path("evidencias/<uid:pk>/leccion/probar/",
+         leccion_de_foto_views.ProbarLeccionView.as_view(),
+         name="evidencia_leccion_probar"),
+    path("evidencias/<uid:pk>/leccion/",
+         leccion_de_foto_views.GuardarLeccionView.as_view(),
+         name="evidencia_leccion"),
+    path("lecciones-de-foto/<uid:pk>/retirar/",
+         leccion_de_foto_views.RetirarLeccionView.as_view(),
+         name="leccion_de_foto_retirar"),
+    path("trabajos/<uid:pk>/lecciones-de-foto/",
+         leccion_de_foto_views.LeccionesDeLaOrdenView.as_view(),
+         name="trabajo_lecciones_de_foto"),
     path("evidencias/<uid:pk>/archivo/", views.ArchivoDeEvidenciaView.as_view(), name="evidencia_archivo"),
 ]
