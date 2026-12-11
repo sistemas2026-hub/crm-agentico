@@ -367,6 +367,11 @@ class ContratoDeServicio(BaseModel):
     firma_proveedor_detalle = models.CharField(max_length=300, blank=True, default="")
     firma_proveedor_avisos = models.JSONField(default=list, blank=True)
     firma_proveedor_intento = models.PositiveSmallIntegerField(default=0)
+    #: LA RONDA (11/12/2026): cuando el contrato del proveedor llega al tope de
+    #: pedidos, gestion puede reiniciar los intentos. Volver el contador a 0
+    #: repetiria la clave idempotente del primer pedido; cada ronda es otra
+    #: serie de claves en el motor (`contrato_del_proveedor:<id>:r<ronda>:<n>`).
+    firma_proveedor_ronda = models.PositiveSmallIntegerField(default=1)
     firma_proveedor_actualizada_en = models.DateTimeField(null=True, blank=True)
     firma_proveedor_pedida_por = models.ForeignKey(
         "common.Profile", on_delete=models.SET_NULL, null=True, blank=True,
@@ -497,7 +502,16 @@ class ContratoDeServicio(BaseModel):
                                    and self.firma_proveedor_estado in (
                                        "", self.FIRMA_PROVEEDOR_FALLIDA,
                                        self.FIRMA_PROVEEDOR_POR_REVISAR)),
+                #  REINICIAR LOS INTENTOS (11/12/2026): solo gestion, y solo
+                #  cuando llego al tope. La pantalla lee esto.
+                "se_puede_reiniciar": _se_puede_reiniciar(self),
+                "ronda": int(self.firma_proveedor_ronda or 1),
             },
+            #  ANULAR Y DEVOLVER AL TECNICO (11/12/2026): uno que ya esta en el
+            #  proveedor, sin nada en vuelo. El servidor comprueba en el
+            #  proveedor antes de anular; esto solo decide si se ofrece.
+            "se_puede_anular_y_devolver": (self.estado in (self.INSTALACION, self.EN_EL_ISP)
+                                           and not _en_vuelo(self)),
             "anulado_en": self.anulado_en.isoformat() if self.anulado_en else None,
             "motivo_anulacion": self.motivo_anulacion or None,
         }
@@ -1224,6 +1238,109 @@ def anular(contrato: "ContratoDeServicio", profile, motivo) -> "ContratoDeServic
         raise ContratoNoAnulable(
             "Este contrato ya creó al cliente en el sistema del proveedor. "
             "Anularlo desde aquí lo dejaría creado allá: pídeselo a la oficina.")
+    return contrato
+
+
+# =============================================================================
+#  ANULAR Y DEVOLVER AL TECNICO  --  11/12/2026
+# =============================================================================
+#  Caso real: la OT-576 creo el servicio 8096 y alguien lo borro a mano en el
+#  proveedor. El contrato quedo «en el ISP» con un servicio que ya no existe:
+#  `anular` lo rechaza (a proposito: anular uno vivo deja dos clientes) y la
+#  plataforma no tenia salida. El usuario eligio anular y devolver la orden al
+#  tecnico para firmar uno nuevo. Ver
+#  SPEC/objetivos/anular-contrato-borrado-en-el-proveedor.md.
+#
+#  La excepcion a la regla de `anular` se sostiene en una LECTURA del
+#  proveedor hecha en el momento: solo «no existe» habilita. «Existe» (puede
+#  ser otro registro: el proveedor reusa los numeros) o «no se pudo
+#  comprobar» niegan, y con algo en vuelo ni siquiera se pregunta.
+
+def _en_vuelo(contrato) -> str:
+    """Que pedido de este contrato esta saliendo, o vacio. Con uno en vuelo
+    no se anula: una tarea podria estar escribiendo en el proveedor ahora."""
+    C = ContratoDeServicio
+    if contrato.alta_estado in C.ALTA_EN_VUELO:
+        return "el alta"
+    if contrato.activacion_estado in C.ACTIVACION_SIN_RESOLVER:
+        return "la activación"
+    if contrato.firma_proveedor_estado == C.FIRMA_PROVEEDOR_PEDIDA:
+        return "el contrato del proveedor"
+    if contrato.completar_estado == C.COMPLETAR_PEDIDO:
+        return "el costo y el serial"
+    if contrato.fotos_proveedor_estado == C.FOTOS_PEDIDAS:
+        return "las fotos"
+    return ""
+
+
+def _se_puede_reiniciar(contrato) -> bool:
+    """Reiniciar los intentos del contrato del proveedor: solo cuando llego al
+    tope, sin un pedido en vuelo, y con rondas por delante."""
+    from campo.contrato_del_proveedor import PEDIDOS_POR_CONTRATO, RONDAS_POR_CONTRATO
+
+    C = ContratoDeServicio
+    return bool(contrato.firma_en_el_proveedor
+                and contrato.estado in (C.INSTALACION, C.EN_EL_ISP)
+                and contrato.firma_proveedor_estado in (C.FIRMA_PROVEEDOR_FALLIDA,
+                                                        C.FIRMA_PROVEEDOR_POR_REVISAR)
+                and int(contrato.firma_proveedor_intento or 0) >= PEDIDOS_POR_CONTRATO
+                and int(contrato.firma_proveedor_ronda or 1) < RONDAS_POR_CONTRATO)
+
+
+def anular_borrado_en_el_proveedor(contrato: "ContratoDeServicio", profile, motivo):
+    """Anula un contrato que ya estaba en el proveedor, SOLO si su servicio ya
+    no existe alla, y devuelve la orden al tecnico para firmar otro.
+
+    Quien llama comprueba la gestion. Lanza `ContratoInvalido` (falta el
+    motivo) o `ContratoNoAnulable` (con el porque, para mostrarlo). La lectura
+    del proveedor va FUERA de la transaccion (ninguna transaccion abierta
+    esperando a un tercero); el cambio va dentro, con su condicion en la misma
+    sentencia: si algo salio entre la lectura y el cambio, no se anula.
+    """
+    from campo.services import alta_en_el_isp
+    from campo.services.transiciones import devolver_por_contrato_anulado
+
+    C = ContratoDeServicio
+    if contrato.estado not in (C.INSTALACION, C.EN_EL_ISP):
+        raise ContratoNoAnulable(
+            "Este contrato todavía no está en el proveedor: usa «Anular».")
+    motivo = " ".join(str(motivo or "").split())[:MOTIVO_MAXIMO]
+    if len(motivo) < MOTIVO_MINIMO:
+        raise ContratoInvalido("Escribe por qué se anula el contrato.")
+    que = _en_vuelo(contrato)
+    if que:
+        raise ContratoNoAnulable(f"Ahora no: {que} se está pidiendo. Espera a que termine.")
+
+    estado = alta_en_el_isp.sigue_en_el_proveedor(contrato)
+    if estado == "existe":
+        raise ContratoNoAnulable(
+            f"El N.º {contrato.servicio_isp} sigue en el proveedor (puede ser otro registro: "
+            "el proveedor reusa los números). Revísalo allá antes de anular.")
+    if estado != "no_existe":
+        raise ContratoNoAnulable(
+            "No se pudo comprobar en el proveedor si el servicio sigue. Inténtalo otra vez "
+            "en unos minutos.")
+
+    ahora = timezone.now()
+    servicio = contrato.servicio_isp
+    with transaction.atomic():
+        en_vuelo = (models.Q(alta_estado__in=C.ALTA_EN_VUELO)
+                    | models.Q(activacion_estado__in=C.ACTIVACION_SIN_RESOLVER)
+                    | models.Q(firma_proveedor_estado=C.FIRMA_PROVEEDOR_PEDIDA)
+                    | models.Q(completar_estado=C.COMPLETAR_PEDIDO)
+                    | models.Q(fotos_proveedor_estado=C.FOTOS_PEDIDAS))
+        tocadas = (C.objects
+                   .filter(pk=contrato.pk, estado__in=(C.INSTALACION, C.EN_EL_ISP),
+                           servicio_isp=servicio)
+                   .exclude(en_vuelo)
+                   .update(estado=C.ANULADO, anulado_por=profile, anulado_en=ahora,
+                           motivo_anulacion=motivo, updated_at=ahora))
+        if not tocadas:
+            raise ContratoNoAnulable(
+                "El contrato cambió mientras se comprobaba en el proveedor. Vuelve a abrirlo.")
+        contrato.refresh_from_db()
+        devolver_por_contrato_anulado(contrato.orden, profile=profile, contrato=contrato,
+                                      motivo=motivo, servicio_isp=servicio)
     return contrato
 
 

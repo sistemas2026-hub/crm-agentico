@@ -143,6 +143,12 @@ urlpatterns = [
          contrato_views.CrearEnElIspView.as_view(), name="crear_contrato_en_el_isp"),
     path("contratos/<uuid:pk>/resolver-alta/",
          contrato_views.ResolverAltaView.as_view(), name="resolver_alta_del_contrato"),
+    #  El servicio se borro en el proveedor: anular y devolver al tecnico, y
+    #  reiniciar los intentos del contrato del proveedor (11/12/2026).
+    path("contratos/<uuid:pk>/anular-y-devolver/",
+         contrato_views.AnularYDevolverView.as_view(), name="anular_y_devolver_contrato"),
+    path("contratos/<uuid:pk>/reiniciar-intentos/",
+         contrato_views.ReiniciarIntentosView.as_view(), name="reiniciar_intentos_contrato"),
     #  El cliente firma el contrato del proveedor (26/11/2026).
     path("trabajos/<uuid:pk>/contrato/enlace-de-firma/",
          contrato_views.EnlaceDeFirmaView.as_view(), name="enlace_de_firma"),

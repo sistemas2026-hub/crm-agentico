@@ -52,6 +52,9 @@ ESPERA_DE_LECTURA = 60
 ESPERA_ENTRE_VUELTAS = 30
 VUELTAS = 6
 PEDIDOS_POR_CONTRATO = 10
+#: Cuantas veces gestion puede reiniciar los intentos (11/12/2026). El mismo
+#: tope que acepta el motor (`_RONDAS_POR_CONTRATO`).
+RONDAS_POR_CONTRATO = 10
 
 _POR_QUE = {
     "fallo": "El proveedor no guardó el contrato.",
@@ -242,6 +245,37 @@ def pedir(contrato, *, por=None) -> bool:
     return True
 
 
+class NoSePuedeReiniciar(ValueError):
+    """No corresponde reiniciar los intentos. El texto se muestra."""
+
+
+def reiniciar_intentos(contrato, *, por) -> None:
+    """Gestion reinicia los intentos del contrato del proveedor que llego al
+    tope (11/12/2026), despues de mirar en el proveedor por que fallaba: otra
+    ronda, el contador en 0, y sale el primer pedido de la ronda nueva. Queda
+    escrito quien (`firma_proveedor_pedida_por`). Con la condicion en la misma
+    sentencia: dos personas que reinician a la vez no abren dos rondas."""
+    from campo.contrato import ContratoDeServicio, _se_puede_reiniciar
+
+    if not _se_puede_reiniciar(contrato):
+        raise NoSePuedeReiniciar(
+            "Ahora no se puede reiniciar: solo cuando el contrato del proveedor llegó al "
+            "tope de intentos y nada se está pidiendo.")
+    ronda = int(contrato.firma_proveedor_ronda or 1)
+    ahora = timezone.now()
+    tocadas = (ContratoDeServicio.objects
+               .filter(pk=contrato.pk, firma_proveedor_ronda=ronda,
+                       firma_proveedor_intento=contrato.firma_proveedor_intento,
+                       firma_proveedor_estado=contrato.firma_proveedor_estado)
+               .update(firma_proveedor_ronda=ronda + 1, firma_proveedor_intento=0,
+                       firma_proveedor_estado=ContratoDeServicio.FIRMA_PROVEEDOR_FALLIDA,
+                       firma_proveedor_detalle="", updated_at=ahora))
+    contrato.refresh_from_db()
+    if not tocadas:
+        raise NoSePuedeReiniciar("El contrato cambió mientras tanto. Vuelve a abrirlo.")
+    pedir(contrato, por=por)
+
+
 def _aplicar(contrato, estado: str, cuerpo: dict) -> None:
     from campo.contrato import ContratoDeServicio
 
@@ -295,10 +329,15 @@ def preparar(contrato) -> None:
         _anotar(contrato, firma_proveedor_estado=ContratoDeServicio.FIRMA_PROVEEDOR_FALLIDA,
                 firma_proveedor_detalle=_POR_QUE["sin_documentos"])
         return
-    estado, cuerpo = alta_en_el_isp._llamar(contrato, "preparar-contrato-proveedor", {
-        "actor": actor, "datos": alta_en_el_isp.datos_para_reconocer(contrato),
-        "id_servicio": contrato.servicio_isp, "archivos": documentos,
-        "intento": int(contrato.firma_proveedor_intento or 1)}, ESPERA_DEL_PEDIDO)
+    pedido = {"actor": actor, "datos": alta_en_el_isp.datos_para_reconocer(contrato),
+              "id_servicio": contrato.servicio_isp, "archivos": documentos,
+              "intento": int(contrato.firma_proveedor_intento or 1)}
+    #  LA RONDA, SOLO DESDE LA SEGUNDA (11/12/2026): con la 1 el cuerpo queda
+    #  como siempre, y un motor que todavia no la conoce no lo rechaza.
+    if int(contrato.firma_proveedor_ronda or 1) > 1:
+        pedido["ronda"] = int(contrato.firma_proveedor_ronda)
+    estado, cuerpo = alta_en_el_isp._llamar(contrato, "preparar-contrato-proveedor", pedido,
+                                            ESPERA_DEL_PEDIDO)
     if estado is None:
         return
     _aplicar(contrato, estado, cuerpo)

@@ -431,6 +431,22 @@ def pedir(contrato):
     return contrato
 
 
+def sigue_en_el_proveedor(contrato) -> str | None:
+    """Si el servicio de un contrato sigue en el proveedor (11/12/2026): `existe`,
+    `no_existe`, `no_se_pudo_comprobar`, o None si el motor no contesto algo que
+    se pueda leer. SOLO LEE. Lo usa `anular_borrado_en_el_proveedor`: solo
+    `no_existe` habilita."""
+    try:
+        datos = datos_para_reconocer(contrato)
+    except Exception as e:                                       # noqa: BLE001
+        logger.warning("alta_en_el_isp: no se pudo leer el contrato (%s)", type(e).__name__)
+        return None
+    estado, _ = _llamar(contrato, "sigue-en-el-proveedor",
+                        {"datos": datos, "id_servicio": contrato.servicio_isp},
+                        ESPERA_DE_LA_COMPROBACION)
+    return estado if estado in ("existe", "no_existe", "no_se_pudo_comprobar") else None
+
+
 def comprobar(contrato):
     """Vuelve a mirar un alta que quedo `en_curso`. Solo lee: no crea nada."""
     from campo.contrato import ContratoDeServicio

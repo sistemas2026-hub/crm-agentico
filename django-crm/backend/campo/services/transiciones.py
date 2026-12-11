@@ -297,6 +297,77 @@ def requerir_correccion(
     return orden
 
 
+@transaction.atomic
+def devolver_por_contrato_anulado(
+    orden: OrdenTrabajo,
+    profile,
+    contrato,
+    motivo: str,
+    servicio_isp: str,
+) -> OrdenTrabajo:
+    """
+    La orden vuelve al tecnico porque gestion anulo su contrato: el servicio
+    se borro en el proveedor (11/12/2026, caso OT-576). La llama SOLO
+    `contrato.anular_borrado_en_el_proveedor`, dentro de su transaccion y
+    despues de anular.
+
+    `aprobado` NO DEJA DE SER TERMINAL en el mapa de validacion: este es el
+    unico camino que sale de ahi, explicito y con su evento. El motivo es que
+    lo aprobado era un trabajo con un contrato que ya no vale; el trabajo de
+    campo sigue, pero hay que firmar otro contrato.
+
+    Lo que se pide no es una evidencia (la plantilla no tiene «contrato»): se
+    borra la respuesta de las verificaciones `se_marca_con: contrato`, que el
+    checklist vuelve a exigir, y la app las marca sola cuando haya contrato
+    nuevo. El resto de lo respondido se queda.
+    """
+    if orden.estado_operativo == OrdenTrabajo.CERRADA:
+        raise TransicionInvalidaError(
+            "La orden ya está cerrada: no se puede devolver al técnico.")
+
+    esquema = orden.tipo_trabajo_version.esquema or {}
+    del_contrato = [c.get("id") for c in esquema.get("campos", [])
+                    if isinstance(c, dict) and c.get("se_marca_con") == "contrato" and c.get("id")]
+    datos = dict(orden.datos or {})
+    desmarcados = [i for i in del_contrato if i in datos]
+    for i in desmarcados:
+        datos.pop(i, None)
+
+    vuelta_anterior = orden.vuelta
+    orden.vuelta = vuelta_anterior + 1
+    orden.datos = datos
+    orden.save(update_fields=["vuelta", "datos", "updated_at"])
+
+    EventoTrabajo.objects.create(
+        org=orden.org, orden=orden, tipo="contrato_anulado_borrado_en_el_proveedor",
+        profile=profile,
+        datos={"contrato": contrato.numero, "servicio_isp": servicio_isp, "motivo": motivo,
+               "campos_desmarcados": desmarcados, "vuelta_anterior": vuelta_anterior,
+               "vuelta_nueva": orden.vuelta})
+
+    actual = orden.estado_validacion
+    if actual != OrdenTrabajo.REQUIERE_CORRECCION:
+        orden.estado_validacion = OrdenTrabajo.REQUIERE_CORRECCION
+        orden.revision += 1
+        orden.save(update_fields=["estado_validacion", "revision", "updated_at"])
+        EventoTrabajo.objects.create(
+            org=orden.org, orden=orden, tipo="correccion_requerida", profile=profile,
+            datos={"vuelta_anterior": vuelta_anterior, "vuelta_nueva": orden.vuelta,
+                   "requisitos_a_corregir": [], "contrato_nuevo": True,
+                   "observacion": motivo, "estado_validacion_anterior": actual,
+                   "estado_validacion_nuevo": OrdenTrabajo.REQUIERE_CORRECCION})
+    if orden.estado_operativo != OrdenTrabajo.CORRECCION_REQUERIDA:
+        orden = _aplicar_transicion(
+            orden=orden, nuevo_estado=OrdenTrabajo.CORRECCION_REQUERIDA,
+            tipo_evento="reapertura_correccion", profile=profile,
+            metadatos={"vuelta": orden.vuelta, "contrato_nuevo": True})
+
+    from campo.services.avisos import avisar_devolucion
+
+    avisar_devolucion(orden, [], f"La oficina anuló el contrato: firma uno nuevo. {motivo}")
+    return orden
+
+
 def _aplicar_validacion(
     orden: OrdenTrabajo,
     nuevo_estado: str,

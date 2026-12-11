@@ -154,6 +154,66 @@ class AnularContratoView(APIView):
         return Response({"contrato": contrato.como_dict()})
 
 
+class AnularYDevolverView(APIView):
+    """Anula un contrato cuyo servicio se borro en el proveedor y devuelve la
+    orden al tecnico para firmar otro (11/12/2026, caso OT-576). SOLO GESTION:
+    es afirmar algo sobre el sistema del proveedor, y queda quien.
+
+    Antes de anular, el motor comprueba en el proveedor (solo lee) que el
+    servicio no existe. «Existe», «no se pudo comprobar» o algo en vuelo: 409
+    con el porque. Ver `campo.contrato.anular_borrado_en_el_proveedor`.
+    """
+
+    permission_classes = [IsCampoAuthenticated]
+
+    def post(self, request, pk):
+        from campo.contrato import (ContratoDeServicio, ContratoInvalido,
+                                    ContratoNoAnulable, anular_borrado_en_el_proveedor)
+        from campo.services.transiciones import TransicionInvalidaError
+
+        _exigir_gestion(request)
+        org = getattr(request, "org", None)
+        contrato = (ContratoDeServicio.objects.filter(pk=pk, org=org)
+                    .select_related("orden").first()) if org else None
+        if contrato is None:
+            raise Http404
+        cuerpo = request.data if isinstance(request.data, dict) else {}
+        try:
+            anular_borrado_en_el_proveedor(contrato, request.profile, cuerpo.get("motivo"))
+        except ContratoInvalido as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ContratoNoAnulable as e:
+            return Response({"detail": str(e)}, status=status.HTTP_409_CONFLICT)
+        except TransicionInvalidaError as e:
+            return Response({"detail": " ".join(e.messages)}, status=status.HTTP_409_CONFLICT)
+        return Response({"contrato": contrato.como_dict()})
+
+
+class ReiniciarIntentosView(APIView):
+    """Reinicia los intentos del contrato del proveedor que llego al tope
+    (11/12/2026). SOLO GESTION, despues de mirar en el proveedor por que
+    fallaba: abre otra ronda (claves nuevas en el motor) y lo pide otra vez."""
+
+    permission_classes = [IsCampoAuthenticated]
+
+    def post(self, request, pk):
+        from campo.contrato import ContratoDeServicio
+        from campo.contrato_del_proveedor import NoSePuedeReiniciar, reiniciar_intentos
+
+        _exigir_gestion(request)
+        org = getattr(request, "org", None)
+        contrato = (ContratoDeServicio.objects.filter(pk=pk, org=org).first()
+                    if org else None)
+        if contrato is None:
+            raise Http404
+        try:
+            reiniciar_intentos(contrato, por=request.profile)
+        except NoSePuedeReiniciar as e:
+            return Response({"detail": str(e), "contrato": contrato.como_dict()},
+                            status=status.HTTP_409_CONFLICT)
+        return Response({"contrato": contrato.como_dict()}, status=status.HTTP_202_ACCEPTED)
+
+
 class CrearEnElIspView(APIView):
     """Pide (otra vez) que el cliente de un contrato se cree en el ISP (25/11/2026).
 
