@@ -399,6 +399,40 @@
               </button>
             </form>
           {/if}
+          <!-- REINICIAR LOS INTENTOS (11/12/2026): solo gestión y solo al tope. -->
+          {#if fp.se_puede_reiniciar}
+            <form method="POST" action="?/reiniciarIntentos" use:enhance={() => {
+              enviando = i.orden_id;
+              return async ({ update }) => { await update({ reset: false }); enviando = ''; };
+            }}>
+              <input type="hidden" name="contrato" value={c.id} />
+              <input type="hidden" name="orden" value={i.orden_id} />
+              <button type="submit" class="cancelar" disabled={enviando === i.orden_id}
+                      title="Antes, mira en el proveedor por qué fallaba: reiniciar lo pide otra vez y sube los documentos otra vez.">
+                Reiniciar los intentos
+              </button>
+            </form>
+          {/if}
+        {/if}
+        <!-- EL SERVICIO SE BORRÓ EN EL PROVEEDOR (11/12/2026, caso OT-576):
+             anular el contrato y devolver la orden al técnico. El servidor
+             comprueba antes en el proveedor; esto solo se ofrece si él dice. -->
+        {#if c?.se_puede_anular_y_devolver}
+          <details class="anular-y-devolver">
+            <summary>¿El servicio ya no está en WispHub? Anular y devolver al técnico</summary>
+            <form method="POST" action="?/anularYDevolver" use:enhance={() => {
+              enviando = i.orden_id;
+              return async ({ update }) => { await update({ reset: false }); enviando = ''; };
+            }}>
+              <input type="hidden" name="contrato" value={c.id} />
+              <input type="hidden" name="orden" value={i.orden_id} />
+              <p class="tenue">Antes de anular se comprueba en WispHub que el servicio{#if c.servicio_isp}{' '}N.º {c.servicio_isp}{/if} ya no existe. Si sigue, no se anula. La orden vuelve al técnico para firmar un contrato nuevo. La ONU queda autorizada en SmartOLT con el nombre anterior: revísala allá.</p>
+              <textarea name="motivo" rows="2" required placeholder="Por qué se anula (lo lee el técnico)"></textarea>
+              <button type="submit" class="cancelar" disabled={enviando === i.orden_id}>
+                Anular y devolver al técnico
+              </button>
+            </form>
+          </details>
         {/if}
 
         {#if r}

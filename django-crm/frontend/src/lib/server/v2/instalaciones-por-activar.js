@@ -55,3 +55,25 @@ export async function prepararContratoProveedor(cookies, contratoId) {
   return apiRequest(`/campo/contratos/${encodeURIComponent(contratoId)}/preparar-contrato-proveedor/`,
     { method: 'POST', body: {} }, cookies);
 }
+
+/**
+ * EL SERVICIO SE BORRÓ EN EL PROVEEDOR (11/12/2026): anular el contrato y
+ * devolver la orden al técnico. El servidor comprueba antes en el proveedor.
+ * @param {any} cookies
+ * @param {string} contratoId
+ * @param {string} motivo
+ */
+export async function anularYDevolver(cookies, contratoId, motivo) {
+  return apiRequest(`/campo/contratos/${encodeURIComponent(contratoId)}/anular-y-devolver/`,
+    { method: 'POST', body: { motivo } }, cookies);
+}
+
+/**
+ * Reiniciar los intentos del contrato del proveedor que llegó al tope (11/12/2026).
+ * @param {any} cookies
+ * @param {string} contratoId
+ */
+export async function reiniciarIntentos(cookies, contratoId) {
+  return apiRequest(`/campo/contratos/${encodeURIComponent(contratoId)}/reiniciar-intentos/`,
+    { method: 'POST', body: {} }, cookies);
+}

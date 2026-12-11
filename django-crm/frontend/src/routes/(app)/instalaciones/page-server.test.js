@@ -234,3 +234,43 @@ describe('Instalaciones: las que no quedaron creadas en el proveedor (27/11/2026
     expect(r.altaPedida).toBe(true);
   });
 });
+
+//  ANULAR Y DEVOLVER, y REINICIAR LOS INTENTOS (11/12/2026). Caso OT-576: el
+//  servicio se borró en WispHub y el contrato quedó trabado.
+describe('Instalaciones: el servicio se borró en el proveedor', () => {
+  it('ANULAR Y DEVOLVER le llega a ESE contrato, con el motivo que se escribió', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({ contrato: { estado: 'anulado' } });
+    const r = /** @type {any} */ (await actions.anularYDevolver(
+      pedido({ contrato: 'con-576', orden: 'o-576', motivo: 'El 8096 se borró en WispHub' })));
+    expect(apiRequest.mock.calls[0][0]).toBe('/campo/contratos/con-576/anular-y-devolver/');
+    expect(apiRequest.mock.calls[0][1]).toEqual({ method: 'POST', body: { motivo: 'El 8096 se borró en WispHub' } });
+    expect(r.hecho).toContain('devuelta al técnico');
+  });
+
+  it('...sin motivo no llama; y si el servicio sigue (409) lo dice tal cual', async () => {
+    apiRequest.mockReset();
+    const sin = /** @type {any} */ (await actions.anularYDevolver(pedido({ contrato: 'con-576', orden: 'o-576', motivo: '  ' })));
+    expect(sin.status).toBe(400);
+    expect(apiRequest).not.toHaveBeenCalled();
+    apiRequest.mockRejectedValue(Object.assign(new Error('x'), {
+      status: 409, body: { detail: 'El N.º 8096 sigue en el proveedor (puede ser otro registro).' } }));
+    const no = /** @type {any} */ (await actions.anularYDevolver(
+      pedido({ contrato: 'con-576', orden: 'o-576', motivo: 'Se borró' })));
+    expect(no.status).toBe(409);
+    expect(no.data.error).toContain('sigue en el proveedor');
+  });
+
+  it('REINICIAR LOS INTENTOS le llega a ESE contrato; un 403 se dice tal cual', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({ contrato: { firma_proveedor: { estado: 'pedida', ronda: 2 } } });
+    const r = /** @type {any} */ (await actions.reiniciarIntentos(pedido({ contrato: 'con-576', orden: 'o-576' })));
+    expect(apiRequest.mock.calls[0][0]).toBe('/campo/contratos/con-576/reiniciar-intentos/');
+    expect(apiRequest.mock.calls[0][1]).toEqual({ method: 'POST', body: {} });
+    expect(r.hecho).toContain('Reiniciado');
+    apiRequest.mockReset();
+    apiRequest.mockRejectedValue(Object.assign(new Error('x'), { status: 403, body: { detail: 'Hace falta un rol de gestión.' } }));
+    const no = /** @type {any} */ (await actions.reiniciarIntentos(pedido({ contrato: 'con-576', orden: 'o-576' })));
+    expect(no.status).toBe(403);
+  });
+});

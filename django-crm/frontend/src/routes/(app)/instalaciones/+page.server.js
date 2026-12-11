@@ -7,7 +7,8 @@
  */
 import { fail } from '@sveltejs/kit';
 import { crearEnElIsp, decidir, leerBandeja, reintentar, resolverAlta } from '$lib/server/v2/solicitudes.js';
-import { aprobarInstalacion, leerPorActivar, prepararContratoProveedor, subirFotosDelTrabajo } from '$lib/server/v2/instalaciones-por-activar.js';
+import { anularYDevolver, aprobarInstalacion, leerPorActivar, prepararContratoProveedor,
+  reiniciarIntentos, subirFotosDelTrabajo } from '$lib/server/v2/instalaciones-por-activar.js';
 import { devolverAlTecnico } from '$lib/server/v2/revision-del-cierre.js';
 import { mensajeDeError } from '$lib/server/v2/mensaje-de-error.js';
 
@@ -57,6 +58,42 @@ export const actions = {
     } catch (e) {
       const err = /** @type {any} */ (e);
       return fail(err?.status === 409 ? 409 : 400, { de: 'instalacion', orden, error: mensajeDeError(err) });
+    }
+  },
+
+  //  EL SERVICIO SE BORRÓ EN EL PROVEEDOR (11/12/2026, caso OT-576): anular el
+  //  contrato y devolver la orden al técnico. El servidor comprueba antes en
+  //  el proveedor y dice por qué no, si no se puede.
+  async anularYDevolver({ request, cookies }) {
+    const form = await request.formData();
+    const contrato = form.get('contrato')?.toString() ?? '';
+    const orden = form.get('orden')?.toString() ?? '';
+    const motivo = form.get('motivo')?.toString()?.trim() ?? '';
+    if (!contrato) return fail(400, { de: 'instalacion', orden, error: 'Falta el contrato.' });
+    if (!motivo) return fail(400, { de: 'instalacion', orden, error: 'Escribe por qué se anula el contrato.' });
+    try {
+      await anularYDevolver(cookies, contrato, motivo);
+      return { de: 'instalacion', orden, hecho: 'Contrato anulado y orden devuelta al técnico: tiene que firmar uno nuevo.' };
+    } catch (e) {
+      const err = /** @type {any} */ (e);
+      return fail([403, 409].includes(err?.status) ? err.status : 400,
+        { de: 'instalacion', orden, error: mensajeDeError(err) });
+    }
+  },
+
+  //  REINICIAR LOS INTENTOS del contrato del proveedor que llegó al tope (11/12/2026).
+  async reiniciarIntentos({ request, cookies }) {
+    const form = await request.formData();
+    const contrato = form.get('contrato')?.toString() ?? '';
+    const orden = form.get('orden')?.toString() ?? '';
+    if (!contrato) return fail(400, { de: 'instalacion', orden, error: 'Falta el contrato.' });
+    try {
+      await reiniciarIntentos(cookies, contrato);
+      return { de: 'instalacion', orden, hecho: 'Reiniciado. El contrato del proveedor se está preparando otra vez.' };
+    } catch (e) {
+      const err = /** @type {any} */ (e);
+      return fail([403, 409].includes(err?.status) ? err.status : 400,
+        { de: 'instalacion', orden, error: mensajeDeError(err) });
     }
   },
 
