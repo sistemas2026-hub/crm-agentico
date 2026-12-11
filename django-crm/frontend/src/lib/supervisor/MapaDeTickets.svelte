@@ -1,61 +1,82 @@
 <!--
-  BARRIOS EN EL MAPA (11/12/2026). Cada ticket con coordenadas es un punto
-  (ámbar en espera, azul despachado) y cada barrio, la zona que encierran sus
-  puntos con su nombre encima. Los cálculos (centro, envolvente, cuentas) los
-  hace el backend: acá solo se dibuja.
+  BARRIOS EN EL MAPA (11/12/2026).
 
-  Leaflet se carga en `onMount`: necesita el navegador (`window`), y el
-  servidor que dibuja la página no lo tiene. Se encuadra con los puntos: sin
-  centro fijo, que sería el de una sola empresa (CLAUDE.md §3.3).
+  Una BURBUJA por barrio, en la ubicación que le puso la oficina: crece con sus
+  tickets, ámbar si alguno espera y azul si están todos despachados, y dice
+  cuántos de cada uno. En ella cuentan todos los tickets del barrio, también
+  los que no tienen coordenadas propias (el usuario: «el supervisor lee el
+  barrio del cliente y lo agrega a la burbuja del barrio»).
+
+  «Ver cada ticket» suma los puntos de los clientes con coordenadas y la zona
+  que forman. Los cálculos los hace el backend: acá solo se dibuja.
+
+  Leaflet se carga en `onMount`: necesita el navegador. Se encuadra con lo que
+  hay que ver: sin centro fijo de una empresa (CLAUDE.md §3.3).
 -->
 <script>
   import { onMount } from 'svelte';
 
-  /** @type {{ puntos: any[], barrios: any[], elegido?: string, alElegir?: (b: string) => void }} */
-  let { puntos = [], barrios = [], elegido = '', alElegir = () => {} } = $props();
+  /**
+   * @type {{ puntos: any[], barrios: any[], elegido?: string, verTickets?: boolean,
+   *          eligiendo?: string, alElegir?: (b: string) => void,
+   *          alElegirPunto?: (lat: number, lng: number) => void }}
+   */
+  let { puntos = [], barrios = [], elegido = '', verTickets = false, eligiendo = '',
+        alElegir = () => {}, alElegirPunto = () => {} } = $props();
 
   /** @type {HTMLDivElement | null} */
   let caja = $state(null);
   /** @type {any} */ let L = null;
   /** @type {any} */ let mapa = null;
   /** @type {any} */ let capa = null;
+  let encuadrado = false;
 
-  export const COLOR = { en_espera: '#d97706', despachado: '#2563eb' };
+  const COLOR = { en_espera: '#d97706', despachado: '#2563eb' };
+
+  /** El radio de la burbuja: crece con los tickets, con tope. @param {number} n */
+  const radio = (n) => Math.min(42, 12 + 5 * Math.sqrt(Math.max(n, 0)));
 
   function dibujar() {
     if (!mapa || !L || !capa) return;
     capa.clearLayers();
     const limites = [];
     for (const b of barrios) {
-      const borde = (b.envolvente ?? []).map((/** @type {number[]} */ p) => [p[0], p[1]]);
-      if (borde.length >= 3) {
-        L.polygon(borde, {
-          color: b.barrio === elegido ? '#111827' : '#6b7280',
-          weight: b.barrio === elegido ? 3 : 1.5,
-          fillOpacity: b.barrio === elegido ? 0.18 : 0.08
-        })
-          .bindTooltip(`${b.barrio} · ${b.en_espera} en espera · ${b.despachados} despachados`, { sticky: true })
-          .on('click', () => alElegir(b.barrio))
-          .addTo(capa);
-      }
-      if (b.centro) {
-        L.marker([b.centro.lat, b.centro.lng], {
-          icon: L.divIcon({ className: 'barrio-etiqueta', html: `<span>${b.barrio}</span>`, iconSize: null })
-        }).on('click', () => alElegir(b.barrio)).addTo(capa);
-      }
-    }
-    for (const p of puntos) {
-      if (p.lat == null || p.lng == null) continue;
-      limites.push([p.lat, p.lng]);
-      L.circleMarker([p.lat, p.lng], {
-        radius: 7, color: '#ffffff', weight: 2, fillOpacity: 0.95,
-        fillColor: COLOR[/** @type {'en_espera' | 'despachado'} */ (p.tipo)] ?? '#6b7280'
+      if (!b.ubicacion) continue;
+      const total = (b.en_espera ?? 0) + (b.despachados ?? 0);
+      limites.push([b.ubicacion.lat, b.ubicacion.lng]);
+      L.circleMarker([b.ubicacion.lat, b.ubicacion.lng], {
+        radius: radio(total), weight: b.barrio === elegido ? 4 : 2, color: '#ffffff',
+        fillColor: b.en_espera ? COLOR.en_espera : COLOR.despachado, fillOpacity: 0.75
       })
-        .bindTooltip(`${p.numero}${p.trabajo ? ' · ' + p.trabajo : ''} · ${p.barrio} · ${p.tipo === 'despachado' ? 'Despachado' : 'En espera'}`)
-        .on('click', () => alElegir(p.barrio))
+        .bindTooltip(`${b.barrio} · ${b.en_espera} en espera · ${b.despachados} despachados`,
+          { permanent: true, direction: 'top', className: 'burbuja-etiqueta' })
+        .on('click', () => alElegir(b.barrio))
         .addTo(capa);
     }
-    if (limites.length) mapa.fitBounds(limites, { padding: [30, 30], maxZoom: 16 });
+    if (verTickets) {
+      for (const b of barrios) {
+        const borde = (b.envolvente ?? []).map((/** @type {number[]} */ p) => [p[0], p[1]]);
+        if (borde.length >= 3) {
+          L.polygon(borde, { color: '#6b7280', weight: 1, fillOpacity: 0.06 }).addTo(capa);
+        }
+      }
+      for (const p of puntos) {
+        if (p.lat == null || p.lng == null) continue;
+        limites.push([p.lat, p.lng]);
+        L.circleMarker([p.lat, p.lng], {
+          radius: 5, color: '#ffffff', weight: 1.5, fillOpacity: 0.95,
+          fillColor: COLOR[/** @type {'en_espera' | 'despachado'} */ (p.tipo)] ?? '#6b7280'
+        })
+          .bindTooltip(`${p.numero}${p.trabajo ? ' · ' + p.trabajo : ''} · ${p.barrio}`)
+          .addTo(capa);
+      }
+    }
+    //  Se encuadra la primera vez (y al cambiar qué se ve), no en cada
+    //  redibujo: si no, elegir un barrio movería el mapa.
+    if (limites.length && !encuadrado) {
+      mapa.fitBounds(limites, { padding: [40, 40], maxZoom: 16 });
+      encuadrado = true;
+    }
   }
 
   onMount(() => {
@@ -70,23 +91,33 @@
         { maxZoom: 19, attribution: 'Mapa &copy; Esri' }).addTo(mapa);
       capa = L.layerGroup().addTo(mapa);
       mapa.setView([0, 0], 2);
+      //  «Elegir en el mapa»: el toque da la ubicación del barrio que se está poniendo.
+      mapa.on('click', (/** @type {any} */ e) => {
+        if (eligiendo) alElegirPunto(e.latlng.lat, e.latlng.lng);
+      });
       dibujar();
     })();
     return () => { vivo = false; mapa?.remove(); mapa = null; capa = null; };
   });
 
   $effect(() => {
-    void puntos; void barrios; void elegido;
+    void verTickets;
+    encuadrado = false;
+  });
+
+  $effect(() => {
+    void puntos; void barrios; void elegido; void verTickets;
     dibujar();
+  });
+
+  $effect(() => {
+    if (caja) caja.style.cursor = eligiendo ? 'crosshair' : '';
   });
 </script>
 
-<div class="mapa-de-tickets" bind:this={caja} aria-label="Mapa de los tickets por barrio"></div>
+<div class="mapa-de-tickets" bind:this={caja} aria-label="Mapa de los barrios con sus tickets"></div>
 
 <style>
   .mapa-de-tickets { width: 100%; height: 100%; min-height: 420px; border-radius: 12px; }
-  :global(.barrio-etiqueta span) {
-    background: rgba(255, 255, 255, 0.9); border: 1px solid #d1d5db; border-radius: 6px;
-    padding: 1px 6px; font-size: 11px; font-weight: 600; white-space: nowrap; color: #111827;
-  }
+  :global(.burbuja-etiqueta) { font-size: 11px; font-weight: 600; padding: 1px 6px; }
 </style>

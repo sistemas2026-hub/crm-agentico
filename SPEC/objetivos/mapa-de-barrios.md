@@ -29,6 +29,19 @@ El usuario: «poner el nombre del barrio y al lado las coordenadas, y que esa re
 6. **Privacidad:** solo viaja el tipo, el barrio, las coordenadas, el número de la orden o del ticket, y el tipo de trabajo. No viajan el nombre, el teléfono, la dirección, la cédula ni el asunto, porque el asunto puede traer el nombre del cliente.
 7. **El mapa se encuadra con los puntos.** No lleva un centro fijo, que sería un dato de una sola empresa en el código (§3.3).
 
+## Cambio del mismo día, después de verlo (aprobado)
+
+El usuario: «yo quería poner las coordenadas de un barrio, y el supervisor lee el barrio del cliente y lo agrega a la región o burbuja del barrio».
+
+- **La oficina pone la ubicación de cada barrio** desde la misma pantalla, escribiendo «lat, lng» o con «Elegir en el mapa». Se guarda en `campo.zonas.UbicacionDeBarrio`, una por empresa y barrio, con el nombre normalizado. La ruta es `PUT /api/campo/ubicacion-de-barrio/`; sin coordenadas, se quita.
+- **El mapa dibuja una burbuja por barrio en esa ubicación.**
+  - Su tamaño crece con los tickets.
+  - Es ámbar si alguno espera y azul si están todos despachados.
+  - En ella cuentan **todos** los tickets del barrio, también los que están en espera sin coordenadas propias.
+- **Es la ubicación del barrio, no la de un cliente.** La regla de no inventarle una ubicación a un cliente sigue en pie: los puntos de cada cliente quedan detrás de la casilla «Ver cada ticket», apagada de entrada.
+- **Para un barrio sin ubicación,** la pantalla sugiere el centro de las coordenadas de sus tickets, que hay que revisar antes de guardar.
+- **Un punto muy lejos del resto de su barrio** no estira la zona ni corre el centro, y se cuenta como «lejos de su barrio».
+
 ## Fuera de alcance (paso siguiente si se pide)
 
 - **Guardar las coordenadas de los casos en espera.** El ciclo horario ya las recibe, pero hace falta una columna propia que el anonimizador cubra, para que todos sean puntos.

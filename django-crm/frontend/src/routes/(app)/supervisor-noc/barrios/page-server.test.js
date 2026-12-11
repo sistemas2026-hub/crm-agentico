@@ -35,3 +35,33 @@ describe('Barrios en el mapa: leer', () => {
     expect(roto.error).toBeTruthy();
   });
 });
+
+describe('Barrios en el mapa: la ubicación de un barrio', () => {
+  /** @param {Record<string, string>} campos */
+  const pedido = (campos) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(campos)) f.set(k, v);
+    return /** @type {any} */ ({ request: { formData: async () => f }, cookies: { get: () => 't' } });
+  };
+
+  it('«lat, lng» le llega al barrio, como números', async () => {
+    const { actions } = await import('./+page.server.js');
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({ barrio: 'LAS MORAS', ubicacion: { lat: 10.95, lng: -74.77 } });
+    const r = /** @type {any} */ (await actions.ubicar(pedido({ barrio: 'LAS MORAS', coordenadas: ' 10.95 , -74.77 ' })));
+    expect(apiRequest.mock.calls[0][0]).toBe('/campo/ubicacion-de-barrio/');
+    expect(apiRequest.mock.calls[0][1]).toEqual({ method: 'PUT', body: { barrio: 'LAS MORAS', lat: 10.95, lng: -74.77 } });
+    expect(r.hecho).toContain('LAS MORAS');
+  });
+
+  it('lo que no son dos números no llama; «Quitar» la quita', async () => {
+    const { actions } = await import('./+page.server.js');
+    apiRequest.mockReset();
+    const mal = /** @type {any} */ (await actions.ubicar(pedido({ barrio: 'LAS MORAS', coordenadas: 'por la iglesia' })));
+    expect(mal.status).toBe(400);
+    expect(apiRequest).not.toHaveBeenCalled();
+    apiRequest.mockResolvedValue({ barrio: 'LAS MORAS', ubicacion: null });
+    await actions.ubicar(pedido({ barrio: 'LAS MORAS', quitar: 'si' }));
+    expect(apiRequest.mock.calls[0][1]).toEqual({ method: 'PUT', body: { barrio: 'LAS MORAS', lat: null, lng: null } });
+  });
+});
