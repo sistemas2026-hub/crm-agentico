@@ -7,6 +7,7 @@ from campo import analisis_para_el_tecnico
 from campo import probar_instruccion_de_foto
 from campo import correccion_de_foto
 from campo import leccion_de_foto_views
+from campo import mapa_de_tickets_views
 from campo import (
     avisos_views,
     configuracion_de_seguimiento_views,
@@ -38,6 +39,10 @@ from campo import (
 app_name = "campo"
 
 urlpatterns = [
+    #  El mapa de barrios del supervisor (11/12/2026): los tickets abiertos por
+    #  barrio, despachados y en espera. Ver campo/mapa_de_tickets.py.
+    path("mapa-de-tickets/", mapa_de_tickets_views.MapaDeTicketsView.as_view(),
+         name="mapa_de_tickets"),
     path("bootstrap/", views.BootstrapView.as_view(), name="bootstrap"),
     path("mi-dia/", views.MiDiaView.as_view(), name="mi_dia"),
     #  La novedad de la cuadrilla (30/10/2026): «se pincho la llanta».

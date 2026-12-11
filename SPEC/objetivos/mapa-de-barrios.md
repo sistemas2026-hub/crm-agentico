@@ -1,0 +1,35 @@
+# Mapa de barrios para el supervisor
+
+**Fecha:** 11/12/2026 · **Estado:** en construcción. El usuario pidió construirlo y revisarlo después, así que las decisiones de abajo son mías.
+
+## El pedido
+
+El usuario: «poner el nombre del barrio y al lado las coordenadas, y que esa región se pueda ver en el mapa, así el supervisor sabe organizar por barrios cercanos y no por dirección». Después, sobre qué tickets mostrar: «todos, y que se diferencie un color despachado y un color en espera».
+
+## Qué existe (mapa de arquitecto-dexter, 11/12/2026)
+
+- Leaflet 1.9.4 ya se usa en Programación (`MapaDeCuadrillas.svelte`). Las capas son de Esri y no piden clave.
+- **Órdenes vigentes:**
+  - tienen `gps_lat`/`gps_lng`;
+  - su barrio lo da `reparto._localidad_de(orden)`, que lee `zona` y, si no hay, la localidad del contexto congelado. No llama al motor.
+- **Casos en espera:**
+  - el barrio está guardado en la propuesta (`localidad_guardada`, combinado con `barrio_del_caso`);
+  - **las coordenadas no se guardan en ningún lado**, y pedirlas al motor cuesta hasta 30 s por caso.
+- `campo.zonas.MapaDeBarrios` ya existe, pero es otra cosa: un diccionario que dice de qué zona es cada barrio.
+
+## Decisiones
+
+1. **Pantalla nueva:** Supervisor → «Barrios en el mapa». Solo gestión. **Endpoint nuevo:** `GET /api/campo/mapa-de-tickets/`, de solo lectura y filtrado por empresa.
+2. **Dos colores:**
+   - **despachado:** orden vigente con cuadrilla asignada;
+   - **en espera:** orden vigente sin cuadrilla, o caso en la cola de Despacho todavía sin orden.
+3. **Cada ticket con coordenadas es un punto.** Un ticket sin coordenadas **no se ubica en el centro de su barrio**: se cuenta como «sin ubicación» en su barrio. La razón es `coordenadas_del_cliente.py`: un dato inventado sobre un mapa engaña. Los casos en espera sin orden no tienen coordenadas guardadas, así que van solo en la cuenta de su barrio.
+4. **La región de un barrio** es la envolvente de sus puntos y la calcula el backend (§4: el código calcula). Con 1 o 2 puntos no hay polígono: se marcan los puntos.
+5. **La lista del costado:** por barrio, con el nombre, las coordenadas del centro de sus puntos, cuántos esperan, cuántos están despachados y cuántos no tienen ubicación.
+6. **Privacidad:** solo viaja el tipo, el barrio, las coordenadas, el número de la orden o del ticket, y el tipo de trabajo. No viajan el nombre, el teléfono, la dirección, la cédula ni el asunto, porque el asunto puede traer el nombre del cliente.
+7. **El mapa se encuadra con los puntos.** No lleva un centro fijo, que sería un dato de una sola empresa en el código (§3.3).
+
+## Fuera de alcance (paso siguiente si se pide)
+
+- **Guardar las coordenadas de los casos en espera.** El ciclo horario ya las recibe, pero hace falta una columna propia que el anonimizador cubra, para que todos sean puntos.
+- **Mover tickets o asignar cuadrillas desde el mapa.**
