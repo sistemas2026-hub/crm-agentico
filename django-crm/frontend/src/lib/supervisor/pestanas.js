@@ -39,6 +39,9 @@ export const PESTANAS_NOC = [
     texto: 'Programación',
     incluye: ['/supervisor-noc/planes-semanales']
   },
+  //  11/12/2026: los tickets abiertos por barrio en el mapa, despachados y en
+  //  espera, para organizar por barrios cercanos.
+  { id: 'barrios', href: '/supervisor-noc/barrios', texto: 'Barrios en el mapa', menu: 'Barrios' },
   { id: 'plantillas', href: '/supervisor-noc/plantillas', texto: 'Plantillas' },
   //  02/12/2026: los censos de cajas llenas y las fichas que hay que limpiar.
   { id: 'censos', href: '/supervisor-noc/censos', texto: 'Censos de caja', menu: 'Censos' },
