@@ -1477,6 +1477,16 @@ class CompletarTrabajoView(APIView):
         #    orden o una por la que pasó: ver `verificar_checklist_de_la_orden`.
         from campo.services.validador import verificar_checklist_de_la_orden
         errores = verificar_checklist_de_la_orden(orden)
+        #  LA OFICINA ANULO EL CONTRATO (11/12/2026): el servicio se borro en el
+        #  proveedor y la orden volvio al tecnico. Sin un contrato nuevo no se
+        #  finaliza, aunque el borrador del telefono traiga la verificacion
+        #  marcada de la vuelta anterior.
+        from campo.contrato import falta_contrato_nuevo
+        if falta_contrato_nuevo(orden):
+            errores = [*errores, {
+                "codigo": "CAMPO_FALTANTE", "campo_id": "contrato",
+                "mensaje": "La oficina anuló el contrato de esta orden: firma un contrato "
+                           "nuevo antes de finalizar."}]
         if errores:
             return Response(
                 {

@@ -1287,6 +1287,22 @@ def _se_puede_reiniciar(contrato) -> bool:
                 and int(contrato.firma_proveedor_ronda or 1) < RONDAS_POR_CONTRATO)
 
 
+def falta_contrato_nuevo(orden) -> bool:
+    """Si la oficina anulo el contrato de esta orden por este camino y todavia
+    no hay uno nuevo vigente. Lo usa el cierre de campo: en el telefono la
+    verificacion del contrato puede seguir marcada por la vuelta anterior
+    (vive en el borrador local) y subir con el cierre; eso no basta."""
+    from campo.models import EventoTrabajo
+
+    if getattr(orden, "pk", None) is None:
+        return False
+    if not EventoTrabajo.objects.filter(
+            orden_id=orden.pk, tipo="contrato_anulado_borrado_en_el_proveedor").exists():
+        return False
+    return not ContratoDeServicio.objects.filter(orden_id=orden.pk).exclude(
+        estado=ContratoDeServicio.ANULADO).exists()
+
+
 def anular_borrado_en_el_proveedor(contrato: "ContratoDeServicio", profile, motivo):
     """Anula un contrato que ya estaba en el proveedor, SOLO si su servicio ya
     no existe alla, y devuelve la orden al tecnico para firmar otro.

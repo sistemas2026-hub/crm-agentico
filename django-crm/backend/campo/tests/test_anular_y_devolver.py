@@ -262,3 +262,35 @@ def test_d3_la_ronda_viaja_al_motor_solo_desde_la_segunda(en_el_isp, motor, monk
     cdp.preparar(_fila(en_el_isp["id"]))
     assert m.rutas()[-1] == "preparar-contrato-proveedor"
     assert m.pedidos[-1]["json"].get("ronda") == viaja
+
+
+# =========================================================================== #
+#  E. Sin contrato nuevo, la orden devuelta no se finaliza (lo frena el servidor)
+# =========================================================================== #
+#  En el teléfono, la verificación del contrato puede seguir marcada por la
+#  vuelta anterior (vive en el borrador local) y subir con el cierre. Eso no
+#  puede bastar: sin un contrato vigente, el servidor no deja finalizar.
+def test_e1_devuelta_sin_contrato_nuevo_no_se_finaliza_aunque_suba_el_hecho(
+        en_el_isp, motor, admin_client, user_client, orden):
+    motor({"estado": "no_existe", "id_cliente": "9021"})
+    assert _anular(admin_client, en_el_isp["id"]).status_code == 200
+    OrdenTrabajo.objects.filter(pk=orden.pk).update(
+        estado_operativo=OrdenTrabajo.EN_SITIO,
+        datos={"contrato_firmado": "Hecho", "potencia": "-19"})
+    o = OrdenTrabajo.objects.get(pk=orden.pk)
+    r = user_client.post(f"/api/campo/trabajos/{orden.pk}/completar/", {}, format="json",
+                         HTTP_IDEMPOTENCY_KEY="cierre-e1", HTTP_X_REVISION_BASE=str(o.revision))
+    assert r.status_code == 400, r.content
+    assert any(e.get("campo_id") == "contrato" for e in r.json().get("errores", [])), r.json()
+    assert "contrato nuevo" in str(r.json())
+    assert OrdenTrabajo.objects.get(pk=orden.pk).estado_operativo == OrdenTrabajo.EN_SITIO
+
+
+def test_e2_una_orden_sin_esa_anulacion_no_se_frena_por_esto():
+    from campo.contrato import falta_contrato_nuevo
+
+    class _Orden:
+        pk = None
+    #  Sin el evento de la anulación no hay nada que exigir: la guarda no
+    #  toca las órdenes de siempre.
+    assert falta_contrato_nuevo(_Orden()) is False
