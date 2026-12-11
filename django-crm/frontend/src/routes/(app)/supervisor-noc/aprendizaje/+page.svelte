@@ -3,15 +3,21 @@
    * LO QUE APRENDIÓ DEXTER DE LAS FOTOS (11/12/2026). Ver campo/aprendizaje_de_fotos.py.
    *
    * El usuario: «cuando uno lo corrige, ¿a dónde va esa corrección y cómo
-   * puedo verla?». Hasta hoy se veía orden por orden, en la tarjeta de cada
-   * instalación. Acá se junta, por foto de la plantilla.
+   * puedo verla?». Y al verla: «cuando haya muchos se verá empachado; que no
+   * se haga tan grande y que el historial no estorbe». Por eso: por tipo de
+   * trabajo, una línea por foto que se abre, primero donde más se equivoca,
+   * un buscador, y el historial cerrado y de a diez.
    */
   import { enhance } from '$app/forms';
 
   /** @type {{ data: any, form: any }} */
   let { data, form } = $props();
 
+  const DE_A = 10;
   let quitando = $state('');
+  let buscar = $state('');
+  let deLaFoto = $state('');
+  let mostrar = $state(DE_A);
 
   const cuando = (/** @type {string} */ iso) =>
     iso ? new Date(iso).toLocaleString('es-CO', {
@@ -23,6 +29,27 @@
   const DEXTER = { pidio_mirada: 'Dexter pidió una mirada', bien: 'Dexter la dio por buena' };
   /** @type {Record<string, string>} */
   const PERSONA = { bien: 'Está bien', mal: 'Está mal' };
+
+  /** Cuánto se equivoca: sin correcciones va al final (no se sabe). @param {any} f */
+  const error = (f) => (f.aciertos?.total ? 1 - f.aciertos.aciertos / f.aciertos.total : -1);
+  const llano = (/** @type {string} */ t) => (t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+  const grupos = $derived.by(() => {
+    const q = llano(buscar.trim());
+    /** @type {Map<string, any[]>} */
+    const por = new Map();
+    for (const f of data.fotos ?? []) {
+      if (q && !llano(f.titulo).includes(q)) continue;
+      if (!por.has(f.tipo_de_trabajo)) por.set(f.tipo_de_trabajo, []);
+      por.get(f.tipo_de_trabajo)?.push(f);
+    }
+    return [...por.entries()].map(([tipo, fotos]) => ({
+      tipo, fotos: [...fotos].sort((a, b) => error(b) - error(a) || a.titulo.localeCompare(b.titulo))
+    }));
+  });
+
+  const historial = $derived((data.correcciones ?? []).filter(
+    (/** @type {any} */ c) => !deLaFoto || c.requisito_id === deLaFoto));
 </script>
 
 <svelte:head>
@@ -36,10 +63,9 @@
         <div class="snoc-encabezado-texto">
           <h1 class="snoc-h1">Lo que aprendió Dexter</h1>
           <p class="snoc-bajada">
-            Cada corrección («Está bien» / «Está mal») cambia solo esa foto. Lo que Dexter usa para las
-            fotos siguientes son las <strong>lecciones</strong>: viajan con cada foto de ese tipo, y antes de
-            guardarse pasaron un examen. Se enseñan desde Instalaciones → la tarjeta → «Entrenar a Dexter con
-            estas fotos».
+            Una corrección («Está bien» / «Está mal») cambia solo esa foto. Lo que Dexter usa para las fotos
+            siguientes son las <strong>lecciones</strong>, que pasan un examen antes de guardarse. Se enseñan
+            desde Instalaciones → la tarjeta → «Entrenar a Dexter con estas fotos».
           </p>
         </div>
       </header>
@@ -59,62 +85,84 @@
         {/if}
 
         {#if (data.fotos ?? []).length}
-          <h2 class="titulo">Por foto de la plantilla</h2>
-          <div class="fotos">
-            {#each data.fotos as f (f.tipo_de_trabajo + f.requisito_id)}
-              <article class="foto">
-                <header>
-                  <strong>{f.titulo}</strong>
-                  <span class="tenue">{f.tipo_de_trabajo}</span>
-                </header>
-                {#if f.aciertos}
-                  <p class="aciertos">
-                    Acierta <strong>{f.aciertos.aciertos} de {f.aciertos.total}</strong> fotos corregidas
-                    {#if f.aciertos.falsas_alarmas}<span class="alarma">· {plural(f.aciertos.falsas_alarmas, 'falsa alarma', 'falsas alarmas')}</span>{/if}
-                    {#if f.aciertos.se_le_pasaron}<span class="pasada">· {plural(f.aciertos.se_le_pasaron, 'se le pasó', 'se le pasaron')}</span>{/if}
-                  </p>
-                {:else}
-                  <p class="aciertos tenue">Todavía sin correcciones: no se sabe cuánto acierta.</p>
-                {/if}
-                {#if (f.lecciones ?? []).length}
-                  <ul class="lecciones">
-                    {#each f.lecciones as l (l.id)}
-                      <li>
-                        <span class="frase">{l.frase}</span>
-                        <span class="tenue">
-                          {l.quien}{#if l.cuando} · {cuando(l.cuando)}{/if}{#if l.examen} · examen {l.examen.aciertos} de {l.examen.total}{/if}
-                        </span>
-                        <form method="POST" action="?/quitar" use:enhance={() => {
-                          quitando = l.id;
-                          return async ({ update }) => { await update({ reset: false }); quitando = ''; };
-                        }}>
-                          <input type="hidden" name="leccion" value={l.id} />
-                          <button type="submit" class="cancelar" disabled={quitando === l.id}>Quitar</button>
-                        </form>
-                      </li>
-                    {/each}
-                  </ul>
-                  <p class="tenue">{f.lecciones.length} de {data.tope} lecciones posibles para esta foto.</p>
-                {:else}
-                  <p class="tenue">Sin lecciones: Dexter mira esta foto solo con lo que pide la plantilla.</p>
-                {/if}
-                {#if f.retiradas}<p class="tenue">{plural(f.retiradas, 'quitada', 'quitadas')}</p>{/if}
-              </article>
-            {/each}
-          </div>
+          <input class="buscar" type="search" bind:value={buscar} placeholder="Buscar una foto…"
+                 aria-label="Buscar una foto" />
+          {#each grupos as g (g.tipo)}
+            <details class="grupo" open>
+              <summary><strong>{g.tipo || 'Sin tipo de trabajo'}</strong>
+                <span class="tenue">{plural(g.fotos.length, 'foto', 'fotos')}</span></summary>
+              <ul class="fotos">
+                {#each g.fotos as f (f.requisito_id)}
+                  <li>
+                    <details class="foto">
+                      <summary>
+                        <span class="nombre">{f.titulo}</span>
+                        {#if f.aciertos}
+                          <span class:flojo={error(f) >= 0.5}>acierta {f.aciertos.aciertos} de {f.aciertos.total}</span>
+                        {:else}
+                          <span class="tenue">sin correcciones</span>
+                        {/if}
+                        <span class="tenue">{plural((f.lecciones ?? []).length, 'lección', 'lecciones')}</span>
+                      </summary>
+                      <div class="detalle">
+                        {#if f.aciertos}
+                          <p class="tenue">
+                            {plural(f.aciertos.falsas_alarmas, 'falsa alarma', 'falsas alarmas')} ·
+                            {plural(f.aciertos.se_le_pasaron, 'se le pasó', 'se le pasaron')}
+                          </p>
+                        {/if}
+                        {#each f.lecciones ?? [] as l (l.id)}
+                          <div class="leccion">
+                            <span>{l.frase}</span>
+                            <span class="tenue">{l.quien}{#if l.cuando} · {cuando(l.cuando)}{/if}{#if l.examen} · examen {l.examen.aciertos} de {l.examen.total}{/if}</span>
+                            <form method="POST" action="?/quitar" use:enhance={() => {
+                              quitando = l.id;
+                              return async ({ update }) => { await update({ reset: false }); quitando = ''; };
+                            }}>
+                              <input type="hidden" name="leccion" value={l.id} />
+                              <button type="submit" class="cancelar" disabled={quitando === l.id}>Quitar</button>
+                            </form>
+                          </div>
+                        {:else}
+                          <p class="tenue">Sin lecciones: Dexter mira esta foto solo con lo que pide la plantilla.</p>
+                        {/each}
+                        {#if f.retiradas}<p class="tenue">{plural(f.retiradas, 'quitada', 'quitadas')}</p>{/if}
+                        {#if (data.correcciones ?? []).some((/** @type {any} */ c) => c.requisito_id === f.requisito_id)}
+                          <button type="button" class="enlace"
+                                  onclick={() => { deLaFoto = f.requisito_id; mostrar = DE_A; }}>
+                            Ver sus correcciones en el historial
+                          </button>
+                        {/if}
+                      </div>
+                    </details>
+                  </li>
+                {/each}
+              </ul>
+            </details>
+          {:else}
+            <p class="tenue">Ninguna foto se llama así.</p>
+          {/each}
         {/if}
 
         {#if (data.correcciones ?? []).length}
-          <h2 class="titulo">Las correcciones más recientes</h2>
-          <ul class="correcciones">
-            {#each data.correcciones as c (c.orden_id + c.requisito_id + c.cuando)}
-              <li>
-                <span><strong>{c.orden}</strong> · {c.titulo}</span>
-                <span>{DEXTER[c.dexter] ?? 'Dexter no la miró'} → <strong class:mal={c.persona === 'mal'}>{PERSONA[c.persona] ?? ''}</strong>{#if c.razon}: «{c.razon}»{/if}</span>
-                <span class="tenue">{c.quien}{#if c.cuando} · {cuando(c.cuando)}{/if}</span>
-              </li>
-            {/each}
-          </ul>
+          <details class="historial" open={!!deLaFoto}>
+            <summary>Ver correcciones recientes ({historial.length})</summary>
+            {#if deLaFoto}
+              <p class="tenue">Solo de una foto. <button type="button" class="enlace" onclick={() => (deLaFoto = '')}>Ver todas</button></p>
+            {/if}
+            <ul class="correcciones">
+              {#each historial.slice(0, mostrar) as c (c.orden_id + c.requisito_id + c.cuando)}
+                <li class="correccion">
+                  <span><strong>{c.orden}</strong> · {c.titulo}</span>
+                  <span>{DEXTER[c.dexter] ?? 'Dexter no la miró'} → <strong class:mal={c.persona === 'mal'}>{PERSONA[c.persona] ?? ''}</strong>{#if c.razon}: «{c.razon}»{/if}</span>
+                  <span class="tenue">{c.quien}{#if c.cuando} · {cuando(c.cuando)}{/if}</span>
+                </li>
+              {/each}
+            </ul>
+            {#if historial.length > mostrar}
+              <button type="button" class="enlace" onclick={() => (mostrar += DE_A)}>Ver más</button>
+            {/if}
+          </details>
         {/if}
       {/if}
     </div>
@@ -122,21 +170,23 @@
 </div>
 
 <style>
-  .titulo { font-size: 15px; font-weight: 700; margin: 18px 0 8px; }
-  .fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
-  .foto { border: 1px solid #e5e7eb; border-radius: 12px; background: #fff; padding: 12px; display: flex;
-          flex-direction: column; gap: 6px; }
-  .foto header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-  .aciertos { margin: 0; font-size: 13px; }
-  .alarma { color: #b45309; }
-  .pasada { color: #b91c1c; }
-  .lecciones { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .lecciones li { display: flex; flex-direction: column; gap: 2px; border-left: 3px solid #2563eb; padding-left: 8px; }
-  .lecciones form { align-self: flex-start; }
-  .frase { font-size: 13px; }
-  .correcciones { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .correcciones li { display: flex; flex-direction: column; gap: 2px; border: 1px solid #e5e7eb; border-radius: 10px;
-                     background: #fff; padding: 8px 10px; font-size: 13px; }
+  .buscar { width: 100%; max-width: 360px; padding: 6px 10px; border: 1px solid #d1d5db; border-radius: 8px; margin: 4px 0 10px; }
+  .grupo { margin-bottom: 10px; }
+  .grupo > summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; padding: 4px 0; }
+  .fotos { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .foto { border: 1px solid #e5e7eb; border-radius: 10px; background: #fff; }
+  .foto > summary { cursor: pointer; display: flex; gap: 12px; align-items: baseline; padding: 8px 10px; font-size: 13px; }
+  .nombre { font-weight: 600; flex: 1; }
+  .flojo { color: #b45309; font-weight: 600; }
+  .detalle { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .leccion { display: flex; flex-direction: column; gap: 2px; border-left: 3px solid #2563eb; padding-left: 8px; font-size: 13px; }
+  .leccion form { align-self: flex-start; }
+  .historial { margin-top: 14px; }
+  .historial > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  .correcciones { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .correccion { display: flex; flex-direction: column; gap: 2px; border: 1px solid #e5e7eb; border-radius: 10px;
+                background: #fff; padding: 8px 10px; font-size: 13px; }
+  .enlace { background: none; border: none; color: #1d4ed8; padding: 0; cursor: pointer; text-align: left; font-size: 13px; }
   .mal { color: #b91c1c; }
   .tenue { color: #6b7280; font-size: 12px; }
 </style>
