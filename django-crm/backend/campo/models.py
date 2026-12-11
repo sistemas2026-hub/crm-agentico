@@ -1621,6 +1621,7 @@ from campo.inventario_operacion import (  # noqa: E402,F401
 # y para que nadie tenga que saber en qué archivo quedó cada una.
 from campo.zonas import (  # noqa: E402,F401
     AliasDeZona,
+    UbicacionDeBarrio,
     ZonaOperativa,
 )
 from campo.cuadrillas import (  # noqa: E402,F401

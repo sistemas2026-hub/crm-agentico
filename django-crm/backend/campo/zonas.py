@@ -105,6 +105,42 @@ class AliasDeZona(BaseModel):
         return f"{self.localidad} → {self.zona.nombre}"
 
 
+class UbicacionDeBarrio(BaseModel):
+    """Donde queda un barrio en el mapa, puesto por la oficina (11/12/2026).
+
+    El usuario, al ver el mapa de barrios: «yo queria poner las coordenadas
+    de un barrio, y el supervisor lee el barrio del cliente y lo agrega a la
+    region o burbuja del barrio». Es la ubicacion del BARRIO, no la de ningun
+    cliente: los tickets se agrupan en su burbuja por el nombre del barrio,
+    y la del cliente sigue siendo la suya. Una por barrio y empresa, con el
+    nombre normalizado como los alias de zona. Configuracion editable desde la
+    pantalla (CLAUDE.md §3.3), no un dato en el codigo.
+    """
+
+    org = models.ForeignKey(Org, on_delete=models.CASCADE, related_name="ubicaciones_de_barrio")
+    localidad = models.CharField(max_length=128)
+    lat = models.FloatField()
+    lng = models.FloatField()
+    puesta_por = models.ForeignKey("common.Profile", null=True, blank=True,
+                                   on_delete=models.SET_NULL,
+                                   related_name="ubicaciones_de_barrio_puestas")
+
+    class Meta:
+        db_table = "campo_ubicacion_de_barrio"
+        ordering = ["localidad"]
+        constraints = [
+            models.UniqueConstraint(fields=["org", "localidad"],
+                                    name="unique_ubicacion_de_barrio_por_empresa"),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.localidad = normalizar_localidad(self.localidad)
+        return super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"Ubicación de {self.localidad}"
+
+
 def normalizar_localidad(texto: str) -> str:
     """Mayusculas y sin espacios de sobra, que es como se compara.
 

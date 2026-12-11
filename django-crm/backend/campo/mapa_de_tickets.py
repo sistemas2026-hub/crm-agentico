@@ -192,8 +192,15 @@ def mapa(org) -> dict:
             continue
         b["_puntos"].append((f["lat"], f["lng"]))
         puntos.append({**f, "barrio": nombre})
+    #  LA UBICACION DEL BARRIO, puesta por la oficina (11/12/2026): la burbuja
+    #  del barrio va ahi, y en ella cuentan todos sus tickets.
+    from campo.zonas import UbicacionDeBarrio
+
+    ubicadas = {u.localidad: {"lat": u.lat, "lng": u.lng}
+                for u in UbicacionDeBarrio.objects.filter(org=org, localidad__in=list(barrios))}
     salida = []
     for b in barrios.values():
+        b["ubicacion"] = ubicadas.get(b["barrio"])
         todos = b.pop("_puntos")
         #  La zona y el centro, con el grueso del barrio: un punto lejano se
         #  sigue viendo en el mapa, pero no estira la zona (y se cuenta).
