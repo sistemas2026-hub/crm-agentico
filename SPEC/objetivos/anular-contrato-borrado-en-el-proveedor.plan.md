@@ -35,3 +35,8 @@
 7. **Cierre:** PRD, revisión final con `auditor-de-frontera` y `revisor-de-pii`, guardas, push y APK.
 
 ## Registro
+
+- Tareas 1 a 5 hechas, con la guarda del cierre y los arreglos de la auditoría de frontera y de la revisión de PII. Desplegado el 11/12/2026 (`0a43d385`).
+- **Tarea 6, decisión: no se hace.** Desmarcar la verificación en el teléfono la sincroniza como vacía, y el servidor rechaza un campo obligatorio vacío (`_validar_reglas`). Ese rechazo frena todo el lote de la orden (PRD §8.65, C1).
+  - **Lo que importa ya lo garantiza el servidor:** `falta_contrato_nuevo` en `CompletarTrabajoView` no deja finalizar sin un contrato nuevo, y el técnico recibe el aviso de la devolución.
+  - **Costo si la decisión está mal:** el técnico ve la casilla marcada de la vuelta anterior, hasta que el servidor le dice que falta el contrato al intentar finalizar.
