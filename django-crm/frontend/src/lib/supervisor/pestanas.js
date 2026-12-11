@@ -42,6 +42,8 @@ export const PESTANAS_NOC = [
   //  11/12/2026: los tickets abiertos por barrio en el mapa, despachados y en
   //  espera, para organizar por barrios cercanos.
   { id: 'barrios', href: '/supervisor-noc/barrios', texto: 'Barrios en el mapa', menu: 'Barrios' },
+  //  11/12/2026: lo que aprendió Dexter de las fotos (correcciones y lecciones).
+  { id: 'aprendizaje', href: '/supervisor-noc/aprendizaje', texto: 'Lo que aprendió Dexter', menu: 'Aprendizaje' },
   { id: 'plantillas', href: '/supervisor-noc/plantillas', texto: 'Plantillas' },
   //  02/12/2026: los censos de cajas llenas y las fichas que hay que limpiar.
   { id: 'censos', href: '/supervisor-noc/censos', texto: 'Censos de caja', menu: 'Censos' },

@@ -42,6 +42,7 @@ describe('las subpantallas de Supervisor NOC', () => {
       'despacho',
       'programacion',
       'barrios',
+      'aprendizaje',
       'plantillas',
       'censos',
       'ajustes'
