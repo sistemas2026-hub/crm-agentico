@@ -236,6 +236,32 @@ try:
         afirmar(codigo == 400, f"comprobar no acepta un actor: no escribe nada: {codigo}")
     finally:
         alta.activar, alta.comprobar_activacion = _viejos_act
+    # -----------------------------------------------------------------------
+    seccion("10. ¿SIGUE EN EL PROVEEDOR? (11/12/2026): solo lee, contrato angosto, sin filas")
+    URL_SIGUE = f"/interno/contrato/{CONTRATO}/sigue-en-el-proveedor?tenant=tenant-de-prueba"
+    _viejo_sigue = getattr(alta, "sigue_en_el_proveedor", None)
+
+    def _sigue(config, tenant, **kw):
+        llamadas.append({"que": "sigue", "tenant": tenant, **kw})
+        return alta.ResultadoAlta(alta.NO_EXISTE, "el N.º 8096 no esta", id_cliente="8096")
+
+    alta.sigue_en_el_proveedor = _sigue
+    try:
+        codigo, cuerpo = pedir({"datos": PARA_RECONOCER, "id_servicio": "8096"}, URL_SIGUE)
+        afirmar(codigo == 200 and cuerpo.get("estado") == "no_existe"
+                and llamadas and llamadas[0]["que"] == "sigue"
+                and llamadas[0].get("id_servicio") == "8096",
+                f"200 y el estado, con el numero que se pregunto: {codigo} {cuerpo}")
+        afirmar(set(cuerpo) <= {"estado", "motivo", "referencia", "id_cliente", "tarea",
+                                "avisos", "emitido"},
+                f"devuelve el veredicto, no filas del proveedor: {sorted(cuerpo)}")
+        for extra, que in (({"actor": "x"}, "un actor: no escribe nada"),
+                           ({"origen": "otro"}, "un origen")):
+            codigo, _ = pedir({"datos": PARA_RECONOCER, "id_servicio": "8096", **extra}, URL_SIGUE)
+            afirmar(codigo == 400 and llamadas == [], f"no acepta {que}: {codigo}")
+    finally:
+        if _viejo_sigue is not None:
+            alta.sigue_en_el_proveedor = _viejo_sigue
 finally:
     api._config_de, alta.crear, alta.comprobar = _viejos
 

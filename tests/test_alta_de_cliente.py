@@ -1251,6 +1251,56 @@ afirmar(r.estado == alta.NO_SE_PUDO_COMPROBAR and proveedor.escrituras == 0,
         f"si no se pudo preguntar por la cedula, NO se crea: {r.estado}")
 
 # ---------------------------------------------------------------------------
+seccion("27. ¿SIGUE EN EL PROVEEDOR? Solo lee, y solo «no existe» habilita anular (11/12/2026)")
+#  Caso real: la OT-576 creo el servicio 8096 y alguien lo borro a mano en el
+#  proveedor. Para anular el contrato y devolver la orden al tecnico, antes se
+#  comprueba que ese numero de verdad no esta. Por la IP y por la cedula, en
+#  clientes y en instalaciones: si aparece en cualquiera, EXISTE.
+
+
+class ProveedorInstConCedula(ProveedorInst):
+    def ejecutar(self, herramienta, argumentos, tenant, variables_tenant=None):
+        if herramienta.nombre == "buscar_cliente_por_ip" and "cedula" in argumentos:
+            self.llamadas.append(("buscar_por_cedula", dict(argumentos)))
+            return {"results": [c for c in self.clientes if c.get("cedula") == argumentos["cedula"]]}
+        return super().ejecutar(herramienta, argumentos, tenant, variables_tenant)
+
+
+def config_inst_con_cedula():
+    return Config(herramientas=[HerrCrearInst(), HerrBuscarConCedula(), HerrBuscarInst(),
+                                HerrTarea(), HerrPlanes(), HerrActivar()])
+
+
+def sigue(prov, id_servicio="7000", config=None):
+    with escenario(Registro(), prov):
+        return alta.sigue_en_el_proveedor(config or config_inst_con_cedula(), TENANT,
+                                          datos=datos(), id_servicio=id_servicio)
+
+
+casos = [
+    ("como instalacion, con la IP del contrato", ProveedorInstConCedula(instalaciones=[inst_nuestra()]),
+     alta.EXISTE),
+    ("como cliente, con la IP del contrato", ProveedorInstConCedula(clientes=[inst_nuestra()]), alta.EXISTE),
+    ("como cliente con OTRA IP, por la cedula", ProveedorInstConCedula(
+        clientes=[{**inst_nuestra(), "ip": "172.16.9.99"}]), alta.EXISTE),
+    ("borrado: nadie con ese numero", ProveedorInstConCedula(), alta.NO_EXISTE),
+    ("con la IP la tiene OTRO numero: el nuestro no esta", ProveedorInstConCedula(
+        instalaciones=[inst_nuestra(7001)]), alta.NO_EXISTE),
+]
+for que, prov, esperado in casos:
+    r = sigue(prov)
+    afirmar(r.estado == esperado and prov.escrituras == 0,
+            f"{que}: {esperado}, sin escribir ({r.estado})")
+r = sigue(ProveedorInstConCedula(instalaciones=[inst_nuestra()]))
+afirmar("LAURA" not in r.motivo and "1234500001" not in r.motivo and IP not in r.motivo,
+        f"el motivo no lleva datos del cliente ({r.motivo!r})")
+r = sigue(ProveedorQueSeCaeAlBuscarCedula())
+afirmar(r.estado == alta.NO_SE_PUDO_COMPROBAR,
+        f"si una lectura falla: no se pudo comprobar, nunca «no existe» ({r.estado})")
+r = sigue(ProveedorInstConCedula(), id_servicio="")
+afirmar(r.estado == alta.DATOS_INVALIDOS, f"sin numero de servicio: datos invalidos ({r.estado})")
+
+# ---------------------------------------------------------------------------
 print()
 if _fallos:
     print(f"FALLARON {len(_fallos)}:")

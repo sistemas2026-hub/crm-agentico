@@ -6339,6 +6339,37 @@ def interno_comprobar_activacion_del_contrato(contrato_id: str):
             _CODIGOS_DEL_ALTA.get(resultado.estado, 409))
 
 
+@app.post("/interno/contrato/<contrato_id>/sigue-en-el-proveedor")
+def interno_sigue_en_el_proveedor(contrato_id: str):
+    """Si el servicio de un contrato SIGUE en el proveedor (11/12/2026). SOLO
+    LEE, y devuelve el veredicto, no filas: lo usa la plataforma antes de
+    anular un contrato cuyo servicio alguien borro a mano en el proveedor."""
+    tenant = request.args.get("tenant")
+    if not tenant:
+        return jsonify({"error": "Falta el parametro 'tenant'."}), 400
+    cuerpo = request.get_json(silent=True) or {}
+    if not isinstance(cuerpo, dict):
+        return jsonify({"error": "El cuerpo tiene que ser un objeto JSON."}), 400
+    sobra = sorted(set(cuerpo) - {"datos", "id_servicio"})
+    if sobra:
+        return jsonify({"error": f"esta ruta solo acepta ['datos', 'id_servicio']. "
+                                 f"No acepta {sobra}."}), 400
+    datos, error = _datos_del_alta(cuerpo)
+    if error:
+        return error
+    try:
+        config = _config_de(tenant)
+    except Exception as e:                                    # noqa: BLE001
+        return fallo(500, "config_no_cargada", "No se pudo cargar la configuracion.",
+                     componente="interno", e=e)
+    resultado = alta_de_cliente.sigue_en_el_proveedor(
+        config, tenant, datos=datos, id_servicio=cuerpo.get("id_servicio"))
+    codigos = {alta_de_cliente.EXISTE: 200, alta_de_cliente.NO_EXISTE: 200,
+               alta_de_cliente.DATOS_INVALIDOS: 400,
+               alta_de_cliente.NO_SE_PUDO_COMPROBAR: 503}
+    return jsonify(resultado.como_dict()), codigos.get(resultado.estado, 409)
+
+
 #  EL CONTRATO DEL PROVEEDOR (26/11/2026): el cliente firma el contrato del
 #  proveedor. Ver nucleo/seguimiento/contrato_del_proveedor.py.
 _CODIGOS_DEL_CONTRATO = {

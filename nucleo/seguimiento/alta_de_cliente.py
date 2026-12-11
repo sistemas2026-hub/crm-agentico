@@ -103,6 +103,9 @@ COMPLETADO = "completado"               # se escribio y se leyo igual
 NADA_QUE_COMPLETAR = "nada_que_completar"
 NO_ENCONTRADA = "no_encontrada"         # no hay una instalacion de este contrato
 NO_SE_PUDO_COMPROBAR = "no_se_pudo_comprobar"
+#  ¿Sigue en el proveedor el servicio de un contrato? (11/12/2026)
+EXISTE = "existe"
+NO_EXISTE = "no_existe"
 
 #: Cuanto se espera, despues de pedir, a que el cliente aparezca. La app no
 #: espera esto: el backend lo llama en segundo plano.
@@ -1021,6 +1024,45 @@ def activar(config, tenant: str, *, actor: str, origen: str, datos, id_servicio,
             r.tarea = tarea
             return r
         time.sleep(max(0.0, float(intervalo_s)))
+
+
+def sigue_en_el_proveedor(config, tenant: str, *, datos, id_servicio) -> ResultadoAlta:
+    """Si el servicio de un contrato SIGUE en el proveedor. SOLO LEE.
+
+    11/12/2026. Caso real: la OT-576 creo el servicio 8096 y alguien lo borro
+    a mano en el proveedor; el contrato quedo trabado. Para anularlo y
+    devolver la orden al tecnico, antes se comprueba que ese numero de verdad
+    no esta. Se busca por la IP del contrato y por su cedula, en clientes y en
+    instalaciones: si ese numero aparece en CUALQUIERA, EXISTE (un servicio
+    que cambio de IP sigue con su cedula). Una lectura que falla es
+    NO_SE_PUDO_COMPROBAR, nunca NO_EXISTE: lo que habilita es anular, y
+    anular con el servicio vivo es dejar dos.
+
+    No se busca por numero: el filtro `id_servicio` de las instalaciones no
+    esta medido (el proveedor ya ignoro ese mismo nombre en otra lista). Y el
+    proveedor REUSA los numeros: un EXISTE puede ser otro registro, y el
+    motivo lo dice.
+    """
+    h = _herramientas(config)
+    if h["buscar"] is None or h["crear"] is None:
+        return ResultadoAlta(SIN_HERRAMIENTA, "la empresa no declara como se lee un cliente")
+    numero = _el_numero(id_servicio)
+    d, por_que = leer_datos(datos, h["crear"].parametros_de_alta)
+    if not numero or d is None:
+        return ResultadoAlta(DATOS_INVALIDOS, por_que or "falta el numero de servicio")
+    comun = h["buscar"].parametros_de_busqueda_por_ip
+    try:
+        filas = _quien_tiene(h, config, tenant, d["ip"])
+        filas += [f for f, _ in _con_el_documento(h, config, tenant, d.get("documento") or "")]
+    except _NoSePudoLeer as e:
+        return ResultadoAlta(NO_SE_PUDO_COMPROBAR, f"no se pudo leer el proveedor ({e})")
+    except Exception as e:                                       # noqa: BLE001
+        return ResultadoAlta(NO_SE_PUDO_COMPROBAR, f"no se pudo leer el proveedor ({type(e).__name__})")
+    if any(_el_numero(f.get(comun.campo_id)) == numero for f in filas):
+        return ResultadoAlta(EXISTE, f"el N.º {numero} sigue en el proveedor (puede ser otro "
+                                     "registro: el proveedor reusa los numeros)", id_cliente=numero)
+    return ResultadoAlta(NO_EXISTE, f"el N.º {numero} no esta en el proveedor, ni con la IP ni "
+                                    "con la cedula del contrato", id_cliente=numero)
 
 
 def comprobar_activacion(config, tenant: str, *, datos, id_servicio) -> ResultadoAlta:
