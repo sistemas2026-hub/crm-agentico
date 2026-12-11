@@ -3239,3 +3239,55 @@ Lo que «no lo dejaba seguir» no era el evaluador. En su Dexter local la instal
 - una activación de verdad: en local los efectos externos están apagados y la ONU nunca queda activada, así que «activada» se probó con el servidor de las pruebas. Por lo mismo, toda instalación de prueba en local con la app 1.0.48 va a necesitar «No pude activarla»;
 - la actualización de la base en un teléfono con órdenes reales (se probó con una base de la versión 33 fabricada);
 - cuántas veces la oficina recibe un «no pude»: se va a saber cuando la app esté en la calle. Si el aviso se vuelve la forma normal de enviar, el freno no está sirviendo y hay que mirarlo.
+
+### 8.72 DECISIÓN — Un contrato cuyo servicio se borró en el proveedor se anula y la orden vuelve al técnico; el contrato del proveedor se puede reiniciar al tope (11/12/2026)
+
+**El pedido.** Caso real: la OT-576 creó el servicio 8096 y alguien lo borró a mano en WispHub. El contrato quedó trabado:
+- el costo y el serial no se podían escribir;
+- el contrato del proveedor llegó a «se pidió demasiadas veces»;
+- `anular` rechaza, a propósito, un contrato que ya está en el proveedor.
+
+El usuario pidió poder «mandar para atrás» y reiniciar desde la plataforma. Eligió dos botones, solo para gestión: **«Anular y devolver al técnico»** y **«Reiniciar los intentos»**.
+
+**La ficha:**
+- diseño: `SPEC/objetivos/anular-contrato-borrado-en-el-proveedor.md`;
+- plan: `SPEC/objetivos/anular-contrato-borrado-en-el-proveedor.plan.md`.
+
+**Cómo funciona «Anular y devolver al técnico»:**
+- **El motor comprueba primero en el proveedor, solo leyendo** (`alta_de_cliente.sigue_en_el_proveedor`, ruta `/interno/contrato/<id>/sigue-en-el-proveedor`).
+  - Busca el número de servicio por la IP del contrato en clientes e instalaciones, y por la cédula en las listas que declaran ese filtro.
+  - Devuelve `existe`, `no_existe` o `no_se_pudo_comprobar`, sin filas del proveedor.
+  - Lo que no pudo revisar por cédula lo dice en sus avisos. En Rapilink, la lista de instalaciones no declara ese filtro.
+- **Solo `no_existe` anula.** Con `existe` (puede ser otro registro: el proveedor reusa los números), con `no_se_pudo_comprobar` o con algo en vuelo, no se toca nada. Cuenta como «en vuelo»: el alta, la activación, el contrato del proveedor, el costo y el serial, y las fotos.
+- **Gestión confirma que miró en el proveedor.** Tiene que marcar «Revisé en el proveedor», que viaja como un `true` de verdad.
+  - **Por qué:** lo pidió la auditoría de frontera. La comprobación automática no ve una instalación a la que le cambiaron la IP, y anularla con el servicio vivo deja dos clientes.
+- **La anulación lleva su condición en la misma sentencia:** mismo estado, mismo número de servicio y nada en vuelo.
+- **Después, `devolver_por_contrato_anulado`:**
+  - Relee la orden bloqueada.
+  - Pasa la validación de `aprobado` a `requiere_correccion`. `aprobado` deja de ser terminal **solo por este camino**.
+  - Pasa la orden a `correccion_requerida` y sube la vuelta.
+  - Deja el evento `contrato_anulado_borrado_en_el_proveedor`, con el contrato, el número viejo, el motivo y quién.
+  - Borra la respuesta de las verificaciones `se_marca_con: contrato` y le avisa al técnico.
+- **Solo con la orden terminada o ya devuelta.** Con la orden en curso no se ofrece ni se pregunta al proveedor.
+- **Al finalizar se exige un contrato nuevo vigente** (`falta_contrato_nuevo`, en `CompletarTrabajoView`). La prueba mostró que, sin esa guarda, la casilla vieja del borrador del teléfono dejaba finalizar sin contrato.
+- **La ONU no se toca.** La pantalla avisa que queda autorizada en la OLT con el nombre anterior.
+
+**Cómo funciona «Reiniciar los intentos»:**
+- Solo al tope y sin un pedido en vuelo.
+- **No vuelve el contador a 0**, porque repetiría la clave idempotente del primer pedido. Abre una **ronda**: el motor arma `contrato_del_proveedor:<id>:r<ronda>:<intento>`, con un tope de 10 rondas. La ronda viaja solo desde la segunda, así un motor viejo no rechaza el pedido durante un despliegue.
+- Queda escrito quién lo pidió. Si el pedido no sale, se dice.
+
+**VERIFICADO:**
+- motor: `test_alta_de_cliente` (sección 27), `test_alta_ruta` (sección 10), `test_contrato_del_proveedor` (la ronda) y `test_nucleo_sin_tenants`, todos en verde;
+- backend contra PostgreSQL: `test_anular_y_devolver`, 26 casos. Con las suites vecinas (alta, contrato, contrato del proveedor, devoluciones, cierre, transiciones), 296 al cerrar el bloque y 191 después de los arreglos, sin rojos. `makemigrations --check`: al día, con la 0078 nueva;
+- web, vitest de «Por activar»: 30 de 30;
+- **revisión de PII:** sin hallazgos confirmados;
+- **auditoría de frontera:** sin críticos. Sus dos importantes (la IP cambiada y la orden sin bloquear) y dos menores quedaron arreglados, cada uno con su prueba vista fallar primero.
+
+**NO VERIFICADO / PENDIENTE:**
+- **El filtro `/api/instalaciones/?id_servicio=` no se midió.** Tampoco se midió buscar por cédula en instalaciones: el disco lleno impidió la lectura en vivo, y la clave del proveedor no está en esta máquina. Si se mide y sirve, se declara en la config y el aviso deja de salir.
+- **La app sigue mostrando la casilla del contrato marcada por la vuelta anterior.** Es solo lo que se ve: el servidor ya no deja finalizar sin contrato nuevo. El cambio de la app espera a reconstruir la imagen de Flutter, borrada en la limpieza de Docker del 11/12/2026.
+- **Menores anotados:**
+  - la firma del cliente en el proveedor no cuenta como «en vuelo»;
+  - la ruta interna no usa el id del contrato, como las demás rutas internas;
+  - el motivo es texto libre y va a la bitácora y al aviso, igual que en la devolución de siempre. Se podría pasar por el redactor.
