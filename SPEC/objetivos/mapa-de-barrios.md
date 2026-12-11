@@ -42,6 +42,15 @@ El usuario: «yo quería poner las coordenadas de un barrio, y el supervisor lee
 - **Para un barrio sin ubicación,** la pantalla sugiere el centro de las coordenadas de sus tickets, que hay que revisar antes de guardar.
 - **Un punto muy lejos del resto de su barrio** no estira la zona ni corre el centro, y se cuenta como «lejos de su barrio».
 
+## Segundo cambio del mismo día: la región dibujada a mano (aprobado)
+
+El usuario, con la captura de Villa Sol: «cómo se hace para que se ponga la región así como está en la foto»; eligió dibujarla a mano («haz la A y el aviso de guardar»), y agregó: «que la región se marque sin tener que ver los tickets».
+
+- **«Dibujar el barrio»:** cada toque en el mapa es un punto del borde; con 3 o más ya es una región. Se puede deshacer el último punto, guardar o cancelar. «Volver a dibujar» la reemplaza y «Borrar el dibujo» la quita sin tocar la ubicación.
+- **Se guarda en `UbicacionDeBarrio.contorno`** (migración 0080), entre 3 y 200 puntos validados. Por la misma `PUT /api/campo/ubicacion-de-barrio/`: `contorno: []` borra el dibujo. Dibujar no mueve la ubicación puesta; si el barrio no tenía ubicación, toma el centro del dibujo.
+- **La región se pinta siempre**, con o sin «Ver cada ticket», del color de su estado (ámbar si alguno espera, azul si están todos despachados). Con región, la burbuja queda chica y hace de etiqueta.
+- **Aviso al elegir en el mapa:** después de tocar el punto, la pantalla dice «Listo: ahora toca «Guardar».», porque elegir solo llena el campo y no guarda.
+
 ## Fuera de alcance (paso siguiente si se pide)
 
 - **Guardar las coordenadas de los casos en espera.** El ciclo horario ya las recibe, pero hace falta una columna propia que el anonimizador cubra, para que todos sean puntos.

@@ -61,3 +61,16 @@ describe('Barrios en el mapa: la lista por barrio', () => {
     expect(pintar({})).toContain('No hay tickets abiertos');
   });
 });
+
+describe('Barrios en el mapa: dibujar el barrio', () => {
+  it('cada barrio ofrece dibujarlo; el que ya está dibujado, volver a dibujarlo o borrarlo', () => {
+    const html = pintar({ barrios: [
+      BARRIOS[1],
+      { ...BARRIOS[0], contorno: [[10.9, -74.8], [10.9, -74.78], [10.88, -74.78]] }
+    ] });
+    expect(html).toContain('Dibujar el barrio');
+    expect(html).toContain('Volver a dibujar');
+    expect(html).toContain('Borrar el dibujo');
+    expect(html).toContain('action="?/dibujar"');
+  });
+});

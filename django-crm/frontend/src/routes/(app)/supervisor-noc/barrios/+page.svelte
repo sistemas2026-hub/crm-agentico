@@ -22,6 +22,25 @@
   /** Lo escrito en la ubicación de cada barrio. @type {Record<string, string>} */
   let escrito = $state({});
   let guardando = $state('');
+  /** El barrio cuya ubicación se acaba de elegir en el mapa: falta tocar «Guardar». */
+  let listoPara = $state('');
+  /** El barrio que se está dibujando, y los puntos de su borde. */
+  let dibujando = $state('');
+  /** @type {number[][]} */
+  let trazo = $state.raw([]);
+
+  /** @param {string} barrio */
+  function empezarDibujo(barrio) {
+    eligiendo = '';
+    listoPara = '';
+    dibujando = barrio;
+    elegido = barrio;
+    trazo = [];
+  }
+  function terminarDibujo() {
+    dibujando = '';
+    trazo = [];
+  }
 
   /** @param {number} n */
   const coord = (n) => Number(n).toFixed(5);
@@ -45,8 +64,9 @@
           <h1 class="snoc-h1">Barrios en el mapa</h1>
           <p class="snoc-bajada">
             Una burbuja por barrio, en la ubicación que le pone la oficina, con todos los tickets cuyo cliente es
-            de ese barrio: crece con la cantidad, ámbar si alguno espera y azul si están todos despachados. Así se
-            organiza por barrios cercanos y no por dirección.
+            de ese barrio: crece con la cantidad, ámbar si alguno espera y azul si están todos despachados. Un
+            barrio dibujado muestra su región siempre, del mismo color. Así se organiza por barrios cercanos y no
+            por dirección.
           </p>
         </div>
       </header>
@@ -64,7 +84,33 @@
           <label><input type="checkbox" bind:checked={verTickets} /> Ver cada ticket</label>
           {#if eligiendo}<span class="aviso">Toca el mapa donde queda {eligiendo}.
             <button type="button" class="enlace" onclick={() => (eligiendo = '')}>Cancelar</button></span>{/if}
+          {#if listoPara && !eligiendo}<span class="aviso">Listo: ahora toca «Guardar» en {listoPara}.</span>{/if}
         </div>
+
+        {#if dibujando}
+          <!-- DIBUJAR EL BARRIO (11/12/2026): cada toque en el mapa es un punto
+               de su borde; con 3 o más ya es una región. -->
+          <div class="barra-dibujo" role="status">
+            <span><strong>Dibujando {dibujando}:</strong> toca el mapa por el borde del barrio, punto por punto.
+              {plural(trazo.length, 'punto', 'puntos')}.</span>
+            <div class="botones">
+              <button type="button" class="enlace" disabled={!trazo.length} onclick={() => (trazo = trazo.slice(0, -1))}>Deshacer</button>
+              <form method="POST" action="?/dibujar" use:enhance={() => {
+                guardando = dibujando;
+                return async ({ result, update }) => {
+                  await update({ reset: false });
+                  guardando = '';
+                  if (result.type === 'success') terminarDibujo();
+                };
+              }}>
+                <input type="hidden" name="barrio" value={dibujando} />
+                <input type="hidden" name="contorno" value={JSON.stringify(trazo)} />
+                <button type="submit" class="guardar" disabled={trazo.length < 3 || guardando === dibujando}>Guardar el dibujo</button>
+              </form>
+              <button type="button" class="enlace" onclick={terminarDibujo}>Cancelar</button>
+            </div>
+          </div>
+        {/if}
 
         {#if !(data.barrios ?? []).length}
           <p class="snoc-recuadro">No hay tickets abiertos.</p>
@@ -74,11 +120,14 @@
           {/if}
           <div class="tablero">
             <div class="mapa"><MapaDeTickets puntos={data.puntos} barrios={data.barrios} {elegido} {verTickets} {eligiendo}
-                                              alElegir={(b) => (elegido = elegido === b ? '' : b)}
+                                              {dibujando} {trazo}
+                                              alElegir={(b) => { if (!dibujando) elegido = elegido === b ? '' : b; }}
                                               alElegirPunto={(lat, lng) => {
                                                 escrito[eligiendo] = `${coord(lat)}, ${coord(lng)}`;
+                                                listoPara = eligiendo;
                                                 eligiendo = '';
-                                              }} /></div>
+                                              }}
+                                              alAgregarVertice={(lat, lng) => (trazo = [...trazo, [lat, lng]])} /></div>
             <ul class="barrios">
               {#each data.barrios as b (b.barrio)}
                 <li class:elegido={elegido === b.barrio}>
@@ -100,7 +149,10 @@
                     <summary>{b.ubicacion ? 'Cambiar ubicación' : 'Ponerle ubicación'}</summary>
                     <form method="POST" action="?/ubicar" use:enhance={() => {
                       guardando = b.barrio;
-                      return async ({ update }) => { await update({ reset: false }); guardando = ''; delete escrito[b.barrio]; };
+                      return async ({ update }) => {
+                        await update({ reset: false }); guardando = ''; delete escrito[b.barrio];
+                        if (listoPara === b.barrio) listoPara = '';
+                      };
                     }}>
                       <input type="hidden" name="barrio" value={b.barrio} />
                       <input type="text" name="coordenadas" value={valorDe(b)} placeholder="latitud, longitud"
@@ -110,11 +162,29 @@
                         <button type="submit" class="cancelar" disabled={guardando === b.barrio}>Guardar</button>
                         {#if b.ubicacion}<button type="submit" name="quitar" value="si" class="enlace">Quitar</button>{/if}
                       </div>
-                      {#if !b.ubicacion && b.centro && escrito[b.barrio] === undefined}
+                      {#if listoPara === b.barrio}
+                        <p class="listo">Listo: ahora toca «Guardar».</p>
+                      {:else if !b.ubicacion && b.centro && escrito[b.barrio] === undefined}
                         <p class="tenue">Sugerida por las coordenadas de sus tickets: revísala antes de guardar.</p>
                       {/if}
                     </form>
                   </details>
+                  <div class="dibujo">
+                    {#if dibujando !== b.barrio}
+                      <button type="button" class="enlace" onclick={() => empezarDibujo(b.barrio)}>
+                        {(b.contorno ?? []).length >= 3 ? 'Volver a dibujar' : 'Dibujar el barrio'}
+                      </button>
+                    {/if}
+                    {#if (b.contorno ?? []).length >= 3}
+                      <form method="POST" action="?/dibujar" use:enhance={() => {
+                        guardando = b.barrio;
+                        return async ({ update }) => { await update({ reset: false }); guardando = ''; };
+                      }}>
+                        <input type="hidden" name="barrio" value={b.barrio} />
+                        <button type="submit" name="borrar" value="si" class="enlace" disabled={guardando === b.barrio}>Borrar el dibujo</button>
+                      </form>
+                    {/if}
+                  </div>
                 </li>
               {/each}
             </ul>
@@ -151,6 +221,16 @@
   .botones { display: flex; gap: 10px; align-items: center; }
   .enlace { background: none; border: none; color: #1d4ed8; padding: 0; cursor: pointer; font-size: 12px; }
   .tenue { color: #6b7280; }
+  .listo { color: #047857; font-weight: 600; margin: 0; }
+  .dibujo { display: flex; gap: 12px; align-items: center; padding: 0 10px 8px; font-size: 12px; }
+  .dibujo form { display: inline; }
+  .barra-dibujo { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between;
+                  margin: 0 0 12px; padding: 8px 12px; border: 1px solid #111827; border-radius: 10px;
+                  background: #f9fafb; font-size: 13px; }
+  .barra-dibujo form { display: inline; }
+  .guardar { padding: 4px 10px; border-radius: 6px; border: 1px solid #111827; background: #111827; color: #fff;
+             font-size: 12px; cursor: pointer; }
+  .guardar:disabled, .enlace:disabled { opacity: 0.45; cursor: default; }
   @media (max-width: 900px) {
     .tablero { grid-template-columns: 1fr; height: auto; }
     .mapa { height: 55vh; }

@@ -18,11 +18,14 @@
 
   /**
    * @type {{ puntos: any[], barrios: any[], elegido?: string, verTickets?: boolean,
-   *          eligiendo?: string, alElegir?: (b: string) => void,
-   *          alElegirPunto?: (lat: number, lng: number) => void }}
+   *          eligiendo?: string, dibujando?: string, trazo?: number[][],
+   *          alElegir?: (b: string) => void,
+   *          alElegirPunto?: (lat: number, lng: number) => void,
+   *          alAgregarVertice?: (lat: number, lng: number) => void }}
    */
   let { puntos = [], barrios = [], elegido = '', verTickets = false, eligiendo = '',
-        alElegir = () => {}, alElegirPunto = () => {} } = $props();
+        dibujando = '', trazo = [],
+        alElegir = () => {}, alElegirPunto = () => {}, alAgregarVertice = () => {} } = $props();
 
   /** @type {HTMLDivElement | null} */
   let caja = $state(null);
@@ -40,13 +43,28 @@
     if (!mapa || !L || !capa) return;
     capa.clearLayers();
     const limites = [];
+    //  LA REGIÓN DE CADA BARRIO, dibujada a mano: se pinta SIEMPRE, sin «Ver
+    //  cada ticket» (el usuario: «que la región se marque sin tener que ver
+    //  los tickets»). Del color de su estado, como la burbuja.
+    for (const b of barrios) {
+      const borde = (b.contorno ?? []).map((/** @type {number[]} */ p) => [p[0], p[1]]);
+      if (borde.length < 3) continue;
+      const color = b.en_espera ? COLOR.en_espera : COLOR.despachado;
+      for (const p of borde) limites.push(p);
+      L.polygon(borde, {
+        color, weight: b.barrio === elegido ? 4 : 2, fillColor: color,
+        fillOpacity: b.barrio === elegido ? 0.35 : 0.2
+      }).on('click', () => alElegir(b.barrio)).addTo(capa);
+    }
     for (const b of barrios) {
       if (!b.ubicacion) continue;
       const total = (b.en_espera ?? 0) + (b.despachados ?? 0);
+      const conRegion = (b.contorno ?? []).length >= 3;
       limites.push([b.ubicacion.lat, b.ubicacion.lng]);
+      //  Con la región dibujada, la burbuja queda chica: es la etiqueta.
       L.circleMarker([b.ubicacion.lat, b.ubicacion.lng], {
-        radius: radio(total), weight: b.barrio === elegido ? 4 : 2, color: '#ffffff',
-        fillColor: b.en_espera ? COLOR.en_espera : COLOR.despachado, fillOpacity: 0.75
+        radius: conRegion ? 7 : radio(total), weight: b.barrio === elegido ? 4 : 2, color: '#ffffff',
+        fillColor: b.en_espera ? COLOR.en_espera : COLOR.despachado, fillOpacity: conRegion ? 0.95 : 0.75
       })
         .bindTooltip(`${b.barrio} · ${b.en_espera} en espera · ${b.despachados} despachados`,
           { permanent: true, direction: 'top', className: 'burbuja-etiqueta' })
@@ -71,6 +89,15 @@
           .addTo(capa);
       }
     }
+    //  EL TRAZO QUE SE ESTÁ DIBUJANDO: la línea por los puntos tocados, y un
+    //  punto en cada uno.
+    if (dibujando && trazo.length) {
+      const linea = trazo.length >= 3 ? [...trazo, trazo[0]] : trazo;
+      L.polyline(linea, { color: '#111827', weight: 2, dashArray: '6 4' }).addTo(capa);
+      for (const p of trazo) {
+        L.circleMarker(p, { radius: 4, color: '#111827', weight: 1, fillColor: '#ffffff', fillOpacity: 1 }).addTo(capa);
+      }
+    }
     //  Se encuadra la primera vez (y al cambiar qué se ve), no en cada
     //  redibujo: si no, elegir un barrio movería el mapa.
     if (limites.length && !encuadrado) {
@@ -93,7 +120,8 @@
       mapa.setView([0, 0], 2);
       //  «Elegir en el mapa»: el toque da la ubicación del barrio que se está poniendo.
       mapa.on('click', (/** @type {any} */ e) => {
-        if (eligiendo) alElegirPunto(e.latlng.lat, e.latlng.lng);
+        if (dibujando) alAgregarVertice(e.latlng.lat, e.latlng.lng);
+        else if (eligiendo) alElegirPunto(e.latlng.lat, e.latlng.lng);
       });
       dibujar();
     })();
@@ -106,12 +134,12 @@
   });
 
   $effect(() => {
-    void puntos; void barrios; void elegido; void verTickets;
+    void puntos; void barrios; void elegido; void verTickets; void dibujando; void trazo.length;
     dibujar();
   });
 
   $effect(() => {
-    if (caja) caja.style.cursor = eligiendo ? 'crosshair' : '';
+    if (caja) caja.style.cursor = eligiendo || dibujando ? 'crosshair' : '';
   });
 </script>
 

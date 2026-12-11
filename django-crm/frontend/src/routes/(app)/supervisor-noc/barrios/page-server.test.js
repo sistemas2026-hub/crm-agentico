@@ -65,3 +65,35 @@ describe('Barrios en el mapa: la ubicación de un barrio', () => {
     expect(apiRequest.mock.calls[0][1]).toEqual({ method: 'PUT', body: { barrio: 'LAS MORAS', lat: null, lng: null } });
   });
 });
+
+describe('Barrios en el mapa: el dibujo del barrio', () => {
+  /** @param {Record<string, string>} campos */
+  const pedido = (campos) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(campos)) f.set(k, v);
+    return /** @type {any} */ ({ request: { formData: async () => f }, cookies: { get: () => 't' } });
+  };
+  const DIBUJO = [[10.9, -74.8], [10.9, -74.78], [10.88, -74.78]];
+
+  it('el contorno dibujado le llega al barrio', async () => {
+    const { actions } = await import('./+page.server.js');
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({ barrio: 'VILLA SOL', contorno: DIBUJO });
+    const r = /** @type {any} */ (await actions.dibujar(pedido({ barrio: 'VILLA SOL', contorno: JSON.stringify(DIBUJO) })));
+    expect(apiRequest.mock.calls[0][1]).toEqual({ method: 'PUT', body: { barrio: 'VILLA SOL', contorno: DIBUJO } });
+    expect(r.hecho).toContain('VILLA SOL');
+  });
+
+  it('con menos de 3 puntos o algo que no se entiende no llama; «Borrar el dibujo» lo borra', async () => {
+    const { actions } = await import('./+page.server.js');
+    apiRequest.mockReset();
+    for (const contorno of [JSON.stringify(DIBUJO.slice(0, 2)), 'no es json']) {
+      const no = /** @type {any} */ (await actions.dibujar(pedido({ barrio: 'VILLA SOL', contorno })));
+      expect(no.status).toBe(400);
+    }
+    expect(apiRequest).not.toHaveBeenCalled();
+    apiRequest.mockResolvedValue({ barrio: 'VILLA SOL', contorno: [] });
+    await actions.dibujar(pedido({ barrio: 'VILLA SOL', borrar: 'si' }));
+    expect(apiRequest.mock.calls[0][1]).toEqual({ method: 'PUT', body: { barrio: 'VILLA SOL', contorno: [] } });
+  });
+});
