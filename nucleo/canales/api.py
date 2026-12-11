@@ -6111,6 +6111,9 @@ _CODIGOS_DEL_ALTA = {
 #: idempotente distinta, y el numero lo pone quien llama: sin tope, un
 #: llamador podria fabricar claves sin fin.
 _PEDIDOS_POR_CONTRATO = 20
+#: Cuantas veces gestion puede reiniciar los intentos del contrato del
+#: proveedor (11/12/2026). Mismo motivo que el tope de pedidos.
+_RONDAS_POR_CONTRATO = 10
 
 #: Lo unico que estas dos rutas aceptan de un alta. Ni un campo mas: como se
 #: llama cada dato en el proveedor, y cualquier otro campo que su API acepte
@@ -6405,7 +6408,7 @@ def interno_preparar_contrato_del_proveedor(contrato_id: str):
     de la clave idempotente), y solo si la instalacion es de ESE contrato.
     """
     tenant, cuerpo, error = _cuerpo_de({"actor", "datos", "intento", "id_servicio",
-                                        "archivos"})
+                                        "archivos", "ronda"})
     if error:
         return error
     actor = str(cuerpo.get("actor") or "").strip()
@@ -6417,6 +6420,13 @@ def interno_preparar_contrato_del_proveedor(contrato_id: str):
             or not 1 <= intento <= _PEDIDOS_POR_CONTRATO):
         return jsonify({"error": f"'intento' es un numero de 1 a "
                                  f"{_PEDIDOS_POR_CONTRATO}."}), 400
+    #  LA RONDA (11/12/2026): gestion reinicia los intentos despues de mirar en
+    #  el proveedor, y cada ronda es otra serie de claves. Con tope: el numero
+    #  lo pone quien llama, y sin tope fabricaria claves sin fin.
+    ronda = cuerpo.get("ronda", 1)
+    if isinstance(ronda, bool) or not isinstance(ronda, int) or not 1 <= ronda <= _RONDAS_POR_CONTRATO:
+        return jsonify({"error": f"'ronda' es un numero de 1 a {_RONDAS_POR_CONTRATO}."}), 400
+    serie = f"{intento}" if ronda == 1 else f"r{ronda}:{intento}"
     datos, error = _datos_del_alta(cuerpo)
     if error:
         return error
@@ -6428,7 +6438,7 @@ def interno_preparar_contrato_del_proveedor(contrato_id: str):
     resultado = contrato_del_proveedor.preparar(
         config, tenant, actor=actor, datos=datos, id_servicio=cuerpo.get("id_servicio"),
         archivos=cuerpo.get("archivos"),
-        origen=f"contrato_del_proveedor:{contrato_id}:{intento}")
+        origen=f"contrato_del_proveedor:{contrato_id}:{serie}")
     return (jsonify(resultado.como_dict()),
             _CODIGOS_DEL_CONTRATO.get(resultado.estado, 409))
 

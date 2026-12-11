@@ -493,6 +493,18 @@ try:
     afirmar(r.status_code == 400, "sin actor: 400")
     r = cliente.post(base + "preparar-contrato-proveedor?tenant=t", json={**cuerpo, "intento": 0})
     afirmar(r.status_code == 400, "intento fuera de rango: 400")
+    #  LA RONDA (11/12/2026): gestion reinicia los intentos despues de mirar en
+    #  el proveedor. Volver el contador a 1 repetiria la clave del primer
+    #  pedido; la ronda la hace nueva. Sin ronda (o la 1), la clave de siempre.
+    r = cliente.post(base + "preparar-contrato-proveedor?tenant=t", json={**cuerpo, "ronda": 2})
+    afirmar(r.status_code == 200 and vistos[-1]["origen"] == "contrato_del_proveedor:c-9:r2:2",
+            f"ronda 2: otra clave ({vistos[-1]['origen']})")
+    r = cliente.post(base + "preparar-contrato-proveedor?tenant=t", json={**cuerpo, "ronda": 1})
+    afirmar(r.status_code == 200 and vistos[-1]["origen"] == "contrato_del_proveedor:c-9:2",
+            "ronda 1: la clave de siempre")
+    for mala in (0, 11, True, "2"):
+        r = cliente.post(base + "preparar-contrato-proveedor?tenant=t", json={**cuerpo, "ronda": mala})
+        afirmar(r.status_code == 400, f"ronda {mala!r}: 400")
     r = cliente.post(base + "preparar-contrato-proveedor", json=cuerpo)
     afirmar(r.status_code == 400, "sin tenant: 400")
     r = cliente.post(base + "enlace-de-firma?tenant=t",
