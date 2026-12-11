@@ -29,6 +29,11 @@ describe('Barrios en el mapa: la lista por barrio', () => {
     expect(html).toContain('1 sin ubicación');
   });
 
+  it('los puntos que quedaron fuera de la zona por estar lejos se cuentan', () => {
+    const html = pintar({ barrios: [{ ...BARRIOS[0], lejanos: 2 }] });
+    expect(html).toContain('2 lejos de su barrio');
+  });
+
   it('un barrio sin puntos lo dice, no inventa coordenadas', () => {
     const html = pintar({ barrios: BARRIOS });
     expect(html).toContain('LAS MORAS');

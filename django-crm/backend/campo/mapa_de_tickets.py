@@ -56,6 +56,45 @@ def envolvente(puntos: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return abajo[:-1] + arriba[:-1]
 
 
+#: Un punto queda fuera de la zona de su barrio si esta mas lejos del centro
+#: que VECES la distancia tipica de los demas, y a mas de MINIMO_KM (un barrio
+#: chico no pierde puntos por unos metros). Con menos de MIN_PUNTOS no se
+#: descarta nada: no hay grueso contra que comparar.
+VECES = 3.0
+MINIMO_KM = 1.0
+MIN_PUNTOS = 4
+
+
+def _km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Distancia aproximada en km (equirrectangular: alcanza para un barrio)."""
+    import math
+
+    lat = math.radians((a[0] + b[0]) / 2)
+    dx = math.radians(b[1] - a[1]) * math.cos(lat)
+    dy = math.radians(b[0] - a[0])
+    return 6371.0 * math.hypot(dx, dy)
+
+
+def los_del_grueso(puntos: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Los puntos que forman la zona del barrio: sin los que quedan muy lejos
+    del resto (el usuario, al ver el mapa: una o dos coordenadas lejanas
+    estiraban la zona y la cruzaban de lado a lado). El centro de referencia
+    es la MEDIANA, que un punto lejano no arrastra."""
+    if len(puntos) < MIN_PUNTOS:
+        return list(puntos)
+
+    def mediana(valores):
+        v = sorted(valores)
+        m = len(v) // 2
+        return v[m] if len(v) % 2 else (v[m - 1] + v[m]) / 2
+
+    centro = (mediana(p[0] for p in puntos), mediana(p[1] for p in puntos))
+    distancias = [_km(centro, p) for p in puntos]
+    tipica = mediana(distancias)
+    limite = max(VECES * tipica, MINIMO_KM)
+    return [p for p, d in zip(puntos, distancias) if d <= limite]
+
+
 def _numero_de(valor) -> float | None:
     try:
         n = float(valor)
@@ -155,7 +194,11 @@ def mapa(org) -> dict:
         puntos.append({**f, "barrio": nombre})
     salida = []
     for b in barrios.values():
-        pts = b.pop("_puntos")
+        todos = b.pop("_puntos")
+        #  La zona y el centro, con el grueso del barrio: un punto lejano se
+        #  sigue viendo en el mapa, pero no estira la zona (y se cuenta).
+        pts = los_del_grueso(todos)
+        b["lejanos"] = len(todos) - len(pts)
         b["centro"] = ({"lat": sum(p[0] for p in pts) / len(pts),
                         "lng": sum(p[1] for p in pts) / len(pts)} if pts else None)
         b["envolvente"] = [[lat, lng] for lat, lng in envolvente(pts)]

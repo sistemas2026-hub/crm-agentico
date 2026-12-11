@@ -68,6 +68,7 @@
                       <span class="espera">{plural(b.en_espera, 'en espera', 'en espera')}</span>
                       <span class="despachado">{plural(b.despachados, 'despachado', 'despachados')}</span>
                       {#if b.sin_ubicacion}<span class="tenue">{b.sin_ubicacion} sin ubicación</span>{/if}
+                      {#if b.lejanos}<span class="tenue" title="Se ven en el mapa, pero quedan tan lejos del resto que no se usan para la zona ni para el centro: revisa sus coordenadas.">{b.lejanos} lejos de su barrio</span>{/if}
                     </span>
                   </button>
                 </li>

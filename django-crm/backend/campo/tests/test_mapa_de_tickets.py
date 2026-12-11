@@ -150,3 +150,27 @@ def test_d4_la_cola_de_despacho_se_lee_de_verdad_sin_caer_en_el_error(org_a, cap
     with caplog.at_level("WARNING", logger="campo.mapa_de_tickets"):
         assert M._casos_en_espera(org_a) == []
     assert "no se pudo leer la cola" not in caplog.text
+
+
+# =========================================================================== #
+#  E. Un punto lejos del resto no estira la zona (el usuario, al ver el mapa)
+# =========================================================================== #
+#  En el mapa real salían líneas grises cruzándolo: un barrio con uno o dos
+#  tickets con coordenadas lejos del grueso estiraba su zona hasta ellos.
+def test_e1_un_punto_lejano_queda_en_el_mapa_pero_fuera_de_la_zona_y_del_centro(
+        orden_de, admin_client, sin_cola):
+    for lat, lng in ((10.900, -74.800), (10.901, -74.801), (10.902, -74.800), (10.901, -74.799)):
+        orden_de(barrio="VILLA SOL", lat=lat, lng=lng)
+    orden_de(barrio="VILLA SOL", lat=10.990, lng=-74.700)      # ~15 km
+    d = _mapa(admin_client)
+    b = next(x for x in d["barrios"] if x["barrio"] == "VILLA SOL")
+    assert [10.99, -74.7] not in b["envolvente"], "no estira la zona"
+    assert b["centro"]["lat"] == pytest.approx(10.901, abs=0.001), "ni corre el centro"
+    assert b["lejanos"] == 1
+    assert sum(1 for p in d["puntos"] if p["barrio"] == "VILLA SOL") == 5, "pero se ve en el mapa"
+
+
+def test_e2_un_barrio_parejo_no_pierde_ningun_punto():
+    pts = [(10.90, -74.80), (10.91, -74.81), (10.92, -74.80), (10.91, -74.79)]
+    assert M.los_del_grueso(pts) == pts
+    assert M.los_del_grueso(pts[:3]) == pts[:3], "con pocos puntos no se descarta nada"
