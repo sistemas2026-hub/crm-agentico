@@ -43,6 +43,9 @@ urlpatterns = [
     #  barrio, despachados y en espera. Ver campo/mapa_de_tickets.py.
     path("mapa-de-tickets/", mapa_de_tickets_views.MapaDeTicketsView.as_view(),
          name="mapa_de_tickets"),
+    #  Lo que aprendio Dexter de las fotos (11/12/2026). Ver campo/aprendizaje_de_fotos.py.
+    path("aprendizaje-de-fotos/", mapa_de_tickets_views.AprendizajeDeFotosView.as_view(),
+         name="aprendizaje_de_fotos"),
     path("bootstrap/", views.BootstrapView.as_view(), name="bootstrap"),
     path("mi-dia/", views.MiDiaView.as_view(), name="mi_dia"),
     #  La novedad de la cuadrilla (30/10/2026): «se pincho la llanta».
