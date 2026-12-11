@@ -196,11 +196,14 @@ def mapa(org) -> dict:
     #  del barrio va ahi, y en ella cuentan todos sus tickets.
     from campo.zonas import UbicacionDeBarrio
 
-    ubicadas = {u.localidad: {"lat": u.lat, "lng": u.lng}
+    ubicadas = {u.localidad: u
                 for u in UbicacionDeBarrio.objects.filter(org=org, localidad__in=list(barrios))}
     salida = []
     for b in barrios.values():
-        b["ubicacion"] = ubicadas.get(b["barrio"])
+        u = ubicadas.get(b["barrio"])
+        b["ubicacion"] = {"lat": u.lat, "lng": u.lng} if u else None
+        #  El contorno dibujado a mano: se pinta siempre, sin «Ver cada ticket».
+        b["contorno"] = list(u.contorno or []) if u else []
         todos = b.pop("_puntos")
         #  La zona y el centro, con el grueso del barrio: un punto lejano se
         #  sigue viendo en el mapa, pero no estira la zona (y se cuenta).

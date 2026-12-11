@@ -105,6 +105,10 @@ class AliasDeZona(BaseModel):
         return f"{self.localidad} → {self.zona.nombre}"
 
 
+#: Cuantos puntos puede tener el contorno dibujado de un barrio.
+MAX_CONTORNO = 200
+
+
 class UbicacionDeBarrio(BaseModel):
     """Donde queda un barrio en el mapa, puesto por la oficina (11/12/2026).
 
@@ -121,6 +125,11 @@ class UbicacionDeBarrio(BaseModel):
     localidad = models.CharField(max_length=128)
     lat = models.FloatField()
     lng = models.FloatField()
+    #: EL CONTORNO DEL BARRIO, dibujado a mano en la pantalla (11/12/2026):
+    #: `[[lat, lng], ...]`, de 3 a MAX_CONTORNO puntos. Vacio = sin dibujar. El
+    #: usuario, mostrando como Google Maps marca un barrio: «como se hace para
+    #: que se ponga la region asi»; ese contorno no se puede traer de Google.
+    contorno = models.JSONField(default=list, blank=True)
     puesta_por = models.ForeignKey("common.Profile", null=True, blank=True,
                                    on_delete=models.SET_NULL,
                                    related_name="ubicaciones_de_barrio_puestas")

@@ -32,10 +32,38 @@ def _coordenada(valor, tope: float):
     return v if v == v and -tope <= v <= tope else None
 
 
+def _contorno(valor):
+    """El contorno si es una zona: lista de 3 a MAX_CONTORNO pares [lat, lng]
+    validos. [] = borrar el dibujo. None si no se entiende."""
+    from campo.zonas import MAX_CONTORNO
+
+    if not isinstance(valor, list):
+        return None
+    if not valor:
+        return []
+    if not 3 <= len(valor) <= MAX_CONTORNO:
+        return None
+    salida = []
+    for p in valor:
+        if not (isinstance(p, (list, tuple)) and len(p) == 2):
+            return None
+        lat, lng = _coordenada(p[0], 90), _coordenada(p[1], 180)
+        if lat is None or lng is None:
+            return None
+        salida.append([lat, lng])
+    return salida
+
+
 class UbicacionDeBarrioView(APIView):
-    """``PUT`` donde queda un barrio en el mapa (11/12/2026): `{barrio, lat,
-    lng}` la pone o la cambia; `{barrio, lat: null, lng: null}` la quita. Solo
-    gestion. Ver `campo.zonas.UbicacionDeBarrio`."""
+    """``PUT`` donde queda un barrio en el mapa (11/12/2026), solo gestion:
+
+      * `{barrio, lat, lng}` pone o cambia su ubicacion (la burbuja);
+      * `{barrio, contorno: [[lat, lng], ...]}` guarda su contorno dibujado a
+        mano (si no tenia ubicacion, toma el centro del dibujo); `contorno: []`
+        borra el dibujo y deja la ubicacion;
+      * `{barrio, lat: null, lng: null}` quita todo.
+
+    Ver `campo.zonas.UbicacionDeBarrio`."""
 
     permission_classes = [IsCampoAuthenticated]
 
@@ -50,17 +78,37 @@ class UbicacionDeBarrioView(APIView):
         barrio = normalizar_localidad(str(cuerpo.get("barrio") or ""))[:128]
         if not barrio:
             return Response({"detail": "Falta el barrio."}, status=400)
-        if cuerpo.get("lat") is None and cuerpo.get("lng") is None and "lat" in cuerpo:
+        if "lat" in cuerpo and cuerpo.get("lat") is None and cuerpo.get("lng") is None:
             UbicacionDeBarrio.objects.filter(org=org, localidad=barrio).delete()
-            return Response({"barrio": barrio, "ubicacion": None})
-        lat, lng = _coordenada(cuerpo.get("lat"), 90), _coordenada(cuerpo.get("lng"), 180)
-        if lat is None or lng is None:
-            return Response({"detail": "Escribe la ubicación como «latitud, longitud» "
-                                       "(por ejemplo 10.9123, -74.8012)."}, status=400)
-        UbicacionDeBarrio.objects.update_or_create(
-            org=org, localidad=barrio,
-            defaults={"lat": lat, "lng": lng, "puesta_por": getattr(request, "profile", None)})
-        return Response({"barrio": barrio, "ubicacion": {"lat": lat, "lng": lng}})
+            return Response({"barrio": barrio, "ubicacion": None, "contorno": []})
+
+        contorno = None
+        if "contorno" in cuerpo:
+            contorno = _contorno(cuerpo.get("contorno"))
+            if contorno is None:
+                return Response({"detail": "El dibujo del barrio necesita al menos 3 puntos "
+                                           "en el mapa."}, status=400)
+        actual = UbicacionDeBarrio.objects.filter(org=org, localidad=barrio).first()
+        if "lat" in cuerpo or "lng" in cuerpo:
+            lat, lng = _coordenada(cuerpo.get("lat"), 90), _coordenada(cuerpo.get("lng"), 180)
+            if lat is None or lng is None:
+                return Response({"detail": "Escribe la ubicación como «latitud, longitud» "
+                                           "(por ejemplo 10.9123, -74.8012)."}, status=400)
+        elif actual is not None:
+            lat, lng = actual.lat, actual.lng          # dibujar no mueve la ubicacion puesta
+        elif contorno:
+            lat = sum(p[0] for p in contorno) / len(contorno)
+            lng = sum(p[1] for p in contorno) / len(contorno)
+        else:
+            return Response({"detail": "Escribe la ubicación o dibuja el barrio."}, status=400)
+
+        valores = {"lat": lat, "lng": lng, "puesta_por": getattr(request, "profile", None)}
+        if contorno is not None:
+            valores["contorno"] = contorno
+        u, _ = UbicacionDeBarrio.objects.update_or_create(org=org, localidad=barrio,
+                                                          defaults=valores)
+        return Response({"barrio": barrio, "ubicacion": {"lat": u.lat, "lng": u.lng},
+                         "contorno": u.contorno or []})
 
 
 class AprendizajeDeFotosView(APIView):

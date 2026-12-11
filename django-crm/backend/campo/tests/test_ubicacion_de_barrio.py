@@ -89,3 +89,53 @@ def test_c2_la_de_otra_empresa_no_cuenta(admin_client, orden_de, org_b, sin_cola
     b = next(x for x in admin_client.get("/api/campo/mapa-de-tickets/").json()["barrios"]
              if x["barrio"] == "VILLA SOL")
     assert b["ubicacion"] is None
+
+
+# =========================================================================== #
+#  D. El contorno del barrio, dibujado a mano (aprobado el 11/12/2026)
+# =========================================================================== #
+#  El usuario, mostrando cómo Google Maps marca Villa Sol: «cómo se hace para
+#  que se ponga la región así». Eligió dibujarlo a mano en la pantalla.
+CONTORNO = [[10.90, -74.80], [10.90, -74.78], [10.88, -74.78], [10.88, -74.80]]
+
+
+def test_d1_se_guarda_el_contorno_y_sin_ubicacion_se_toma_su_centro(admin_client, org_a):
+    assert _poner(admin_client, barrio="VILLA SOL", contorno=CONTORNO).status_code == 200
+    u = UbicacionDeBarrio.objects.get(org=org_a, localidad="VILLA SOL")
+    assert u.contorno == CONTORNO
+    assert (u.lat, u.lng) == (pytest.approx(10.89), pytest.approx(-74.79))
+
+
+def test_d2_dibujar_no_mueve_una_ubicacion_ya_puesta(admin_client, org_a):
+    _poner(admin_client, barrio="VILLA SOL", lat=10.895, lng=-74.785)
+    _poner(admin_client, barrio="VILLA SOL", contorno=CONTORNO)
+    u = UbicacionDeBarrio.objects.get(org=org_a, localidad="VILLA SOL")
+    assert (u.lat, u.lng) == (10.895, -74.785) and u.contorno == CONTORNO
+
+
+def test_d3_borrar_el_dibujo_deja_la_ubicacion(admin_client, org_a):
+    _poner(admin_client, barrio="VILLA SOL", lat=10.895, lng=-74.785, contorno=CONTORNO)
+    assert _poner(admin_client, barrio="VILLA SOL", contorno=[]).status_code == 200
+    u = UbicacionDeBarrio.objects.get(org=org_a, localidad="VILLA SOL")
+    assert u.contorno == [] and (u.lat, u.lng) == (10.895, -74.785)
+
+
+@pytest.mark.parametrize("contorno", [
+    [[10.9, -74.8], [10.8, -74.7]],                       # dos puntos: no es una zona
+    [[10.9, -74.8], [10.8, -74.7], [95, -74.7]],          # una latitud imposible
+    [[10.9, -74.8], [10.8, -74.7], ["a", "b"]],
+    [[10.9, -74.8]] * 201,                                 # demasiados puntos
+    "no es una lista",
+])
+def test_d4_un_contorno_que_no_es_una_zona_se_rechaza(admin_client, org_a, contorno):
+    assert _poner(admin_client, barrio="VILLA SOL", contorno=contorno).status_code == 400
+    assert not UbicacionDeBarrio.objects.filter(org=org_a).exists()
+
+
+def test_d5_el_mapa_trae_el_contorno(admin_client, orden_de, sin_cola, org_a):
+    UbicacionDeBarrio.objects.create(org=org_a, localidad="VILLA SOL", lat=10.89, lng=-74.79,
+                                     contorno=CONTORNO)
+    orden_de(barrio="VILLA SOL")
+    b = next(x for x in admin_client.get("/api/campo/mapa-de-tickets/").json()["barrios"]
+             if x["barrio"] == "VILLA SOL")
+    assert b["contorno"] == CONTORNO
