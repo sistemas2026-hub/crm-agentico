@@ -35,7 +35,12 @@ describe('Instalaciones → Por activar: el servicio se borró en el proveedor',
     expect(html).toContain('action="?/anularYDevolver"');
     expect(html).toContain('name="motivo"');
     expect(html).toContain('value="con-576"');
-    expect(html).toContain('SmartOLT');
+    //  Gestión confirma que miró en el proveedor (auditoría de frontera,
+    //  11/12/2026), y los textos no nombran a un proveedor concreto (§3.3).
+    expect(html).toContain('name="revisado"');
+    expect(html).toContain('Revisé en el proveedor');
+    expect(html).toContain('¿El servicio ya no está en el proveedor?');
+    expect(html).toContain('la OLT');
   });
 
   it('sin la marca del servidor, no lo ofrece', () => {

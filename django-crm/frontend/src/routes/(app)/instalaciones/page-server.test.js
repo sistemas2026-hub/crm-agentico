@@ -242,21 +242,28 @@ describe('Instalaciones: el servicio se borró en el proveedor', () => {
     apiRequest.mockReset();
     apiRequest.mockResolvedValue({ contrato: { estado: 'anulado' } });
     const r = /** @type {any} */ (await actions.anularYDevolver(
-      pedido({ contrato: 'con-576', orden: 'o-576', motivo: 'El 8096 se borró en WispHub' })));
+      pedido({ contrato: 'con-576', orden: 'o-576', motivo: 'El 8096 se borró en WispHub', revisado: 'si' })));
     expect(apiRequest.mock.calls[0][0]).toBe('/campo/contratos/con-576/anular-y-devolver/');
-    expect(apiRequest.mock.calls[0][1]).toEqual({ method: 'POST', body: { motivo: 'El 8096 se borró en WispHub' } });
+    expect(apiRequest.mock.calls[0][1]).toEqual({ method: 'POST',
+      body: { motivo: 'El 8096 se borró en WispHub', revisado: true } });
     expect(r.hecho).toContain('devuelta al técnico');
   });
 
   it('...sin motivo no llama; y si el servicio sigue (409) lo dice tal cual', async () => {
     apiRequest.mockReset();
-    const sin = /** @type {any} */ (await actions.anularYDevolver(pedido({ contrato: 'con-576', orden: 'o-576', motivo: '  ' })));
+    const sin = /** @type {any} */ (await actions.anularYDevolver(pedido({ contrato: 'con-576', orden: 'o-576', motivo: '  ', revisado: 'si' })));
     expect(sin.status).toBe(400);
+    expect(apiRequest).not.toHaveBeenCalled();
+    //  Sin marcar «Revisé en el proveedor» tampoco llama (auditoría, 11/12/2026).
+    const sinRevisar = /** @type {any} */ (await actions.anularYDevolver(
+      pedido({ contrato: 'con-576', orden: 'o-576', motivo: 'Se borró' })));
+    expect(sinRevisar.status).toBe(400);
+    expect(sinRevisar.data.error).toContain('Revisé');
     expect(apiRequest).not.toHaveBeenCalled();
     apiRequest.mockRejectedValue(Object.assign(new Error('x'), {
       status: 409, body: { detail: 'El N.º 8096 sigue en el proveedor (puede ser otro registro).' } }));
     const no = /** @type {any} */ (await actions.anularYDevolver(
-      pedido({ contrato: 'con-576', orden: 'o-576', motivo: 'Se borró' })));
+      pedido({ contrato: 'con-576', orden: 'o-576', motivo: 'Se borró', revisado: 'si' })));
     expect(no.status).toBe(409);
     expect(no.data.error).toContain('sigue en el proveedor');
   });

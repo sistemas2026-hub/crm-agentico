@@ -1299,6 +1299,17 @@ afirmar(r.estado == alta.NO_SE_PUDO_COMPROBAR,
         f"si una lectura falla: no se pudo comprobar, nunca «no existe» ({r.estado})")
 r = sigue(ProveedorInstConCedula(), id_servicio="")
 afirmar(r.estado == alta.DATOS_INVALIDOS, f"sin numero de servicio: datos invalidos ({r.estado})")
+#  AUDITORIA DE FRONTERA (11/12/2026): la lista de instalaciones no declara
+#  como filtrar por cedula (asi esta en la empresa real). Una instalacion viva
+#  a la que le cambiaron la IP no se ve: el veredicto es «no existe», pero lo
+#  DICE en sus avisos, para que una persona lo confirme mirando.
+r = sigue(ProveedorInstConCedula(instalaciones=[{**inst_nuestra(), "ip": "172.16.9.99"}]))
+afirmar(r.estado == alta.NO_EXISTE and any("cedula" in a for a in r.avisos),
+        f"lo que no se pudo revisar por cedula se avisa ({r.estado}, {r.avisos})")
+r = sigue(ProveedorInstConCedula(), config=Config(herramientas=[
+    HerrCrearInst(), HerrBuscarConCedula(), HerrTarea(), HerrPlanes(), HerrActivar()]))
+afirmar(r.estado == alta.NO_EXISTE and not r.avisos,
+        f"si todas las listas se revisan por cedula, sin avisos ({r.avisos})")
 
 # ---------------------------------------------------------------------------
 print()

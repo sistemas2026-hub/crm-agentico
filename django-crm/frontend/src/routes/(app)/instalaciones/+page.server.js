@@ -69,10 +69,15 @@ export const actions = {
     const contrato = form.get('contrato')?.toString() ?? '';
     const orden = form.get('orden')?.toString() ?? '';
     const motivo = form.get('motivo')?.toString()?.trim() ?? '';
+    //  Gestión confirma que miró en el proveedor (auditoría de frontera,
+    //  11/12/2026): la comprobación automática no ve un servicio al que le
+    //  cambiaron la IP. Solo la casilla marcada viaja como `true`.
+    const revisado = form.get('revisado')?.toString() === 'si';
     if (!contrato) return fail(400, { de: 'instalacion', orden, error: 'Falta el contrato.' });
     if (!motivo) return fail(400, { de: 'instalacion', orden, error: 'Escribe por qué se anula el contrato.' });
+    if (!revisado) return fail(400, { de: 'instalacion', orden, error: 'Marca «Revisé en el proveedor»: confirma que el servicio ya no está allá.' });
     try {
-      await anularYDevolver(cookies, contrato, motivo);
+      await anularYDevolver(cookies, contrato, motivo, revisado);
       return { de: 'instalacion', orden, hecho: 'Contrato anulado y orden devuelta al técnico: tiene que firmar uno nuevo.' };
     } catch (e) {
       const err = /** @type {any} */ (e);

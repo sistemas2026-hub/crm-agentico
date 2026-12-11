@@ -511,7 +511,8 @@ class ContratoDeServicio(BaseModel):
             #  proveedor, sin nada en vuelo. El servidor comprueba en el
             #  proveedor antes de anular; esto solo decide si se ofrece.
             "se_puede_anular_y_devolver": (self.estado in (self.INSTALACION, self.EN_EL_ISP)
-                                           and not _en_vuelo(self)),
+                                           and not _en_vuelo(self)
+                                           and _orden_devolvible(self)),
             "anulado_en": self.anulado_en.isoformat() if self.anulado_en else None,
             "motivo_anulacion": self.motivo_anulacion or None,
         }
@@ -1303,7 +1304,19 @@ def falta_contrato_nuevo(orden) -> bool:
         estado=ContratoDeServicio.ANULADO).exists()
 
 
-def anular_borrado_en_el_proveedor(contrato: "ContratoDeServicio", profile, motivo):
+#: En que estado tiene que estar la orden para devolverla por esto: el trabajo
+#: de campo termino (o ya volvio). Con la orden en curso, el tecnico todavia
+#: esta ahi y el contrato se rehace desde su pantalla.
+ORDEN_DEVOLVIBLE = ("completada_campo", "correccion_requerida")
+
+
+def _orden_devolvible(contrato) -> bool:
+    orden = getattr(contrato, "orden", None)
+    return orden is not None and orden.estado_operativo in ORDEN_DEVOLVIBLE
+
+
+def anular_borrado_en_el_proveedor(contrato: "ContratoDeServicio", profile, motivo,
+                                   revisado=False):
     """Anula un contrato que ya estaba en el proveedor, SOLO si su servicio ya
     no existe alla, y devuelve la orden al tecnico para firmar otro.
 
@@ -1323,6 +1336,17 @@ def anular_borrado_en_el_proveedor(contrato: "ContratoDeServicio", profile, moti
     motivo = " ".join(str(motivo or "").split())[:MOTIVO_MAXIMO]
     if len(motivo) < MOTIVO_MINIMO:
         raise ContratoInvalido("Escribe por qué se anula el contrato.")
+    #  UNA PERSONA MIRO (auditoria de frontera, 11/12/2026): la comprobacion
+    #  automatica no ve un servicio al que le cambiaron la IP si la lista no se
+    #  puede revisar por cedula (asi esta en la empresa real). Gestion confirma
+    #  que lo busco en el proveedor; solo `True`, no algo que «parezca» si.
+    if revisado is not True:
+        raise ContratoInvalido(
+            f"Confirma que revisaste en el proveedor que el N.º {contrato.servicio_isp} ya "
+            "no está: marca «Revisé en el proveedor».")
+    if not _orden_devolvible(contrato):
+        raise ContratoNoAnulable(
+            "La orden todavía está en curso: el técnico rehace el contrato desde su pantalla.")
     que = _en_vuelo(contrato)
     if que:
         raise ContratoNoAnulable(f"Ahora no: {que} se está pidiendo. Espera a que termine.")

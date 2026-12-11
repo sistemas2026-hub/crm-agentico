@@ -179,7 +179,8 @@ class AnularYDevolverView(APIView):
             raise Http404
         cuerpo = request.data if isinstance(request.data, dict) else {}
         try:
-            anular_borrado_en_el_proveedor(contrato, request.profile, cuerpo.get("motivo"))
+            anular_borrado_en_el_proveedor(contrato, request.profile, cuerpo.get("motivo"),
+                                           revisado=cuerpo.get("revisado"))
         except ContratoInvalido as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         except ContratoNoAnulable as e:

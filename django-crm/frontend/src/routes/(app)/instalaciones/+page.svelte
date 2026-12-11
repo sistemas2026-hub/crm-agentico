@@ -419,15 +419,19 @@
              comprueba antes en el proveedor; esto solo se ofrece si él dice. -->
         {#if c?.se_puede_anular_y_devolver}
           <details class="anular-y-devolver">
-            <summary>¿El servicio ya no está en WispHub? Anular y devolver al técnico</summary>
+            <summary>¿El servicio ya no está en el proveedor? Anular y devolver al técnico</summary>
             <form method="POST" action="?/anularYDevolver" use:enhance={() => {
               enviando = i.orden_id;
               return async ({ update }) => { await update({ reset: false }); enviando = ''; };
             }}>
               <input type="hidden" name="contrato" value={c.id} />
               <input type="hidden" name="orden" value={i.orden_id} />
-              <p class="tenue">Antes de anular se comprueba en WispHub que el servicio{#if c.servicio_isp}{' '}N.º {c.servicio_isp}{/if} ya no existe. Si sigue, no se anula. La orden vuelve al técnico para firmar un contrato nuevo. La ONU queda autorizada en SmartOLT con el nombre anterior: revísala allá.</p>
-              <textarea name="motivo" rows="2" required placeholder="Por qué se anula (lo lee el técnico)"></textarea>
+              <p class="tenue">Antes de anular se comprueba en el proveedor que el servicio{#if c.servicio_isp}{' '}N.º {c.servicio_isp}{/if} ya no existe. Si sigue, no se anula. La orden vuelve al técnico para firmar un contrato nuevo. La ONU queda autorizada en la OLT con el nombre anterior: revísala allá.</p>
+              <textarea name="motivo" rows="2" required placeholder="Por qué se anula (lo lee el técnico; sin datos del cliente)"></textarea>
+              <label class="revisado">
+                <input type="checkbox" name="revisado" value="si" required />
+                Revisé en el proveedor: el servicio{#if c.servicio_isp}{' '}N.º {c.servicio_isp}{/if} ya no está.
+              </label>
               <button type="submit" class="cancelar" disabled={enviando === i.orden_id}>
                 Anular y devolver al técnico
               </button>

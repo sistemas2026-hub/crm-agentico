@@ -321,7 +321,12 @@ def devolver_por_contrato_anulado(
     checklist vuelve a exigir, y la app las marca sola cuando haya contrato
     nuevo. El resto de lo respondido se queda.
     """
-    if orden.estado_operativo == OrdenTrabajo.CERRADA:
+    #  SOBRE LA FILA BLOQUEADA (auditoria de frontera, 11/12/2026): sin esto,
+    #  un cierre que entra entre la lectura y la escritura quedaba pisado y la
+    #  orden cerrada se reabria; y `datos` pisaba lo que subio una sincronizacion.
+    orden = OrdenTrabajo.objects.select_for_update().select_related(
+        "tipo_trabajo_version", "org").get(pk=orden.pk)
+    if orden.estado_operativo in (OrdenTrabajo.CERRADA, OrdenTrabajo.CANCELADA):
         raise TransicionInvalidaError(
             "La orden ya está cerrada: no se puede devolver al técnico.")
 

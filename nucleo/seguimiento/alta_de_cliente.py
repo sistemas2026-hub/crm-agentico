@@ -1032,9 +1032,10 @@ def sigue_en_el_proveedor(config, tenant: str, *, datos, id_servicio) -> Resulta
     11/12/2026. Caso real: la OT-576 creo el servicio 8096 y alguien lo borro
     a mano en el proveedor; el contrato quedo trabado. Para anularlo y
     devolver la orden al tecnico, antes se comprueba que ese numero de verdad
-    no esta. Se busca por la IP del contrato y por su cedula, en clientes y en
-    instalaciones: si ese numero aparece en CUALQUIERA, EXISTE (un servicio
-    que cambio de IP sigue con su cedula). Una lectura que falla es
+    no esta. Se busca por la IP del contrato en clientes y en instalaciones, y
+    por su cedula en las listas que declaran ese filtro: si ese numero aparece
+    en CUALQUIERA, EXISTE. Lo que no se pudo revisar por cedula va en los
+    avisos (la empresa real no lo declara en instalaciones). Una lectura que falla es
     NO_SE_PUDO_COMPROBAR, nunca NO_EXISTE: lo que habilita es anular, y
     anular con el servicio vivo es dejar dos.
 
@@ -1061,8 +1062,22 @@ def sigue_en_el_proveedor(config, tenant: str, *, datos, id_servicio) -> Resulta
     if any(_el_numero(f.get(comun.campo_id)) == numero for f in filas):
         return ResultadoAlta(EXISTE, f"el N.º {numero} sigue en el proveedor (puede ser otro "
                                      "registro: el proveedor reusa los numeros)", id_cliente=numero)
-    return ResultadoAlta(NO_EXISTE, f"el N.º {numero} no esta en el proveedor, ni con la IP ni "
-                                    "con la cedula del contrato", id_cliente=numero)
+    #  LO QUE NO SE PUDO REVISAR SE DICE (auditoria de frontera, 11/12/2026):
+    #  una lista que no declara como filtrar por cedula, o un contrato sin
+    #  cedula, solo se miraron por la IP. Un servicio vivo al que le cambiaron
+    #  la IP no se veria: el veredicto es «no existe», pero con el aviso, y la
+    #  plataforma le pide a una persona que lo confirme mirando.
+    avisos = []
+    sin_cedula = [herr for herr in [h["buscar"], *(h.get("buscar_instalaciones") or [])]
+                  if not (getattr(herr.parametros_de_busqueda_por_ip, "documento", "") or "").strip()]
+    if not _digitos(d.get("documento") or ""):
+        avisos.append("el contrato no trae cedula: solo se busco por la IP")
+    elif sin_cedula or not comun.campo_documento:
+        que = ("las instalaciones" if all(_de_instalaciones(x) for x in sin_cedula)
+               else "alguna lista")
+        avisos.append(f"{que} no se pudo revisar por cedula: si le cambiaron la IP, no se veria")
+    return ResultadoAlta(NO_EXISTE, f"el N.º {numero} no esta en el proveedor con la IP ni con "
+                                    "la cedula del contrato", id_cliente=numero, avisos=avisos)
 
 
 def comprobar_activacion(config, tenant: str, *, datos, id_servicio) -> ResultadoAlta:

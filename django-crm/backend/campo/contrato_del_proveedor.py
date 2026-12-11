@@ -266,14 +266,19 @@ def reiniciar_intentos(contrato, *, por) -> None:
     tocadas = (ContratoDeServicio.objects
                .filter(pk=contrato.pk, firma_proveedor_ronda=ronda,
                        firma_proveedor_intento=contrato.firma_proveedor_intento,
-                       firma_proveedor_estado=contrato.firma_proveedor_estado)
+                       firma_proveedor_estado=contrato.firma_proveedor_estado,
+                       estado__in=(ContratoDeServicio.INSTALACION,
+                                   ContratoDeServicio.EN_EL_ISP))
                .update(firma_proveedor_ronda=ronda + 1, firma_proveedor_intento=0,
                        firma_proveedor_estado=ContratoDeServicio.FIRMA_PROVEEDOR_FALLIDA,
                        firma_proveedor_detalle="", updated_at=ahora))
     contrato.refresh_from_db()
     if not tocadas:
         raise NoSePuedeReiniciar("El contrato cambió mientras tanto. Vuelve a abrirlo.")
-    pedir(contrato, por=por)
+    #  Si el pedido no salio, se dice: contestar «pedido» sin pedido escondia
+    #  el problema (auditoria de frontera, 11/12/2026).
+    if not pedir(contrato, por=por):
+        raise NoSePuedeReiniciar("Se reinició, pero no se pudo pedir otra vez. Vuelve a abrirlo.")
 
 
 def _aplicar(contrato, estado: str, cuerpo: dict) -> None:

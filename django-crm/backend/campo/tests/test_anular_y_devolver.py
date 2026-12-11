@@ -80,8 +80,39 @@ def en_el_isp(firmar, encendida, cola, motor, orden, version_instalacion):
     return c
 
 
-def _anular(cliente, contrato_id, motivo="El servicio 9021 se borró en WispHub"):
-    return cliente.post(_url_anular(contrato_id), {"motivo": motivo}, format="json")
+def _anular(cliente, contrato_id, motivo="El servicio 9021 se borró en WispHub", revisado=True):
+    cuerpo = {"motivo": motivo}
+    if revisado is not None:
+        cuerpo["revisado"] = revisado
+    return cliente.post(_url_anular(contrato_id), cuerpo, format="json")
+
+
+#  AUDITORIA DE FRONTERA (11/12/2026): la comprobación automática no ve una
+#  instalación a la que le cambiaron la IP (la lista de instalaciones no se
+#  revisa por cédula en la empresa real). Una persona de gestión confirma que
+#  miró en el proveedor; sin eso, ni siquiera se pregunta.
+@pytest.mark.parametrize("revisado", [None, False, "si"])
+def test_a0_sin_que_gestion_confirme_que_miro_no_se_anula_ni_se_pregunta(
+        en_el_isp, motor, admin_client, revisado):
+    m = motor({"estado": "no_existe", "id_cliente": "9021"})
+    antes = len(m.pedidos)
+    r = _anular(admin_client, en_el_isp["id"], revisado=revisado)
+    assert r.status_code == 400, r.content
+    assert "Revisé" in r.json()["detail"] or "revisaste" in r.json()["detail"]
+    assert len(m.pedidos) == antes
+    assert _fila(en_el_isp["id"]).estado == ContratoDeServicio.EN_EL_ISP
+
+
+@pytest.mark.parametrize("estado", [OrdenTrabajo.EN_SITIO, OrdenTrabajo.ASIGNADA])
+def test_a4_con_la_orden_en_curso_no_se_ofrece_ni_se_pregunta(en_el_isp, motor, admin_client,
+                                                              orden, estado):
+    OrdenTrabajo.objects.filter(pk=orden.pk).update(estado_operativo=estado)
+    assert _fila(en_el_isp["id"]).como_dict()["se_puede_anular_y_devolver"] is False
+    m = motor({"estado": "no_existe", "id_cliente": "9021"})
+    antes = len(m.pedidos)
+    r = _anular(admin_client, en_el_isp["id"])
+    assert r.status_code == 409, r.content
+    assert len(m.pedidos) == antes, "se niega antes de preguntar al proveedor"
 
 
 # =========================================================================== #

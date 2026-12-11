@@ -62,10 +62,11 @@ export async function prepararContratoProveedor(cookies, contratoId) {
  * @param {any} cookies
  * @param {string} contratoId
  * @param {string} motivo
+ * @param {boolean} revisado  gestión confirmó que miró en el proveedor
  */
-export async function anularYDevolver(cookies, contratoId, motivo) {
+export async function anularYDevolver(cookies, contratoId, motivo, revisado) {
   return apiRequest(`/campo/contratos/${encodeURIComponent(contratoId)}/anular-y-devolver/`,
-    { method: 'POST', body: { motivo } }, cookies);
+    { method: 'POST', body: { motivo, revisado: revisado === true } }, cookies);
 }
 
 /**
