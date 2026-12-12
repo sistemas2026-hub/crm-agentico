@@ -158,6 +158,21 @@
     };
   });
 
+  //  LAS REGIONES DE LOS BARRIOS Y LOS PUNTOS DE LOS TICKETS (12/12/2026),
+  //  para el mapa de las cuadrillas. Llegan después; mientras tanto el mapa
+  //  se ve sin ellas.
+  let delMapa = $state(/** @type {{ puntos: any[], barrios: any[] }} */ ({ puntos: [], barrios: [] }));
+  $effect(() => {
+    const enCamino = data.barriosDelMapa;
+    let vigente = true;
+    Promise.resolve(enCamino).then((/** @type {any} */ m) => {
+      if (vigente && m) delMapa = { puntos: m.puntos ?? [], barrios: m.barrios ?? [] };
+    });
+    return () => {
+      vigente = false;
+    };
+  });
+
   $effect(() => {
     if (!data.puedeVer || data.vista !== 'hoy') return;
     const dia = data.dia;
@@ -878,7 +893,8 @@
           <div class="pg-donde">
             {#if seDibujaElMapa(data.dia, data.hoy)}
               <section class="snoc-panel" style="gap:var(--snoc-sm);">
-                <MapaDeCuadrillas cuadrillas={publicado.cuadrillas ?? []} {verificadoEn} />
+                <MapaDeCuadrillas cuadrillas={publicado.cuadrillas ?? []} {verificadoEn}
+                                  barrios={delMapa.barrios} puntos={delMapa.puntos} />
               </section>
             {/if}
             {#if publicado?.cuadrillas?.length}

@@ -33,9 +33,25 @@
    * no se sabe si la respuesta llegó o falló. Ausente, la línea no miente:
    * no inventa una hora.
    *
-   * @type {{ cuadrillas: any[], verificadoEn?: number | null }}
+   * `barrios` y `puntos` (12/12/2026): las regiones dibujadas en
+   * Configuración → Barrios en el mapa y los tickets abiertos, de
+   * `campo/mapa_de_tickets.py`. El usuario: «el mapa ya con las regiones
+   * dibujadas, y un botón que muestre los puntos y otro las regiones; los
+   * puntos no deben conectarse». Cada punto va suelto: sin líneas ni zona
+   * entre ellos.
+   *
+   * @type {{ cuadrillas: any[], verificadoEn?: number | null, barrios?: any[], puntos?: any[] }}
    */
-  let { cuadrillas, verificadoEn = null } = $props();
+  let { cuadrillas, verificadoEn = null, barrios = [], puntos = [] } = $props();
+
+  /** Lo que se ve encima: las regiones de entrada, los puntos a pedido. */
+  let verRegiones = $state(true);
+  let verPuntos = $state(false);
+  const COLOR_TICKET = { en_espera: '#d97706', despachado: '#2563eb' };
+  /** @param {any} b */
+  const bordeDe = (b) => (b.contorno ?? []).map((/** @type {number[]} */ p) => [p[0], p[1]]);
+  let conRegion = $derived((barrios ?? []).filter((b) => bordeDe(b).length >= 3));
+  let conPunto = $derived((puntos ?? []).filter((p) => p.lat != null && p.lng != null));
 
   /** Las que tienen algo que dibujar. */
   let conPosicion = $derived((cuadrillas ?? []).filter((c) => c.posicion));
@@ -73,6 +89,11 @@
   let L = null;
   /** @type {any} */
   let capasBase = null;
+  /** Las regiones y los puntos de los tickets: capa propia, debajo de las
+   *  cuadrillas, para que prenderlos o apagarlos no mueva el mapa. @type {any} */
+  let capaBarrios = null;
+  let huboCuadrillas = false;
+  let encuadreDeBarrios = false;
 
   /** Qué capa se está viendo. Sobrevive al redibujo de los pines. */
   let vista = $state('mapa');
@@ -184,16 +205,19 @@
         Object.entries(CAPAS).map(([n, c]) => [n, L.tileLayer(c.url, c.opciones)])
       );
       capasBase[vista].addTo(mapa);
+      capaBarrios = L.layerGroup().addTo(mapa);
       capa = L.layerGroup().addTo(mapa);
       //  Sin nada que mostrar, el mapa igual tiene que verse: Soledad.
       mapa.setView([10.9185, -74.7668], 13);
       dibujar();
+      dibujarBarrios();
     })();
     return () => {
       vivo = false;
       mapa?.remove();
       mapa = null;
       capa = null;
+      capaBarrios = null;
     };
   });
 
@@ -203,6 +227,50 @@
     void conPosicion;
     dibujar();
   });
+
+  $effect(() => {
+    void conRegion; void conPunto; void verRegiones; void verPuntos;
+    dibujarBarrios();
+  });
+
+  /**
+   * LAS REGIONES Y LOS PUNTOS DE LOS TICKETS (12/12/2026). Ámbar si algo
+   * espera, azul si está despachado: los mismos colores en las dos. Los
+   * puntos van sueltos, sin líneas ni zona que los una (el usuario: «los
+   * puntos no deben conectarse»).
+   */
+  function dibujarBarrios() {
+    if (!mapa || !capaBarrios || !L) return;
+    capaBarrios.clearLayers();
+    const limites = [];
+    if (verRegiones) {
+      for (const b of conRegion) {
+        const borde = bordeDe(b);
+        const color = b.en_espera ? COLOR_TICKET.en_espera : COLOR_TICKET.despachado;
+        for (const p of borde) limites.push(p);
+        L.polygon(borde, { color, weight: 2, fillColor: color, fillOpacity: 0.18 })
+          .bindTooltip(`${esc(b.barrio)} · ${b.en_espera ?? 0} en espera · ${b.despachados ?? 0} despachados`,
+            { direction: 'center', className: 'mp-region' })
+          .addTo(capaBarrios);
+      }
+    }
+    if (verPuntos) {
+      for (const p of conPunto) {
+        limites.push([p.lat, p.lng]);
+        L.circleMarker([p.lat, p.lng], {
+          radius: 5, color: '#ffffff', weight: 1.5, fillOpacity: 0.95,
+          fillColor: COLOR_TICKET[/** @type {'en_espera' | 'despachado'} */ (p.tipo)] ?? '#6b7280'
+        })
+          .bindTooltip(`${esc(p.numero ?? '')}${p.trabajo ? ' · ' + esc(p.trabajo) : ''} · ${esc(p.barrio ?? '')}`)
+          .addTo(capaBarrios);
+      }
+    }
+    //  Sin cuadrillas que encuadrar, el mapa va a las regiones (una vez).
+    if (!huboCuadrillas && !encuadreDeBarrios && limites.length) {
+      mapa.fitBounds(limites, { padding: [30, 30], maxZoom: 15 });
+      encuadreDeBarrios = true;
+    }
+  }
 
   function dibujar() {
     if (!mapa || !capa || !L) return;
@@ -268,6 +336,7 @@
         }).addTo(capa);
       }
     }
+    huboCuadrillas = puntos.length > 0;
     if (puntos.length === 1) mapa.setView(puntos[0], 15);
     else if (puntos.length > 1) mapa.fitBounds(puntos, { padding: [40, 40] });
   }
@@ -315,6 +384,23 @@
     <span class="mp-cuenta snoc-secundario">
       {conPosicion.length} de {(cuadrillas ?? []).length} reportando
     </span>
+  </div>
+
+  <!-- REGIONES Y PUNTOS (12/12/2026): dos botones que prenden y apagan cada
+       capa. Las regiones se dibujan en Configuración → Barrios en el mapa. -->
+  <div class="mp-barrios">
+    <button type="button" class="mp-toggle" class:on={verRegiones} aria-pressed={verRegiones}
+            onclick={() => (verRegiones = !verRegiones)}
+            title={conRegion.length ? '' : 'Todavía no hay barrios dibujados: se dibujan en Configuración → Barrios en el mapa.'}>
+      Regiones ({conRegion.length})
+    </button>
+    <button type="button" class="mp-toggle" class:on={verPuntos} aria-pressed={verPuntos}
+            onclick={() => (verPuntos = !verPuntos)}>
+      Puntos ({conPunto.length})
+    </button>
+    {#if verRegiones || verPuntos}
+      <span class="mp-leyenda snoc-secundario"><i class="espera"></i>En espera <i class="despachado"></i>Despachado</span>
+    {/if}
   </div>
 
   <div class="mp-caja" bind:this={caja}>
@@ -404,6 +490,20 @@
   .mp { display: grid; gap: var(--snoc-xs); min-width: 0; }
   .mp-cab { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
   .mp-cuenta { font-size: 12px; }
+  .mp-barrios { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .mp-toggle {
+    border: 1px solid var(--snoc-outline-variant);
+    background: var(--snoc-surface-container-lowest);
+    color: var(--snoc-on-surface-variant);
+    font: inherit; font-size: 12px; font-weight: 600;
+    padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  }
+  .mp-toggle.on { background: var(--snoc-primary); color: var(--snoc-on-primary, #fff); border-color: transparent; }
+  .mp-leyenda { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+  .mp-leyenda i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-left: 6px; }
+  .mp-leyenda i.espera { background: #d97706; }
+  .mp-leyenda i.despachado { background: #2563eb; }
+  :global(.mp-region) { font-size: 11px; font-weight: 600; }
   .mp-caja {
     position: relative;
     /*  MAS BAJO (05/11/2026): con 360 px el mapa se comia la pantalla y el

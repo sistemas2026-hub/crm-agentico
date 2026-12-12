@@ -41,7 +41,7 @@ describe('las subpantallas de Supervisor NOC', () => {
       'cuadrillas',
       'despacho',
       'programacion',
-      'barrios',
+      //  'barrios' se fue a Configuración el 12/12/2026.
       'aprendizaje',
       'plantillas',
       'censos',

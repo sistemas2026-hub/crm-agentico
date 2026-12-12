@@ -1,15 +1,30 @@
 /**
- * BARRIOS EN EL MAPA (11/12/2026). Ver campo/mapa_de_tickets.py y
- * SPEC/objetivos/mapa-de-barrios.md.
+ * BARRIOS EN EL MAPA, EN CONFIGURACIÓN (12/12/2026). Nació el 11/12 como
+ * pestaña de Supervisor; el usuario, al usarla: «esta parte debe ir donde se
+ * configuran las localidades, en configuración, y así solo deben aparecer las
+ * regiones, sin puntos de los clientes». El mapa con los tickets quedó en
+ * Programación. Ver SPEC/objetivos/mapa-de-barrios.md.
  */
 import { fail } from '@sveltejs/kit';
 import { apiRequest } from '$lib/api-helpers.js';
-import { leerMapaDeTickets } from '$lib/server/v2/mapa-de-tickets.js';
+import { leerLocalidades } from '$lib/server/v2/cuadrillas.js';
+import { leerRegiones, listaDeBarrios } from '$lib/server/v2/regiones-de-barrios.js';
 import { mensajeDeError } from '$lib/server/v2/mensaje-de-error.js';
 
 /** @type {import('./$types').PageServerLoad} */
-export async function load({ cookies }) {
-  return leerMapaDeTickets(cookies);
+export async function load({ cookies, locals, fetch }) {
+  const [reg, locs] = await Promise.all([
+    leerRegiones(cookies),
+    leerLocalidades(locals, fetch).catch(() => ({ localidades: [], error: true }))
+  ]);
+  return {
+    barrios: listaDeBarrios(locs.localidades, reg.barrios, reg.centros),
+    error: reg.error,
+    sinPermiso: reg.sinPermiso,
+    //  Sin el motor se listan igual los barrios ya guardados: se dice que
+    //  faltan los demás en vez de mostrar una lista corta como si fuera toda.
+    sinLocalidades: !!locs.error
+  };
 }
 
 /** «10.95, -74.77» (o con espacio) -> [lat, lng], o null. @param {string} texto */

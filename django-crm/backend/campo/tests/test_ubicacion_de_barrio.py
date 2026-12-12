@@ -139,3 +139,41 @@ def test_d5_el_mapa_trae_el_contorno(admin_client, orden_de, sin_cola, org_a):
     b = next(x for x in admin_client.get("/api/campo/mapa-de-tickets/").json()["barrios"]
              if x["barrio"] == "VILLA SOL")
     assert b["contorno"] == CONTORNO
+
+
+# =========================================================================== #
+#  E. Leerlas, para Configuración (12/12/2026)
+# =========================================================================== #
+#  El usuario: «esta parte debe ir donde se configuran las localidades, en
+#  configuración, y así solo deben aparecer las regiones, sin puntos de los
+#  clientes». La pantalla de Configuración lee lo guardado de TODOS los
+#  barrios, tengan o no tickets abiertos hoy.
+def test_e1_lee_todas_las_de_su_empresa_tengan_o_no_tickets(admin_client, org_a, org_b):
+    UbicacionDeBarrio.objects.create(org=org_a, localidad="VILLA SOL", lat=10.89, lng=-74.79,
+                                     contorno=CONTORNO)
+    UbicacionDeBarrio.objects.create(org=org_a, localidad="LAS MORAS", lat=10.95, lng=-74.77)
+    UbicacionDeBarrio.objects.create(org=org_b, localidad="OTRA", lat=1.0, lng=1.0)
+    r = admin_client.get(URL)
+    assert r.status_code == 200
+    d = {b["barrio"]: b for b in r.json()["barrios"]}
+    assert set(d) == {"VILLA SOL", "LAS MORAS"}
+    assert d["VILLA SOL"]["contorno"] == CONTORNO
+    assert d["LAS MORAS"] == {"barrio": "LAS MORAS", "ubicacion": {"lat": 10.95, "lng": -74.77},
+                              "contorno": []}
+
+
+def test_e2_trae_por_barrio_donde_quedan_sus_ordenes_sin_un_punto_por_cliente(
+        admin_client, orden_de, org_a):
+    """Para llevar el mapa al barrio que se va a dibujar: el CENTRO de sus
+    órdenes, nunca la lista de puntos de cada cliente."""
+    orden_de(barrio="Las Moras", lat=10.95, lng=-74.77)
+    orden_de(barrio="LAS MORAS", lat=10.96, lng=-74.78)
+    orden_de(barrio="SIN COORD", lat=None, lng=None)
+    d = admin_client.get(URL).json()
+    assert d["centros"]["LAS MORAS"] == {"lat": pytest.approx(10.955), "lng": pytest.approx(-74.775)}
+    assert "SIN COORD" not in d["centros"]
+    assert "puntos" not in d
+
+
+def test_e3_leerlas_tambien_es_de_gestion(user_client):
+    assert user_client.get(URL).status_code == 403

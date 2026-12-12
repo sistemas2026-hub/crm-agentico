@@ -172,6 +172,29 @@ def _casos_en_espera(org) -> list[dict]:
         return []
 
 
+def centros_de_barrios(org) -> dict[str, dict]:
+    """{barrio: {lat, lng}}: el centro de las ordenes vigentes de cada barrio
+    con coordenadas (sin los puntos lejanos). Solo el centro, nunca los puntos
+    de cada cliente: lo usa Configuracion para llevar el mapa al barrio que se
+    va a dibujar (el usuario: «solo deben aparecer las regiones, sin puntos de
+    los clientes»)."""
+    from campo.zonas import normalizar_localidad
+
+    por_barrio: dict[str, list] = {}
+    for f in _ordenes(org):
+        if f["lat"] is None:
+            continue
+        nombre = normalizar_localidad(f["barrio"] or "")
+        if nombre:
+            por_barrio.setdefault(nombre, []).append((f["lat"], f["lng"]))
+    centros = {}
+    for nombre, todos in por_barrio.items():
+        pts = los_del_grueso(todos)
+        centros[nombre] = {"lat": sum(p[0] for p in pts) / len(pts),
+                           "lng": sum(p[1] for p in pts) / len(pts)}
+    return centros
+
+
 def mapa(org) -> dict:
     """Los puntos y los barrios del mapa del supervisor. Ver el encabezado."""
     from campo.zonas import normalizar_localidad

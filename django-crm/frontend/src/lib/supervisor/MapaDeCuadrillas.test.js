@@ -252,6 +252,42 @@ describe('la ruta se VE, no solo existe', () => {
   });
 });
 
+describe('las regiones de los barrios y los puntos de los tickets (12/12/2026)', () => {
+  //  El usuario: «el mapa ya con las regiones dibujadas, y un botón que
+  //  muestre los puntos y otro las regiones; los puntos no deben conectarse».
+  const BARRIOS = [
+    { barrio: 'VILLA SOL', en_espera: 2, despachados: 1, contorno: [[10.9, -74.8], [10.9, -74.78], [10.88, -74.78]] },
+    { barrio: 'LAS MORAS', en_espera: 1, despachados: 0, contorno: [] }
+  ];
+  const PUNTOS = [
+    { tipo: 'en_espera', barrio: 'VILLA SOL', lat: 10.89, lng: -74.79, numero: 'OT-1', trabajo: '' },
+    { tipo: 'despachado', barrio: 'VILLA SOL', lat: 10.891, lng: -74.791, numero: 'OT-2', trabajo: '' },
+    { tipo: 'en_espera', barrio: 'LAS MORAS', lat: null, lng: null, numero: 'Ticket 9', trabajo: '' }
+  ];
+
+  it('un botón para las regiones y otro para los puntos, con cuántos hay', () => {
+    const h = render(MapaDeCuadrillas, { props: { cuadrillas: [], barrios: BARRIOS, puntos: PUNTOS } }).body;
+    expect(h).toContain('Regiones (1)');
+    expect(h).toContain('Puntos (2)');
+  });
+
+  it('las regiones se ven de entrada; los puntos, a pedido', () => {
+    const h = render(MapaDeCuadrillas, { props: { cuadrillas: [], barrios: BARRIOS, puntos: PUNTOS } }).body;
+    expect(h).toMatch(/aria-pressed="true"[^>]*>\s*Regiones/);
+    expect(h).toMatch(/aria-pressed="false"[^>]*>\s*Puntos/);
+  });
+
+  it('LOS PUNTOS NO SE CONECTAN: ni líneas ni zona entre ellos', () => {
+    //  Leaflet no corre acá: se lee el código del dibujo de esa capa.
+    const fuente = readFileSync('src/lib/supervisor/MapaDeCuadrillas.svelte', 'utf8');
+    const capa = fuente.slice(fuente.indexOf('function dibujarBarrios'), fuente.indexOf('function dibujar()'));
+    expect(capa.length).toBeGreaterThan(200);
+    expect(capa).toContain('circleMarker');
+    expect(capa).not.toContain('polyline');
+    expect(capa).not.toContain('envolvente');
+  });
+});
+
 describe('cuándo se dibuja el mapa', () => {
   it('solo si lo que se mira es hoy', () => {
     expect(seDibujaElMapa('2026-11-01', '2026-11-01')).toBe(true);

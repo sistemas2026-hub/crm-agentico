@@ -205,6 +205,15 @@
           //  12/11/2026: existía y no la enlazaba ninguna pantalla.
           value: null,
           warn: false
+        },
+        {
+          //  12/12/2026: vino de Supervisor. El usuario: «esta parte debe ir
+          //  donde se configuran las localidades, en configuración».
+          href: '/settings/barrios',
+          title: 'Barrios en el mapa',
+          body: 'La región de cada barrio, dibujada sobre el mapa. Se ve en Programación, sobre el mapa de las cuadrillas.',
+          value: null,
+          warn: false
         }
       ]
     },

@@ -39,9 +39,9 @@ export const PESTANAS_NOC = [
     texto: 'Programación',
     incluye: ['/supervisor-noc/planes-semanales']
   },
-  //  11/12/2026: los tickets abiertos por barrio en el mapa, despachados y en
-  //  espera, para organizar por barrios cercanos.
-  { id: 'barrios', href: '/supervisor-noc/barrios', texto: 'Barrios en el mapa', menu: 'Barrios' },
+  //  «Barrios en el mapa» (11/12/2026) se fue a Configuración el 12/12: el
+  //  dibujo de las regiones es configuración, y el mapa con los tickets quedó
+  //  en Programación, sobre el de las cuadrillas.
   //  11/12/2026: lo que aprendió Dexter de las fotos (correcciones y lecciones).
   { id: 'aprendizaje', href: '/supervisor-noc/aprendizaje', texto: 'Lo que aprendió Dexter', menu: 'Aprendizaje' },
   { id: 'plantillas', href: '/supervisor-noc/plantillas', texto: 'Plantillas' },

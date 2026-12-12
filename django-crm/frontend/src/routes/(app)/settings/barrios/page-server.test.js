@@ -1,38 +1,51 @@
 import { describe, expect, it, vi } from 'vitest';
 
 /**
- * BARRIOS EN EL MAPA (11/12/2026). Lo que la página pide a Django y lo que ve
- * cuando no puede. Ver campo/mapa_de_tickets.py.
+ * BARRIOS EN EL MAPA, EN CONFIGURACIÓN (12/12/2026; nació en Supervisor el
+ * 11/12). Lo que la página pide y lo que ve cuando no puede. Solo regiones:
+ * ningún punto de cliente viaja a esta pantalla.
  */
 const apiRequest = vi.fn();
 vi.mock('$lib/api-helpers.js', () => ({ apiRequest: (...a) => apiRequest(...a) }));
+const leerLocalidades = vi.fn();
+vi.mock('$lib/server/v2/cuadrillas.js', () => ({ leerLocalidades: (...a) => leerLocalidades(...a) }));
 
 const { load } = await import('./+page.server.js');
-const ctx = /** @type {any} */ ({ cookies: { get: () => 't' } });
+const ctx = /** @type {any} */ ({ cookies: { get: () => 't' }, locals: {}, fetch: () => {} });
 
 describe('Barrios en el mapa: leer', () => {
-  it('pide el mapa de tickets y lo pasa tal cual', async () => {
+  it('une las localidades reales con lo guardado, sin puntos de clientes', async () => {
     apiRequest.mockReset();
-    apiRequest.mockResolvedValue({ puntos: [{ tipo: 'en_espera', barrio: 'VILLA ESTADIO', lat: 10.9, lng: -74.8 }],
-                                   barrios: [{ barrio: 'VILLA ESTADIO', en_espera: 1, despachados: 0 }] });
+    apiRequest.mockResolvedValue({ barrios: [{ barrio: 'VILLA SOL', ubicacion: { lat: 10.89, lng: -74.79 }, contorno: [] }],
+                                   centros: { 'LAS MORAS': { lat: 10.95, lng: -74.77 } } });
+    leerLocalidades.mockResolvedValue({ localidades: [{ localidad: 'LAS MORAS', n_clientes: 5 }], error: false });
     const d = /** @type {any} */ (await load(ctx));
-    expect(apiRequest.mock.calls[0][0]).toBe('/campo/mapa-de-tickets/');
-    expect(d.puntos).toHaveLength(1);
-    expect(d.barrios[0].barrio).toBe('VILLA ESTADIO');
+    expect(apiRequest.mock.calls[0][0]).toBe('/campo/ubicacion-de-barrio/');
+    expect(d.barrios.map((/** @type {any} */ b) => b.barrio)).toEqual(['LAS MORAS', 'VILLA SOL']);
+    expect(d.puntos).toBeUndefined();
     expect(d.error).toBe('');
   });
 
   it('un 403 dice que es de gestión; otro error, que no se pudo leer', async () => {
+    leerLocalidades.mockResolvedValue({ localidades: [], error: false });
     apiRequest.mockReset();
     apiRequest.mockRejectedValue(Object.assign(new Error('x'), { status: 403, body: { detail: 'Hace falta gestión.' } }));
     const no = /** @type {any} */ (await load(ctx));
     expect(no.sinPermiso).toBe(true);
-    expect(no.puntos).toEqual([]);
     apiRequest.mockReset();
     apiRequest.mockRejectedValue(Object.assign(new Error('x'), { status: 500 }));
     const roto = /** @type {any} */ (await load(ctx));
     expect(roto.sinPermiso).toBe(false);
     expect(roto.error).toBeTruthy();
+  });
+
+  it('sin las localidades del motor lo dice, y lista igual lo guardado', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({ barrios: [{ barrio: 'VILLA SOL', ubicacion: null, contorno: [] }], centros: {} });
+    leerLocalidades.mockResolvedValue({ localidades: [], error: true });
+    const d = /** @type {any} */ (await load(ctx));
+    expect(d.sinLocalidades).toBe(true);
+    expect(d.barrios).toHaveLength(1);
   });
 });
 

@@ -521,6 +521,35 @@ describe('Programación: la pestaña Cerradas (30/10/2026)', () => {
   });
 });
 
+describe('Programación: las regiones de los barrios y los puntos de los tickets (12/12/2026)', () => {
+  //  El usuario: «en Programación debe salir el mapa ya con las regiones
+  //  dibujadas, y un botón que muestre los puntos y otro las regiones».
+  const ctxHoy = /** @type {any} */ ({ url: new URL('http://x/supervisor-noc/programacion'),
+    cookies: { get: () => 'token' }, locals: { org: { id: 'o' }, profile: { role: 'SUPERVISOR' } } });
+
+  it('vienen del mapa de tickets, y llegan después: no hacen esperar a la pantalla', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (/** @type {string} */ ruta) => ruta === '/campo/mapa-de-tickets/'
+      ? { puntos: [{ tipo: 'en_espera', lat: 10.9, lng: -74.8 }], barrios: [{ barrio: 'VILLA SOL', contorno: [] }] }
+      : {});
+    const d = /** @type {any} */ (await load(ctxHoy));
+    expect(d.barriosDelMapa).toBeInstanceOf(Promise);
+    const m = await d.barriosDelMapa;
+    expect(m.barrios[0].barrio).toBe('VILLA SOL');
+    expect(m.puntos).toHaveLength(1);
+  });
+
+  it('si no se pueden leer, el mapa de las cuadrillas sigue sin ellas', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (/** @type {string} */ ruta) => {
+      if (ruta === '/campo/mapa-de-tickets/') throw Object.assign(new Error('x'), { status: 500 });
+      return {};
+    });
+    const m = await (/** @type {any} */ (await load(ctxHoy))).barriosDelMapa;
+    expect(m).toMatchObject({ puntos: [], barrios: [] });
+  });
+});
+
 const PUBLICADO = { fecha: '2026-10-28', cuadrillas: [], con_alguien_que_no_sale: [], esperan: [], cuentas: {} };
 
 /** @param {string} url @param {string} rol */
@@ -630,9 +659,11 @@ describe('Programación: la carga', () => {
     await new Promise((ok) => setTimeout(ok, 0));
 
     const pedidos = apiRequest.mock.calls.map((c) => c[0]);
-    expect(pedidos).toHaveLength(6);
+    //  SIETE desde el 12/12/2026: las regiones de los barrios para el mapa.
+    expect(pedidos).toHaveLength(7);
     expect(pedidos).toContain('/campo/marca-de-agua/configuracion/');
     expect(pedidos).toContain('/campo/contrato/configuracion/');
+    expect(pedidos).toContain('/campo/mapa-de-tickets/');
 
     soltar.forEach((ok) => ok({ dato: 1 }));
     const d = /** @type {any} */ (await carga);

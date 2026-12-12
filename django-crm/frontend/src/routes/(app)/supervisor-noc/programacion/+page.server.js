@@ -28,6 +28,7 @@ import { cuerpoDeRangos, guardarRangos, leerOcupacion, leerRangos } from '$lib/s
 import { leerPerfiles } from '$lib/server/v2/perfiles-de-velocidad.js';
 import { filasDePerfiles } from '$lib/supervisor/perfiles-de-velocidad.js';
 import { leerPersonal } from '$lib/server/v2/personal-del-proveedor.js';
+import { leerMapaDeTickets } from '$lib/server/v2/mapa-de-tickets.js';
 import { elegidos, filasDeTecnicos } from '$lib/supervisor/tecnicos-en-el-proveedor.js';
 import { cuerpoDeConfiguracion } from '$lib/supervisor/material-del-dia.js';
 
@@ -128,6 +129,11 @@ export async function load({ url, cookies, locals, fetch }) {
   ]).then(([dp, mat]) => ({
     publicado: dp.publicado, error: dp.error, material: mat.material, errorMaterial: mat.error
   })).catch(() => ({ publicado: null, error: true, material: null, errorMaterial: true }));
+  //  Y LAS REGIONES DE LOS BARRIOS CON SUS TICKETS (12/12/2026): igual, sale
+  //  ya y llega después. Ver `barriosDelMapa` abajo.
+  const barriosEnCamino = leerMapaDeTickets(cookies)
+    .then((m) => ({ puntos: m.puntos, barrios: m.barrios }))
+    .catch(() => ({ puntos: [], barrios: [] }));
   const [conf, seg, marca, contrato, rangos] = await Promise.all([
     leerConfiguracionDeMaterial({ cookies }),
     leerConfiguracionDeSeguimiento({ cookies }),
@@ -166,6 +172,12 @@ export async function load({ url, cookies, locals, fetch }) {
       filas: filasDeTecnicos(contrato.configuracion?.tecnicos_de_campo ?? [],
         contrato.configuracion?.tecnicos_en_el_proveedor ?? [], personal.personal ?? [])
     }),
+    //  LAS REGIONES DE LOS BARRIOS Y LOS PUNTOS DE LOS TICKETS (12/12/2026),
+    //  sobre el mapa de las cuadrillas. El usuario: «en Programación debe
+    //  salir el mapa ya con las regiones dibujadas, y un botón que muestre los
+    //  puntos y otro las regiones». Llega DESPUÉS, como los perfiles: la
+    //  pantalla no lo espera, y sin él el mapa sigue con las cuadrillas.
+    barriosDelMapa: barriosEnCamino,
     vista: 'hoy', rango: 'hoy', cerradas: null, errorCerradas: false
   };
 }

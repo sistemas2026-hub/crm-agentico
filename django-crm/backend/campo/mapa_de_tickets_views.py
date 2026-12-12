@@ -63,9 +63,26 @@ class UbicacionDeBarrioView(APIView):
         borra el dibujo y deja la ubicacion;
       * `{barrio, lat: null, lng: null}` quita todo.
 
+    ``GET`` (12/12/2026, para Configuracion) lo guardado de todos los barrios
+    de la empresa, tengan o no tickets hoy, y el centro de las ordenes de cada
+    barrio para llevar el mapa hasta el (nunca los puntos de los clientes).
+
     Ver `campo.zonas.UbicacionDeBarrio`."""
 
     permission_classes = [IsCampoAuthenticated]
+
+    def get(self, request):
+        from campo.mapa_de_tickets import centros_de_barrios
+        from campo.zonas import UbicacionDeBarrio
+
+        _exigir_gestion(request)
+        org = getattr(request, "org", None)
+        if org is None:
+            raise Http404
+        barrios = [{"barrio": u.localidad, "ubicacion": {"lat": u.lat, "lng": u.lng},
+                    "contorno": list(u.contorno or [])}
+                   for u in UbicacionDeBarrio.objects.filter(org=org).order_by("localidad")]
+        return Response({"barrios": barrios, "centros": centros_de_barrios(org)})
 
     def put(self, request):
         from campo.zonas import UbicacionDeBarrio, normalizar_localidad
