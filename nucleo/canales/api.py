@@ -13318,7 +13318,59 @@ def acciones_propuesta_aprobar(id_accion):
     if _aprobador_reservado(quien):
         return jsonify({"error": "Ese nombre de aprobador esta reservado."}), 400
 
+    try:
+        negado = _no_puede_aprobar(tenant, accion, cuerpo)
+    except Exception as e:
+        registrar("acciones", "fallo al leer la conversacion de la accion", error=e)
+        return jsonify({"error": "No se pudo leer la conversacion."}), 500
+    if negado:
+        return jsonify({"error": negado}), 403
+
     return _aprobar_y_ejecutar(config, tenant, id_accion, quien)
+
+
+# Quien puede aprobar cualquier accion, sin haber tomado la conversacion: los
+# mismos roles de gestion del CRM (campo/permissions.py, ROLES_GESTION).
+_ROLES_QUE_APRUEBAN = frozenset({"ADMIN", "SUPERVISOR", "OPERACIONES"})
+
+
+def _no_puede_aprobar(tenant: str, accion: dict, cuerpo: dict) -> str | None:
+    """
+    Por que esta persona NO puede aprobar esta accion, o None si puede
+    (17/12/2026).
+
+    Aprobar es EJECUTAR una escritura en los sistemas de la empresa. Hasta hoy
+    lo podia hacer cualquier sesion -- bodega incluida -- porque el proxy no
+    miraba el rol. La regla es la de reiniciar el equipo: un jefe, o quien
+    tomo la conversacion. Quien solo esta mirando no ejecuta sobre un caso
+    ajeno.
+
+    El rol y el usuario los arma el proxy DESDE LA SESION, nunca el navegador.
+    El dueño sale de la BASE, no del pedido. Y la conversacion es la de la
+    accion, no la de la URL: si no, bastaria tomar una conversacion propia y
+    pasar el id de una accion ajena.
+
+    Si el pedido no trae 'autor_rol' (un llamador interno anterior a esta
+    regla) no se decide nada aca: lo sigue decidiendo quien llama, como antes.
+    """
+    if "autor_rol" not in cuerpo:
+        return None
+    rol = str(cuerpo.get("autor_rol") or "").strip().upper()
+    if rol in _ROLES_QUE_APRUEBAN:
+        return None
+
+    autor_id = str(cuerpo.get("autor_usuario_id") or "").strip()
+    conv = str(accion.get("conversation_id") or "").strip()
+    if not autor_id or not conv:
+        return "Solo un jefe puede aprobar esta acción."
+
+    identidad = persistencia.identidad_de_conversacion(tenant, conv)
+    duenio = str((identidad or {}).get("asignada_a_usuario_id") or "").strip()
+    if not duenio:
+        return "Toma la conversación antes de aprobar: la acción escribe en los sistemas de la empresa."
+    if duenio != autor_id:
+        return "La conversación la tiene otra persona: la aprueba ella o un jefe."
+    return None
 
 
 def _aprobar_y_ejecutar(config, tenant: str, id_accion: str, quien: str):

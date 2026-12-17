@@ -25,7 +25,7 @@
   import Avatar from '$lib/v2/components/Avatar.svelte';
   import NextAction from '$lib/v2/components/NextAction.svelte';
   import { count, relativeDays } from '$lib/v2/format.js';
-  import { ROLE_LABEL, ROLE_TONE } from '$lib/v2/enums.js';
+  import { ROLE_LABEL, ROLE_TONE, ROLES_ELEGIBLES } from '$lib/v2/enums.js';
   import { enhance } from '$app/forms';
   import {
     UserPlus,
@@ -301,9 +301,7 @@
               Rol
             </label>
             <select id="invite-role" name="role" class="v2-input" style="width:130px">
-              <option value="USER">Miembro</option>
-              <option value="ADMIN">Administrador</option>
-              <option value="BODEGA">Bodega</option>
+              {#each ROLES_ELEGIBLES as r (r)}<option value={r}>{ROLE_LABEL[r]}</option>{/each}
             </select>
           </div>
           <!--
@@ -682,13 +680,11 @@
                       disabled={m.role === 'ADMIN' && isLastAdmin}
                       aria-label="Rol de {m.name}"
                     >
-                      <option value="USER">Miembro</option>
-                      <option value="ADMIN">Administrador</option>
-              <option value="BODEGA">Bodega</option>
+                      {#each ROLES_ELEGIBLES as r (r)}<option value={r}>{ROLE_LABEL[r]}</option>{/each}
                     </select>
                   {:else}
                     <Pill tone={m.is_active ? ROLE_TONE[m.role] : 'slate'}>
-                      {ROLE_LABEL[m.role]}
+                      {ROLE_LABEL[m.role] ?? m.role}
                     </Pill>
                   {/if}
                 </td>
@@ -908,9 +904,11 @@
       </div>
 
       <p class="v2-sub" style="font-size:11.5px">
-        Los roles son Administrador y Miembro, los únicos dos que reconoce la API. Los
-        administradores pueden invitar personas, cambiar roles y editar la configuración de la
-        organización; el servidor no permite que nadie cambie su propio rol ni desactive al último
+        Roles: <strong>Administrador</strong> invita personas, cambia roles y edita la configuración
+        de la organización. <strong>Supervisor</strong> y <strong>Operaciones</strong> manejan el
+        Supervisor NOC, las instalaciones y el dinero de los técnicos, sin tocar la configuración.
+        <strong>Bodega</strong> mueve el inventario. <strong>Miembro</strong> atiende su área. Los
+        administradores pueden cambiar roles; el servidor no permite que nadie cambie su propio rol ni desactive al último
         administrador. La contraseña se puede definir al agregar a alguien y cambiar después desde
         Editar: dejarla vacía deja la que ya tenía, y el servidor rechaza las demasiado cortas o
         demasiado comunes. Cambiarla no cierra las sesiones que esa persona ya tenga abiertas ni

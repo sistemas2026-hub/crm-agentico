@@ -45,7 +45,11 @@ import { apiRequest } from '$lib/api-helpers.js';
  */
 //  BODEGA desde el 13/10/2026: el inventario lo reconocía y nadie podía
 //  asignarlo (auditoría de custodia, D2). No es admin.
-export const ROLES = ['ADMIN', 'USER', 'BODEGA'];
+//  SUPERVISOR y OPERACIONES desde el 17/12/2026: el backend los acepta desde
+//  M09-D (common/utils.py, ROLES) y de ellos dependen el Supervisor NOC, Dinero
+//  de técnicos y la factibilidad, pero esta pantalla no los ofrecía: para que
+//  un jefe entrara había que hacerlo administrador de todo.
+export const ROLES = ['ADMIN', 'SUPERVISOR', 'OPERACIONES', 'USER', 'BODEGA'];
 
 /**
  * The signed-in user's id, read from the `user_id` claim of the access token.

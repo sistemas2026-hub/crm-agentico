@@ -11,14 +11,43 @@ vi.mock('$lib/server/v2/tenant.js', () => ({
 }));
 vi.mock('$lib/server/v2/motor-headers.js', () => ({ headersMotor: () => ({}) }));
 
-const { actions } = await import('./+page.server.js');
+const { actions, load } = await import('./+page.server.js');
 
-/** @param {Record<string, string>} campos @param {any} fetchFalso */
-const pedido = (campos, fetchFalso) => {
+const ADMIN = { profile: { role: 'ADMIN' } };
+
+/** @param {Record<string, string>} campos @param {any} fetchFalso @param {any} [locals] */
+const pedido = (campos, fetchFalso, locals = ADMIN) => {
   const f = new FormData();
   for (const [k, v] of Object.entries(campos)) f.set(k, v);
-  return /** @type {any} */ ({ request: { formData: async () => f }, locals: {}, fetch: fetchFalso });
+  return /** @type {any} */ ({ request: { formData: async () => f }, locals, fetch: fetchFalso });
 };
+
+/**
+ * Solo ADMIN (17/12/2026). El motor no mira el rol: si esta puerta falta, un
+ * técnico o bodega pisa la clave de WispHub y Dexter deja de atender.
+ */
+describe('Credenciales: solo un administrador', () => {
+  it.each(['USER', 'BODEGA', 'SUPERVISOR', 'OPERACIONES', undefined])(
+    'con rol %s no se guarda ni se borra nada, y el motor no recibe el pedido',
+    async (rol) => {
+      const fetchFalso = vi.fn();
+      const locals = { profile: { role: rol } };
+      const g = /** @type {any} */ (await actions.guardar(pedido({ nombre: 'WISPHUB_API_KEY', valor: 'x' }, fetchFalso, locals)));
+      const b = /** @type {any} */ (await actions.borrar(pedido({ nombre: 'WISPHUB_API_KEY' }, fetchFalso, locals)));
+      expect(g.status).toBe(403);
+      expect(b.status).toBe(403);
+      expect(fetchFalso).not.toHaveBeenCalled();
+    }
+  );
+
+  it('quien no es ADMIN ni siquiera ve la lista: vuelve a Configuración', async () => {
+    const fetchFalso = vi.fn();
+    await expect(
+      load(/** @type {any} */ ({ locals: { profile: { role: 'USER' } }, fetch: fetchFalso }))
+    ).rejects.toMatchObject({ status: 303, location: '/settings' });
+    expect(fetchFalso).not.toHaveBeenCalled();
+  });
+});
 
 describe('Credenciales: el nombre', () => {
   it.each([

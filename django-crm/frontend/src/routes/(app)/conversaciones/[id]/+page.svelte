@@ -153,21 +153,31 @@
       porque el desenlace puede no ser el que se esperaba -- puede quedar
       'desconocida', que no es ni hecha ni fallada. */
   async function aprobarAccion(/** @type {string} */ id) {
-    if (aprobandoAccion) return;
+    if (aprobandoAccion) return 'Ya se está aprobando otra acción.';
     aprobandoAccion = id;
+    let aviso = '';
     try {
-      await fetch(`/api/conversaciones/${conversacion.id}/acciones/${id}/aprobar`, {
+      const resp = await fetch(`/api/conversaciones/${conversacion.id}/acciones/${id}/aprobar`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
       });
+      // Un «no» del motor se le dice a la persona (17/12/2026): por ejemplo,
+      // que la conversación la tiene otra persona. Antes se tragaba.
+      if (!resp.ok) {
+        const cuerpo = await resp.json().catch(() => ({}));
+        aviso = cuerpo?.error || 'No se pudo aprobar esta acción.';
+      }
       // Se relee pase lo que pase: el estado real lo tiene la base, no la
       // respuesta de este fetch.
       const r = await fetch(`/api/conversaciones/${conversacion.id}/acciones`);
       if (r.ok) acciones = (await r.json()).acciones ?? [];
+    } catch {
+      aviso = 'No se pudo contactar al asistente.';
     } finally {
       aprobandoAccion = null;
     }
+    return aviso;
   }
 
   /* RECHAZAR CON MOTIVO (12/11/2026). Rechazar no ejecuta nada: deja la

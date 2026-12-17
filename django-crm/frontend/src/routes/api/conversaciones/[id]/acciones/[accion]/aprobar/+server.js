@@ -3,6 +3,7 @@ import { env } from '$env/dynamic/private';
 import { headersMotor } from '$lib/server/v2/motor-headers.js';
 import { tenantDeLaSesion } from '$lib/server/v2/tenant.js';
 import { autorDeSesion } from '$lib/server/v2/autor.js';
+import { rolDeSesion } from '$lib/server/v2/operadores.js';
 
 /**
  * Aprobar una acción, que es EJECUTARLA.
@@ -16,6 +17,11 @@ import { autorDeSesion } from '$lib/server/v2/autor.js';
  * plazo, conversación abierta, revalidación cumplida— las comprueba el motor,
  * y el estado que devuelve puede no ser el que la pantalla esperaba: una
  * `desconocida` no es ni hecha ni fallada.
+ *
+ * QUIÉN PUEDE (17/12/2026): un jefe (ADMIN, SUPERVISOR, OPERACIONES) o quien
+ * tomó la conversación. Lo decide el motor, que es quien sabe de quién es la
+ * conversación de la acción; acá solo se le manda el rol y el usuario de la
+ * SESIÓN. Antes cualquier sesión --bodega incluida-- aprobaba.
  *
  * @type {import('./$types').RequestHandler}
  */
@@ -39,7 +45,12 @@ export async function POST({ locals, fetch, params }) {
       {
         method: 'POST',
         headers: { ...headersMotor(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tenant, revisado_por: quien })
+        body: JSON.stringify({
+          tenant,
+          revisado_por: quien,
+          autor_rol: rolDeSesion(locals),
+          autor_usuario_id: locals.user.id
+        })
       }
     );
     return json(await resp.json(), { status: resp.status });

@@ -38,6 +38,18 @@
   let motivo = $state('');
   let avisoRechazo = $state('');
 
+  /** Por qué no se pudo aprobar, junto a la acción que lo intentó (17/12/2026).
+      Antes un «no» del motor --por ejemplo, la conversación es de otra
+      persona-- no se veía: el botón volvía a su lugar y nada más. */
+  let avisoAprobar = $state(/** @type {{ id: string, texto: string } | null} */ (null));
+
+  async function aprobar(/** @type {string} */ id) {
+    if (!onAprobar) return;
+    avisoAprobar = null;
+    const texto = (await onAprobar(id)) || '';
+    if (texto) avisoAprobar = { id, texto };
+  }
+
   function abrirRechazo(/** @type {string} */ id) {
     rechazoAbierto = id;
     motivo = '';
@@ -85,10 +97,13 @@
             type="button"
             class="v2-btn aprobar"
             disabled={aprobando === linea.id}
-            onclick={() => onAprobar(linea.id)}
+            onclick={() => aprobar(linea.id)}
           >
             {aprobando === linea.id ? 'Aprobando…' : 'Aprobar y ejecutar'}
           </button>
+          {#if avisoAprobar?.id === linea.id}
+            <p class="panel-nota aviso-rechazo" role="status">{avisoAprobar.texto}</p>
+          {/if}
         {/if}
 
         {#if linea.puedeRechazarse && onRechazar}

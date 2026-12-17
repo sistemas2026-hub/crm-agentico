@@ -1,4 +1,4 @@
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import { leerAreas, crearArea, editarArea, borrarArea } from '$lib/server/v2/areas.js';
 
 /**
@@ -16,8 +16,17 @@ import { leerAreas, crearArea, editarArea, borrarArea } from '$lib/server/v2/are
  * en qué columna cae cada ticket, y si llega a crearse siquiera.
  */
 
+//  Solo ADMIN (17/12/2026). Crear, renombrar o borrar un área decide en qué
+//  columna cae cada ticket y si el importador llega a crearlo; el motor no
+//  mira el rol (confía en el token de servicio), así que la puerta es esta.
+const SOLO_ADMIN = 'Solo un administrador puede cambiar las áreas.';
+
+/** @param {any} locals */
+const esAdmin = (locals) => locals.profile?.role === 'ADMIN';
+
 /** @type {import('./$types').PageServerLoad} */
 export async function load({ locals, fetch }) {
+  if (!esAdmin(locals)) redirect(303, '/settings');
   const { areas, areaPorPersona } = await leerAreas(locals, fetch);
 
   //  Cuánta gente tiene cada una. Es el dato que decide si se puede borrar, y
@@ -40,6 +49,7 @@ export async function load({ locals, fetch }) {
 /** @type {import('./$types').Actions} */
 export const actions = {
   async crear({ request, locals, fetch }) {
+    if (!esAdmin(locals)) return fail(403, { crear: { error: SOLO_ADMIN } });
     const form = await request.formData();
     const etiqueta = form.get('etiqueta')?.toString().trim() ?? '';
     const color = form.get('color')?.toString() ?? '#64748b';
@@ -60,6 +70,7 @@ export const actions = {
   },
 
   async editar({ request, locals, fetch }) {
+    if (!esAdmin(locals)) return fail(403, { editar: { error: SOLO_ADMIN } });
     const form = await request.formData();
     const nombre = form.get('nombre')?.toString() ?? '';
     const cambios = {
@@ -79,6 +90,7 @@ export const actions = {
   },
 
   async borrar({ request, locals, fetch }) {
+    if (!esAdmin(locals)) return fail(403, { borrar: { error: SOLO_ADMIN } });
     const form = await request.formData();
     const nombre = form.get('nombre')?.toString() ?? '';
     try {

@@ -374,8 +374,24 @@ export const PAYMENT_TERMS_LABEL = {
  * Role is server-derived from the profile; nothing the browser sends decides
  * it. This map exists to label a value the API gave us, never to offer one.
  */
-export const ROLE_LABEL = { ADMIN: 'Administrador', USER: 'Miembro', BODEGA: 'Bodega' };
-export const ROLE_TONE = { ADMIN: 'clay', USER: 'slate', BODEGA: 'slate' };
+export const ROLE_LABEL = {
+  ADMIN: 'Administrador',
+  SUPERVISOR: 'Supervisor',
+  OPERACIONES: 'Operaciones',
+  USER: 'Miembro',
+  BODEGA: 'Bodega'
+};
+export const ROLE_TONE = {
+  ADMIN: 'clay',
+  SUPERVISOR: 'moss',
+  OPERACIONES: 'moss',
+  USER: 'slate',
+  BODEGA: 'slate'
+};
+
+/** El orden en que se ofrecen al invitar o editar a alguien: de menos a más
+    permiso, para que el que viene marcado (Miembro) sea el más chico. */
+export const ROLES_ELEGIBLES = ['USER', 'BODEGA', 'OPERACIONES', 'SUPERVISOR', 'ADMIN'];
 
 /* ── ticket handling configuration ──────────────────────────────────────── */
 
